@@ -8,3 +8,4 @@ Design and lore documents for RustMud. These are the authoritative files — com
 - [Character progression](design_progression.md) — multi-axis: skills, coherence attunement, faction, exploration, story milestones, remort
 - [NPC / AI dialogue](design_npc_ai.md) — reactive/scripted/AI hybrid, TalkChannel enum, async delivery, locality rules, AiPendingCall
 - [Power generation](design_power.md) — placeholder; relay towers, coherence taps, open questions
+- [Economy](design_economy.md) — Bodega entity, barter + credits, PERI as bank, flat fee as credit sink, bounty bootstrap, uplink-gated credits, barter-only in the bush
