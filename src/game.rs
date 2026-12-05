@@ -4,6 +4,7 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 
 use crate::commands::{help_text, Command, OHelpQuery};
+use crate::faction::Faction;
 use crate::world::object::{Bulk, EquipSlot, Material, ObjectCategory, ObjectFlag, ObjectTemplate, Weight};
 use crate::world::AreaRef;
 use crate::mob::{MobCore, MonsterInstance, Player};
@@ -18,6 +19,10 @@ pub struct GameState {
     pub monsters: HashMap<u32, MonsterInstance>,
     /// Procedurally generated templates — persisted via WorldSave on shutdown.
     pub generated_mob_templates: HashMap<String, MonsterTemplate>,
+    /// Messages queued for clients other than the acting player (comms channels,
+    /// future room-broadcast events). Drained and sent by the connection layer
+    /// after each `execute()` call.
+    pub outbox: Vec<(u32, String)>,
 }
 
 impl GameState {
@@ -27,9 +32,58 @@ impl GameState {
             players:  HashMap::new(),
             monsters: HashMap::new(),
             generated_mob_templates: HashMap::new(),
+            outbox: Vec::new(),
         };
         state.spawn_initial_mobs();
         state
+    }
+
+    fn push_outbox(&mut self, client_id: u32, text: String) {
+        self.outbox.push((client_id, text));
+    }
+
+    /// Drains and returns all messages queued for delivery to clients other
+    /// than the acting player. Called by the connection layer after execute().
+    pub fn take_outbox(&mut self) -> Vec<(u32, String)> {
+        std::mem::take(&mut self.outbox)
+    }
+
+    /// Case-insensitive lookup of an online player's client_id by display name.
+    fn find_player_by_name(&self, name: &str) -> Option<u32> {
+        let name = name.to_lowercase();
+        self.players.iter()
+            .find(|(_, p)| p.core.name.to_lowercase() == name)
+            .map(|(&id, _)| id)
+    }
+
+    /// client_ids of every other online player co-located with `client_id`.
+    fn others_at(&self, client_id: u32, loc: PlayerLocation) -> Vec<u32> {
+        self.players.iter()
+            .filter(|(id, p)| **id != client_id && p.core.location == loc)
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    /// client_ids of every other online player sharing `faction`.
+    fn others_with_faction(&self, client_id: u32, faction: Faction) -> Vec<u32> {
+        self.players.iter()
+            .filter(|(id, p)| **id != client_id && p.faction == faction)
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    /// Locations that should hear a yell from `loc`: itself, plus (for outdoor
+    /// Areas only) every area directly connected via an exit.
+    fn yell_locations(&self, loc: PlayerLocation) -> Vec<PlayerLocation> {
+        let mut locs = vec![loc];
+        if let Some(area_ref) = loc.as_area_ref() {
+            if let Some(area) = self.world.get_area(area_ref) {
+                for exit in area.exits.values() {
+                    locs.push(PlayerLocation::area(exit.zone, exit.area_id));
+                }
+            }
+        }
+        locs
     }
 
     /// Load generated templates from save back into the mob registry and
@@ -175,6 +229,13 @@ pub fn execute(cmd: Command, client_id: u32, state: &mut GameState) -> (String, 
         Command::Equipment       => (cmd_equipment(client_id, state), true),
         Command::Inventory       => (cmd_inventory(client_id, state), true),
         Command::WorldMap        => (state.world.world_map.render(), true),
+        Command::Say(text)       => (cmd_say(&text, client_id, state), true),
+        Command::Yell(text)      => (cmd_yell(&text, client_id, state), true),
+        Command::Whisper { target, text } => (cmd_whisper(&target, &text, client_id, state), true),
+        Command::Tell { target, text }    => (cmd_tell(&target, &text, client_id, state), true),
+        Command::Gossip(text)    => (cmd_gossip(&text, client_id, state), true),
+        Command::Ooc(text)       => (cmd_ooc(&text, client_id, state), true),
+        Command::FactionChat(text) => (cmd_faction_chat(&text, client_id, state), true),
         Command::Help(topic)     => (help_text(topic.as_deref()), true),
         Command::OHelp(query)    => (cmd_ohelp(&query, state), true),
         Command::Quit            => ("Farewell.\n".to_string(), false),
@@ -896,6 +957,109 @@ pub fn teleport(loc: PlayerLocation, client_id: u32, state: &mut GameState) -> S
     describe_location(client_id, state)
 }
 
+// --- communication commands ---
+
+fn cmd_say(text: &str, client_id: u32, state: &mut GameState) -> String {
+    let Some(actor) = state.players.get(&client_id) else { return String::new(); };
+    let name = actor.core.name.clone();
+    let loc  = actor.core.location;
+
+    let heard = format!("{{y}}{name} says, \"{text}\"{{/}}\n");
+    for id in state.others_at(client_id, loc) {
+        state.push_outbox(id, heard.clone());
+    }
+    format!("{{y}}You say, \"{text}\"{{/}}\n")
+}
+
+fn cmd_yell(text: &str, client_id: u32, state: &mut GameState) -> String {
+    let Some(actor) = state.players.get(&client_id) else { return String::new(); };
+    let name = actor.core.name.clone();
+    let loc  = actor.core.location;
+
+    let heard = format!("{{Y}}{name} yells, \"{text}\"{{/}}\n");
+    for target_loc in state.yell_locations(loc) {
+        for id in state.others_at(client_id, target_loc) {
+            state.push_outbox(id, heard.clone());
+        }
+    }
+    format!("{{Y}}You yell, \"{text}\"{{/}}\n")
+}
+
+fn cmd_whisper(target: &str, text: &str, client_id: u32, state: &mut GameState) -> String {
+    let Some(actor) = state.players.get(&client_id) else { return String::new(); };
+    let name = actor.core.name.clone();
+    let loc  = actor.core.location;
+
+    let Some(target_id) = state.find_player_by_name(target) else {
+        return format!("No one named '{target}' is here.\n");
+    };
+    if target_id == client_id {
+        return "You can't whisper to yourself.\n".to_string();
+    }
+    let target_loc = state.players[&target_id].core.location;
+    if target_loc != loc {
+        return format!("No one named '{target}' is here.\n");
+    }
+
+    let target_name = state.players[&target_id].core.name.clone();
+    let heard = format!("{{m}}{name} whispers, \"{text}\"{{/}}\n");
+    state.push_outbox(target_id, heard);
+    format!("{{m}}You whisper to {target_name}, \"{text}\"{{/}}\n")
+}
+
+fn cmd_tell(target: &str, text: &str, client_id: u32, state: &mut GameState) -> String {
+    let Some(actor) = state.players.get(&client_id) else { return String::new(); };
+    let name = actor.core.name.clone();
+
+    let Some(target_id) = state.find_player_by_name(target) else {
+        return format!("'{target}' is not online.\n");
+    };
+    if target_id == client_id {
+        return "You can't tell yourself anything you don't already know.\n".to_string();
+    }
+
+    let target_name = state.players[&target_id].core.name.clone();
+    let heard = format!("{{m}}{name} tells you, \"{text}\"{{/}}\n");
+    state.push_outbox(target_id, heard);
+    format!("{{m}}You tell {target_name}, \"{text}\"{{/}}\n")
+}
+
+fn cmd_gossip(text: &str, client_id: u32, state: &mut GameState) -> String {
+    let Some(actor) = state.players.get(&client_id) else { return String::new(); };
+    let name = actor.core.name.clone();
+
+    let heard = format!("{{c}}{name} gossips, \"{text}\"{{/}}\n");
+    let targets: Vec<u32> = state.players.keys().copied().filter(|&id| id != client_id).collect();
+    for id in targets {
+        state.push_outbox(id, heard.clone());
+    }
+    format!("{{c}}You gossip, \"{text}\"{{/}}\n")
+}
+
+fn cmd_ooc(text: &str, client_id: u32, state: &mut GameState) -> String {
+    let Some(actor) = state.players.get(&client_id) else { return String::new(); };
+    let name = actor.core.name.clone();
+
+    let heard = format!("{{K}}[OOC] {name}: {text}{{/}}\n");
+    let targets: Vec<u32> = state.players.keys().copied().filter(|&id| id != client_id).collect();
+    for id in targets {
+        state.push_outbox(id, heard.clone());
+    }
+    format!("{{K}}[OOC] You: {text}{{/}}\n")
+}
+
+fn cmd_faction_chat(text: &str, client_id: u32, state: &mut GameState) -> String {
+    let Some(actor) = state.players.get(&client_id) else { return String::new(); };
+    let name    = actor.core.name.clone();
+    let faction = actor.faction;
+
+    let heard = format!("{{G}}[{}] {name}: {text}{{/}}\n", faction.label());
+    for id in state.others_with_faction(client_id, faction) {
+        state.push_outbox(id, heard.clone());
+    }
+    format!("{{G}}[{}] You: {text}{{/}}\n", faction.label())
+}
+
 fn cmd_inventory(client_id: u32, state: &GameState) -> String {
     let player = match state.players.get(&client_id) {
         Some(p) => p,
@@ -1383,6 +1547,116 @@ mod tests {
         let expected_north = PlayerLocation::area(HexCoord::new(0, 0), 2);
         assert_eq!(state.players[&CLIENT].core.location, expected_north);
         assert_eq!(state.players[&1].core.location, start_loc());
+    }
+
+    // --- communication ---
+
+    #[test]
+    fn say_reaches_other_player_in_same_location() {
+        let mut state = make_state();
+        state.add_player(1, "tester2", "Tester2", start_loc());
+        let (out, _) = execute(Command::Say("hello".to_string()), CLIENT, &mut state);
+        assert!(out.contains("You say"));
+        let outbox = state.take_outbox();
+        assert_eq!(outbox, vec![(1, "{y}Tester says, \"hello\"{/}\n".to_string())]);
+    }
+
+    #[test]
+    fn say_does_not_reach_other_locations() {
+        let mut state = make_state();
+        state.add_player(1, "tester2", "Tester2", start_loc());
+        execute(Command::Go(Direction::North), 1, &mut state);
+        execute(Command::Say("hello".to_string()), CLIENT, &mut state);
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn yell_reaches_adjacent_area() {
+        let mut state = make_state();
+        // Area 2 is connected north of the start area (area 1).
+        state.add_player(1, "tester2", "Tester2", PlayerLocation::area(HexCoord::new(0, 0), 2));
+        execute(Command::Yell("incoming!".to_string()), CLIENT, &mut state);
+        let outbox = state.take_outbox();
+        assert_eq!(outbox, vec![(1, "{Y}Tester yells, \"incoming!\"{/}\n".to_string())]);
+    }
+
+    #[test]
+    fn whisper_delivers_to_target_only() {
+        let mut state = make_state();
+        state.add_player(1, "tester2", "Tester2", start_loc());
+        let (out, _) = execute(
+            Command::Whisper { target: "tester2".to_string(), text: "psst".to_string() },
+            CLIENT, &mut state,
+        );
+        assert!(out.contains("You whisper to Tester2"));
+        assert_eq!(state.take_outbox(), vec![(1, "{m}Tester whispers, \"psst\"{/}\n".to_string())]);
+    }
+
+    #[test]
+    fn whisper_fails_when_target_not_co_located() {
+        let mut state = make_state();
+        state.add_player(1, "tester2", "Tester2", start_loc());
+        execute(Command::Go(Direction::North), 1, &mut state);
+        let (out, _) = execute(
+            Command::Whisper { target: "tester2".to_string(), text: "psst".to_string() },
+            CLIENT, &mut state,
+        );
+        assert!(out.contains("No one named"));
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn tell_delivers_regardless_of_location() {
+        let mut state = make_state();
+        state.add_player(1, "tester2", "Tester2", start_loc());
+        execute(Command::Go(Direction::North), 1, &mut state);
+        let (out, _) = execute(
+            Command::Tell { target: "tester2".to_string(), text: "hey".to_string() },
+            CLIENT, &mut state,
+        );
+        assert!(out.contains("You tell Tester2"));
+        assert_eq!(state.take_outbox(), vec![(1, "{m}Tester tells you, \"hey\"{/}\n".to_string())]);
+    }
+
+    #[test]
+    fn tell_unknown_player_fails() {
+        let mut state = make_state();
+        let (out, _) = execute(
+            Command::Tell { target: "nobody".to_string(), text: "hey".to_string() },
+            CLIENT, &mut state,
+        );
+        assert!(out.contains("not online"));
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn gossip_reaches_everyone_online_regardless_of_location() {
+        let mut state = make_state();
+        state.add_player(1, "tester2", "Tester2", start_loc());
+        execute(Command::Go(Direction::North), 1, &mut state);
+        execute(Command::Gossip("hi all".to_string()), CLIENT, &mut state);
+        assert_eq!(state.take_outbox(), vec![(1, "{c}Tester gossips, \"hi all\"{/}\n".to_string())]);
+    }
+
+    #[test]
+    fn faction_chat_reaches_only_same_faction() {
+        let mut state = make_state();
+        state.add_player(1, "tester2", "Tester2", start_loc());
+        state.players.get_mut(&1).unwrap().faction = crate::faction::Faction::Corporate;
+        execute(Command::FactionChat("status?".to_string()), CLIENT, &mut state);
+        assert!(state.take_outbox().is_empty(), "different faction should not hear it");
+    }
+
+    #[test]
+    fn faction_chat_reaches_same_faction_player() {
+        let mut state = make_state();
+        state.add_player(1, "tester2", "Tester2", start_loc());
+        // Both default to Colonist.
+        execute(Command::FactionChat("status?".to_string()), CLIENT, &mut state);
+        assert_eq!(
+            state.take_outbox(),
+            vec![(1, "{G}[Colonist] Tester: status?{/}\n".to_string())]
+        );
     }
 
     // --- direction restriction in area mode ---

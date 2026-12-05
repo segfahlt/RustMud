@@ -9,3 +9,4 @@ Design and lore documents for RustMud. These are the authoritative files — com
 - [NPC / AI dialogue](design_npc_ai.md) — reactive/scripted/AI hybrid, TalkChannel enum, async delivery, locality rules, AiPendingCall
 - [Power generation](design_power.md) — placeholder; relay towers, coherence taps, open questions
 - [Economy](design_economy.md) — Bodega entity, barter + credits, PERI as bank, flat fee as credit sink, bounty bootstrap, uplink-gated credits, barter-only in the bush
+- [Communication engine](design_comms.md) — say/yell/whisper/tell/gossip/ooc/faction channels, GameState.outbox delivery, minimal Faction model

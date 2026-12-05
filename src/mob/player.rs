@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::faction::Faction;
 use crate::world::{ObjectInstance, ObjectRegistry, PlayerLocation};
 use crate::world::object::EquipSlot;
 use super::core::MobCore;
@@ -67,6 +68,8 @@ pub struct Player {
     pub last_area:    Option<PlayerLocation>,
     /// Cached from session permissions — controls admin-only display (e.g. room IDs).
     pub is_admin:     bool,
+    /// Cached from the character file — determines who hears faction channel chat.
+    pub faction:      Faction,
 }
 
 impl Player {
@@ -78,6 +81,7 @@ impl Player {
             equipment:    Equipment::default(),
             last_area:    None,
             is_admin:     false,
+            faction:      Faction::default(),
         }
     }
 }

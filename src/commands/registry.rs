@@ -161,6 +161,55 @@ impl Registry {
                 parse: |_| Ok(Command::WorldMap),
             },
             CommandDef {
+                name: "say", priority: 15, aliases: &[],
+                category: Category::Communication,
+                usage: "say <message>",
+                description: "Say something to everyone in your location.",
+                parse: parse_say,
+            },
+            CommandDef {
+                name: "yell", priority: 15, aliases: &["shout"],
+                category: Category::Communication,
+                usage: "yell <message>",
+                description: "Yell something — carries to adjacent areas as well.",
+                parse: parse_yell,
+            },
+            CommandDef {
+                name: "whisper", priority: 15, aliases: &[],
+                category: Category::Communication,
+                usage: "whisper <player> <message>",
+                description: "Privately say something to a player in your location.",
+                parse: parse_whisper,
+            },
+            CommandDef {
+                name: "tell", priority: 15, aliases: &[],
+                category: Category::Communication,
+                usage: "tell <player> <message>",
+                description: "Privately message a player anywhere on the planet (comm implant).",
+                parse: parse_tell,
+            },
+            CommandDef {
+                name: "gossip", priority: 15, aliases: &[],
+                category: Category::Communication,
+                usage: "gossip <message>",
+                description: "Chat with every player online, regardless of location.",
+                parse: parse_gossip,
+            },
+            CommandDef {
+                name: "ooc", priority: 15, aliases: &[],
+                category: Category::Communication,
+                usage: "ooc <message>",
+                description: "Out-of-character chat with every player online.",
+                parse: parse_ooc,
+            },
+            CommandDef {
+                name: "faction", priority: 15, aliases: &[],
+                category: Category::Communication,
+                usage: "faction <message>",
+                description: "Chat with every online player who shares your faction.",
+                parse: parse_faction_chat,
+            },
+            CommandDef {
                 name: "go", priority: 10, aliases: &["move"],
                 category: Category::Movement,
                 usage: "go <direction>",
@@ -530,6 +579,63 @@ fn parse_remove(rest: &str) -> Result<Command, ParseError> {
         return Err(ParseError::MissingTarget("Remove what?".to_string()));
     }
     Ok(Command::Remove(rest.to_string()))
+}
+
+fn parse_say(rest: &str) -> Result<Command, ParseError> {
+    if rest.is_empty() {
+        return Err(ParseError::MissingTarget("Say what?".to_string()));
+    }
+    Ok(Command::Say(rest.to_string()))
+}
+
+fn parse_yell(rest: &str) -> Result<Command, ParseError> {
+    if rest.is_empty() {
+        return Err(ParseError::MissingTarget("Yell what?".to_string()));
+    }
+    Ok(Command::Yell(rest.to_string()))
+}
+
+fn parse_gossip(rest: &str) -> Result<Command, ParseError> {
+    if rest.is_empty() {
+        return Err(ParseError::MissingTarget("Gossip what?".to_string()));
+    }
+    Ok(Command::Gossip(rest.to_string()))
+}
+
+fn parse_ooc(rest: &str) -> Result<Command, ParseError> {
+    if rest.is_empty() {
+        return Err(ParseError::MissingTarget("Say what out-of-character?".to_string()));
+    }
+    Ok(Command::Ooc(rest.to_string()))
+}
+
+fn parse_faction_chat(rest: &str) -> Result<Command, ParseError> {
+    if rest.is_empty() {
+        return Err(ParseError::MissingTarget("Say what to your faction?".to_string()));
+    }
+    Ok(Command::FactionChat(rest.to_string()))
+}
+
+fn parse_whisper(rest: &str) -> Result<Command, ParseError> {
+    let usage = "Usage: whisper <player> <message>";
+    let mut parts = rest.splitn(2, ' ');
+    let target = parts.next().unwrap_or("").trim();
+    let text   = parts.next().unwrap_or("").trim();
+    if target.is_empty() || text.is_empty() {
+        return Err(ParseError::MissingTarget(usage.to_string()));
+    }
+    Ok(Command::Whisper { target: target.to_string(), text: text.to_string() })
+}
+
+fn parse_tell(rest: &str) -> Result<Command, ParseError> {
+    let usage = "Usage: tell <player> <message>";
+    let mut parts = rest.splitn(2, ' ');
+    let target = parts.next().unwrap_or("").trim();
+    let text   = parts.next().unwrap_or("").trim();
+    if target.is_empty() || text.is_empty() {
+        return Err(ParseError::MissingTarget(usage.to_string()));
+    }
+    Ok(Command::Tell { target: target.to_string(), text: text.to_string() })
 }
 
 fn parse_go(rest: &str) -> Result<Command, ParseError> {

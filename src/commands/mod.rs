@@ -39,6 +39,13 @@ pub enum Command {
     Equipment,                  // equipment | eq
     Inventory,                  // inventory | i
     WorldMap,                   // wmap | worldmap
+    Say(String),                 // say <message>            — current location only
+    Yell(String),                // yell <message>            — current location + adjacent areas
+    Whisper { target: String, text: String },  // whisper <player> <message> — same location, private
+    Tell { target: String, text: String },     // tell <player> <message>    — anywhere, private
+    Gossip(String),              // gossip <message>          — global
+    Ooc(String),                 // ooc <message>             — global, out-of-character
+    FactionChat(String),         // faction <message>         — everyone online sharing your faction
     Help(Option<String>),       // help | help <topic>
     OHelp(OHelpQuery),          // ohelp object reference system
     OFind(String),              // ofind <template_id>  [Admin|Builder]
@@ -280,6 +287,37 @@ mod tests {
     }
     #[test] fn parse_mobgen_bad_coords() { assert!(matches!(parse("mobgen 0 x 1"),  Err(ParseError::MissingTarget(_)))); }
     #[test] fn parse_mobgen_wrong_count() { assert!(matches!(parse("mobgen 0 1"),   Err(ParseError::MissingTarget(_)))); }
+
+    // --- communication ---
+    #[test] fn parse_say()            { assert!(matches!(parse("say hello"),      Ok(Command::Say(_)))); }
+    #[test] fn parse_say_nothing()    { assert!(matches!(parse("say"),            Err(ParseError::MissingTarget(_)))); }
+    #[test] fn parse_yell()           { assert!(matches!(parse("yell help"),      Ok(Command::Yell(_)))); }
+    #[test] fn parse_shout_alias()    { assert!(matches!(parse("shout help"),     Ok(Command::Yell(_)))); }
+    #[test] fn parse_yell_nothing()   { assert!(matches!(parse("yell"),           Err(ParseError::MissingTarget(_)))); }
+    #[test] fn parse_gossip()         { assert!(matches!(parse("gossip hi all"),  Ok(Command::Gossip(_)))); }
+    #[test] fn parse_gossip_nothing() { assert!(matches!(parse("gossip"),         Err(ParseError::MissingTarget(_)))); }
+    #[test] fn parse_ooc()            { assert!(matches!(parse("ooc brb"),        Ok(Command::Ooc(_)))); }
+    #[test] fn parse_ooc_nothing()    { assert!(matches!(parse("ooc"),            Err(ParseError::MissingTarget(_)))); }
+    #[test] fn parse_faction_chat()   { assert!(matches!(parse("faction status?"),Ok(Command::FactionChat(_)))); }
+    #[test] fn parse_faction_nothing(){ assert!(matches!(parse("faction"),        Err(ParseError::MissingTarget(_)))); }
+    #[test]
+    fn parse_whisper() {
+        assert!(matches!(
+            parse("whisper Bob hey there"),
+            Ok(Command::Whisper { .. })
+        ));
+    }
+    #[test] fn parse_whisper_no_target()  { assert!(matches!(parse("whisper"),     Err(ParseError::MissingTarget(_)))); }
+    #[test] fn parse_whisper_no_message() { assert!(matches!(parse("whisper Bob"), Err(ParseError::MissingTarget(_)))); }
+    #[test]
+    fn parse_tell() {
+        assert!(matches!(
+            parse("tell Bob hey there"),
+            Ok(Command::Tell { .. })
+        ));
+    }
+    #[test] fn parse_tell_no_target()  { assert!(matches!(parse("tell"),     Err(ParseError::MissingTarget(_)))); }
+    #[test] fn parse_tell_no_message() { assert!(matches!(parse("tell Bob"), Err(ParseError::MissingTarget(_)))); }
 
     // --- help ---
     #[test] fn parse_help()       { assert!(matches!(parse("help"),      Ok(Command::Help(None)))); }

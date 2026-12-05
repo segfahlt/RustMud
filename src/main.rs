@@ -6,6 +6,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
 use rustmud::commands::{parse, Command};
+use rustmud::faction::Faction;
 use rustmud::game::{describe_location, execute, teleport, GameState};
 use rustmud::persist::{
     character_name_taken, has_perm, hash_password, load_account, load_character, load_world_save,
@@ -433,6 +434,7 @@ async fn on_char_name(
         name:          input.clone(),
         home_location: None,
         permissions,
+        faction:       Faction::default(),
     }).unwrap_or_else(|e| eprintln!("Could not write character: {e}"));
 
     if let Some(mut account) = load_account(Path::new(ACCOUNTS_DIR), &account_id) {
@@ -531,6 +533,7 @@ async fn on_command(
         }
         Ok(Command::Quit) => {
             let (output, _) = execute(Command::Quit, client_id, state);
+            send_outbox(state, writer).await;
             send(writer, GatewayMsg::Output { client_id, text: output }).await;
             send(writer, GatewayMsg::Disconnect { client_id }).await;
             state.remove_player(client_id);
@@ -538,6 +541,7 @@ async fn on_command(
         }
         Ok(cmd) => {
             let (output, keep_playing) = execute(cmd, client_id, state);
+            send_outbox(state, writer).await;
             if !keep_playing {
                 send(writer, GatewayMsg::Output { client_id, text: output }).await;
                 send(writer, GatewayMsg::Disconnect { client_id }).await;
@@ -585,6 +589,7 @@ async fn restore_character(
         p.core.health     = health;
         p.core.max_health = max_health;
         p.is_admin        = has_perm(&permissions, Permission::Admin);
+        p.faction         = char_file.as_ref().map(|f| f.faction).unwrap_or_default();
         if let Some(cs) = save.characters.get(character_id) {
             p.inventory  = cs.inventory.clone();
             p.equipment  = cs.equipment.clone();
@@ -932,4 +937,12 @@ async fn send(writer: &mut tokio::net::unix::OwnedWriteHalf, msg: GatewayMsg) {
     let mut line = serde_json::to_string(&msg).unwrap();
     line.push('\n');
     let _ = writer.write_all(line.as_bytes()).await;
+}
+
+/// Delivers any messages a command queued for players other than the actor
+/// (comms channels, room broadcasts) and clears the queue.
+async fn send_outbox(state: &mut GameState, writer: &mut tokio::net::unix::OwnedWriteHalf) {
+    for (client_id, text) in state.take_outbox() {
+        send(writer, GatewayMsg::Output { client_id, text }).await;
+    }
 }

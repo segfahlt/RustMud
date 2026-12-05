@@ -9,6 +9,7 @@ use argon2::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::faction::Faction;
 use crate::mob::Equipment;
 use crate::world::{MonsterTemplate, ObjectInstance, PlayerLocation};
 
@@ -67,6 +68,8 @@ pub struct CharacterFile {
     pub home_location: Option<PlayerLocation>,
     #[serde(default = "default_permissions")]
     pub permissions: HashSet<Permission>,
+    #[serde(default)]
+    pub faction: Faction,
 }
 
 // --- Save data (written on shutdown, read on startup) ---
