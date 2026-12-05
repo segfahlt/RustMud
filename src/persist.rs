@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::Path;
 
 use argon2::{
@@ -72,8 +72,10 @@ pub struct CharacterFile {
     pub faction: Faction,
 }
 
-// --- Save data (written on shutdown, read on startup) ---
+// --- Player state (one file per character in data/state/players/) ---
 
+/// The parts of a character that change during play. Kept in its own file per
+/// character so saving a departing player touches nothing else.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CharacterSave {
     pub location:   PlayerLocation,
@@ -88,10 +90,14 @@ pub struct CharacterSave {
     pub last_area:  Option<PlayerLocation>,
 }
 
+// --- World save (data/save/state.json) ---
+
 #[derive(Debug, Serialize, Deserialize, Default)]
 pub struct WorldSave {
-    #[serde(default)]
-    pub characters: HashMap<String, CharacterSave>,  // character_id → save
+    /// Legacy: player state used to live here. Read only so `migrate_character_saves`
+    /// can move it into per-player files; empty (and omitted) once migrated.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub characters: HashMap<String, CharacterSave>,
     /// Objects on Area floors, keyed by "zone_q:zone_r:area_id".
     #[serde(default)]
     pub area_objects: HashMap<String, Vec<ObjectInstance>>,
@@ -127,9 +133,8 @@ pub fn load_account(accounts_dir: &Path, id: &str) -> Option<AccountFile> {
 }
 
 pub fn write_account(accounts_dir: &Path, account: &AccountFile) -> io::Result<()> {
-    fs::create_dir_all(accounts_dir)?;
     let path = accounts_dir.join(format!("{}.json", account.username));
-    fs::write(path, serde_json::to_string_pretty(account)?)
+    write_atomic(&path, &serde_json::to_string_pretty(account)?)
 }
 
 // --- Character I/O ---
@@ -140,9 +145,8 @@ pub fn load_character(chars_dir: &Path, id: &str) -> Option<CharacterFile> {
 }
 
 pub fn write_character(chars_dir: &Path, character: &CharacterFile) -> io::Result<()> {
-    fs::create_dir_all(chars_dir)?;
     let path = chars_dir.join(format!("{}.json", character.id));
-    fs::write(path, serde_json::to_string_pretty(character)?)
+    write_atomic(&path, &serde_json::to_string_pretty(character)?)
 }
 
 pub fn character_name_taken(chars_dir: &Path, id: &str) -> bool {
@@ -151,18 +155,214 @@ pub fn character_name_taken(chars_dir: &Path, id: &str) -> bool {
 
 // --- World save I/O ---
 
-pub fn load_world_save(path: &Path) -> WorldSave {
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+/// A missing file means a fresh world and yields an empty save. Any other failure
+/// is an error: falling back to an empty save here would let the next write
+/// overwrite every offline character's progress.
+pub fn load_world_save(path: &Path) -> io::Result<WorldSave> {
+    let text = match fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(WorldSave::default()),
+        Err(e) => return Err(e),
+    };
+    serde_json::from_str(&text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
 pub fn write_world_save(save: &WorldSave, path: &Path) -> io::Result<()> {
+    write_atomic(path, &serde_json::to_string_pretty(save)?)
+}
+
+/// Copies the save to `<path>.bak`. Called once at startup, after the save has
+/// loaded cleanly, so the backup is the last known-good state rather than
+/// something overwritten by every autosave.
+pub fn backup_world_save(path: &Path) -> io::Result<()> {
+    match fs::read_to_string(path) {
+        Ok(text) => write_atomic(&backup_path(path), &text),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+// --- Player state I/O ---
+
+fn player_path(players_dir: &Path, id: &str) -> std::path::PathBuf {
+    players_dir.join(format!("{id}.json"))
+}
+
+/// `Ok(None)` means the character has never been saved (a new character).
+/// An unreadable or unparseable file is an error, so the caller can refuse the
+/// login instead of starting the character fresh and overwriting the record.
+pub fn load_player_save(players_dir: &Path, id: &str) -> io::Result<Option<CharacterSave>> {
+    let text = match fs::read_to_string(player_path(players_dir, id)) {
+        Ok(t) => t,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    serde_json::from_str(&text)
+        .map(Some)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+/// Writes the player's record and keeps the previous good version as
+/// `<id>.json.bak`. A previous file that doesn't parse is not copied, so a
+/// damaged record can never overwrite a good backup.
+/// An unchanged record is not rewritten, which keeps autosave cheap and the
+/// backup one real change old rather than one autosave old.
+pub fn write_player_save(players_dir: &Path, id: &str, save: &CharacterSave) -> io::Result<()> {
+    let path = player_path(players_dir, id);
+    let new_text = serde_json::to_string_pretty(save)?;
+    let previous = fs::read_to_string(&path).ok();
+    if previous.as_deref() == Some(new_text.as_str()) {
+        return Ok(());
+    }
+    let previous = previous.filter(|text| serde_json::from_str::<CharacterSave>(text).is_ok());
+    write_atomic(&path, &new_text)?;
+    if let Some(text) = previous {
+        write_atomic(&backup_path(&path), &text).map_err(|e| {
+            io::Error::new(e.kind(), format!("saved, but could not update backup: {e}"))
+        })?;
+    }
+    Ok(())
+}
+
+#[derive(Debug)]
+pub enum PlayerLoad {
+    /// Neither a record nor a backup exists: a character that has never been saved.
+    New,
+    Loaded(CharacterSave),
+    /// Came from `<id>.json.bak` because the main record was damaged or missing.
+    /// `main_error` is None when the main record was missing (e.g. it was
+    /// quarantined after an earlier restore and no save has happened since).
+    FromBackup { save: CharacterSave, main_error: Option<io::Error> },
+}
+
+/// Errors only when the main record is damaged and no readable backup exists.
+pub fn load_player_with_fallback(players_dir: &Path, id: &str) -> io::Result<PlayerLoad> {
+    let main_error = match load_player_save(players_dir, id) {
+        Ok(Some(cs)) => return Ok(PlayerLoad::Loaded(cs)),
+        Ok(None)     => None,
+        Err(e)       => Some(e),
+    };
+    let backup = backup_path(&player_path(players_dir, id));
+    let parsed = fs::read_to_string(&backup).ok()
+        .and_then(|text| serde_json::from_str::<CharacterSave>(&text).ok());
+    match (parsed, main_error) {
+        (Some(save), main_error) => Ok(PlayerLoad::FromBackup { save, main_error }),
+        (None, None)             => Ok(PlayerLoad::New),
+        (None, Some(e))          => Err(e),
+    }
+}
+
+fn unix_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn rename_aside(path: &Path, tag: &str) -> io::Result<std::path::PathBuf> {
+    let base = path.as_os_str().to_owned();
+    let stamp = unix_secs();
+    let mut n = 0;
+    loop {
+        let mut name = base.clone();
+        if n == 0 {
+            name.push(format!(".{tag}-{stamp}"));
+        } else {
+            name.push(format!(".{tag}-{stamp}-{n}"));
+        }
+        let dest = std::path::PathBuf::from(name);
+        if !dest.exists() {
+            fs::rename(path, &dest)?;
+            return Ok(dest);
+        }
+        n += 1;
+    }
+}
+
+/// Moves a damaged record aside for inspection, so the next save writes a
+/// fresh file and the good backup is left alone. Timestamped so a later
+/// incident never overwrites an earlier one.
+pub fn quarantine_player_save(players_dir: &Path, id: &str) -> io::Result<std::path::PathBuf> {
+    rename_aside(&player_path(players_dir, id), "corrupt")
+}
+
+/// A brand-new character must not inherit files left behind by a deleted
+/// character with the same id. They are renamed aside, not deleted.
+pub fn retire_player_files(players_dir: &Path, id: &str) -> io::Result<Vec<std::path::PathBuf>> {
+    let main = player_path(players_dir, id);
+    let mut moved = Vec::new();
+    for path in [backup_path(&main), main] {
+        if path.exists() {
+            moved.push(rename_aside(&path, "orphaned")?);
+        }
+    }
+    Ok(moved)
+}
+
+pub fn load_all_player_saves(players_dir: &Path) -> (Vec<(String, CharacterSave)>, Vec<String>) {
+    let mut saves = Vec::new();
+    let mut unreadable = Vec::new();
+    let Ok(entries) = fs::read_dir(players_dir) else { return (saves, unreadable) };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") { continue; }
+        let Some(id) = path.file_stem().and_then(|s| s.to_str()) else { continue };
+        match load_player_with_fallback(players_dir, id) {
+            Ok(PlayerLoad::Loaded(cs))                 => saves.push((id.to_string(), cs)),
+            Ok(PlayerLoad::FromBackup { save, .. })    => saves.push((id.to_string(), save)),
+            Ok(PlayerLoad::New)                        => {}
+            Err(_)                                     => unreadable.push(id.to_string()),
+        }
+    }
+    saves.sort_by(|a, b| a.0.cmp(&b.0));
+    unreadable.sort();
+    (saves, unreadable)
+}
+
+/// Moves player state from the legacy `WorldSave.characters` map into per-player
+/// files. An existing player file is never overwritten. The map is only cleared
+/// once every entry is safely on disk. Returns how many files were written.
+pub fn migrate_character_saves(save: &mut WorldSave, players_dir: &Path) -> io::Result<usize> {
+    let mut written = 0;
+    for (id, cs) in &save.characters {
+        if player_path(players_dir, id).exists() { continue; }
+        write_player_save(players_dir, id, cs)?;
+        written += 1;
+    }
+    save.characters.clear();
+    Ok(written)
+}
+
+pub fn backup_path(path: &Path) -> std::path::PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".bak");
+    name.into()
+}
+
+/// Write to a sibling temp file, fsync it, then rename over the target, so a
+/// crash mid-write leaves either the old file or the new one, never a torn one.
+pub fn write_atomic(path: &Path, contents: &str) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    fs::write(path, serde_json::to_string_pretty(save)?)
+    let mut tmp_name = path.as_os_str().to_owned();
+    tmp_name.push(".tmp");
+    let tmp = std::path::PathBuf::from(tmp_name);
+    {
+        let mut f = fs::File::create(&tmp)?;
+        // Before writing, so the contents are never readable with looser permissions.
+        if let Ok(meta) = fs::metadata(path) {
+            f.set_permissions(meta.permissions())?;
+        }
+        f.write_all(contents.as_bytes())?;
+        f.sync_all()?;
+    }
+    fs::rename(&tmp, path)?;
+    // Persist the rename itself; without this a power loss can undo it.
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        let _ = fs::File::open(dir).and_then(|d| d.sync_all());
+    }
+    Ok(())
 }
 
 // --- Tests ---
@@ -218,6 +418,355 @@ mod tests {
             restored.room_objects[&7][0].bound_to.as_deref(),
             Some("alice")
         );
+    }
+
+    fn scratch_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir()
+            .join(format!("rustmud_persist_{}_{}", name, std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn load_world_save_missing_file_is_empty() {
+        let dir = scratch_dir("missing");
+        let save = load_world_save(&dir.join("state.json")).unwrap();
+        assert!(save.characters.is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn load_world_save_corrupt_file_is_error() {
+        let dir = scratch_dir("corrupt");
+        let path = dir.join("state.json");
+        fs::write(&path, "{\"characters\": {\"alice\": ").unwrap();
+        let err = load_world_save(&path).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn write_world_save_round_trips_and_leaves_no_temp_file() {
+        let dir = scratch_dir("roundtrip");
+        let path = dir.join("save").join("state.json");
+        let mut save = WorldSave::default();
+        save.room_objects.insert(3, vec![make_obj("scrap")]);
+        write_world_save(&save, &path).unwrap();
+
+        let loaded = load_world_save(&path).unwrap();
+        assert_eq!(loaded.room_objects[&3][0].template_id, "scrap");
+        assert!(!dir.join("save").join("state.json.tmp").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn backup_path_appends_bak() {
+        assert_eq!(
+            backup_path(Path::new("data/save/state.json")),
+            Path::new("data/save/state.json.bak")
+        );
+    }
+
+    #[test]
+    fn backup_world_save_snapshots_current_file() {
+        let dir = scratch_dir("backup");
+        let path = dir.join("state.json");
+        let mut first = WorldSave::default();
+        first.room_objects.insert(1, vec![make_obj("old")]);
+        write_world_save(&first, &path).unwrap();
+        backup_world_save(&path).unwrap();
+
+        let mut second = WorldSave::default();
+        second.room_objects.insert(1, vec![make_obj("new")]);
+        write_world_save(&second, &path).unwrap();
+
+        let backup = load_world_save(&backup_path(&path)).unwrap();
+        assert_eq!(backup.room_objects[&1][0].template_id, "old");
+        assert_eq!(load_world_save(&path).unwrap().room_objects[&1][0].template_id, "new");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn backup_world_save_missing_file_is_ok() {
+        let dir = scratch_dir("backup_missing");
+        let path = dir.join("state.json");
+        backup_world_save(&path).unwrap();
+        assert!(!backup_path(&path).exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_atomic_preserves_existing_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch_dir("perms");
+        let path = dir.join("acct.json");
+        write_atomic(&path, "one").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        write_atomic(&path, "two").unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn write_atomic_replaces_existing_file() {
+        let dir = scratch_dir("atomic");
+        let path = dir.join("f.json");
+        write_atomic(&path, "one").unwrap();
+        write_atomic(&path, "two").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "two");
+        assert!(!dir.join("f.json.tmp").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn sample_player(room_id: u32) -> CharacterSave {
+        CharacterSave {
+            location:   PlayerLocation::room(room_id),
+            health:     40,
+            max_health: 100,
+            inventory:  vec![make_obj("knife")],
+            equipment:  Equipment::default(),
+            last_area:  None,
+        }
+    }
+
+    #[test]
+    fn player_save_round_trips() {
+        let dir = scratch_dir("player_rt");
+        write_player_save(&dir, "alice", &sample_player(7)).unwrap();
+        let cs = load_player_save(&dir, "alice").unwrap().unwrap();
+        assert_eq!(cs.location, PlayerLocation::room(7));
+        assert_eq!(cs.health, 40);
+        assert_eq!(cs.inventory[0].template_id, "knife");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn load_player_save_missing_is_none() {
+        let dir = scratch_dir("player_missing");
+        assert!(load_player_save(&dir, "nobody").unwrap().is_none());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn load_player_save_corrupt_is_error() {
+        let dir = scratch_dir("player_corrupt");
+        fs::write(dir.join("alice.json"), "{\"location\":").unwrap();
+        assert_eq!(load_player_save(&dir, "alice").unwrap_err().kind(), io::ErrorKind::InvalidData);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn load_all_player_saves_separates_unreadable() {
+        let dir = scratch_dir("player_all");
+        write_player_save(&dir, "bob", &sample_player(2)).unwrap();
+        write_player_save(&dir, "alice", &sample_player(1)).unwrap();
+        fs::write(dir.join("carol.json"), "garbage").unwrap();
+        fs::write(dir.join("notes.txt"), "ignored").unwrap();
+
+        let (saves, bad) = load_all_player_saves(&dir);
+        let ids: Vec<&str> = saves.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids, vec!["alice", "bob"]);
+        assert_eq!(bad, vec!["carol".to_string()]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn write_player_save_keeps_previous_version_as_backup() {
+        let dir = scratch_dir("player_bak");
+        write_player_save(&dir, "alice", &sample_player(1)).unwrap();
+        assert!(!dir.join("alice.json.bak").exists());
+        write_player_save(&dir, "alice", &sample_player(2)).unwrap();
+
+        let bak: CharacterSave =
+            serde_json::from_str(&fs::read_to_string(dir.join("alice.json.bak")).unwrap()).unwrap();
+        assert_eq!(bak.location, PlayerLocation::room(1));
+        assert_eq!(load_player_save(&dir, "alice").unwrap().unwrap().location, PlayerLocation::room(2));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn write_player_save_never_backs_up_a_damaged_file() {
+        let dir = scratch_dir("player_bak_damaged");
+        write_player_save(&dir, "alice", &sample_player(1)).unwrap();
+        write_player_save(&dir, "alice", &sample_player(2)).unwrap();
+        fs::write(dir.join("alice.json"), "{ truncated").unwrap();
+        write_player_save(&dir, "alice", &sample_player(3)).unwrap();
+
+        let bak: CharacterSave =
+            serde_json::from_str(&fs::read_to_string(dir.join("alice.json.bak")).unwrap()).unwrap();
+        assert_eq!(bak.location, PlayerLocation::room(1));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn fallback_load_uses_main_when_readable() {
+        let dir = scratch_dir("fallback_main");
+        write_player_save(&dir, "alice", &sample_player(1)).unwrap();
+        write_player_save(&dir, "alice", &sample_player(2)).unwrap();
+        match load_player_with_fallback(&dir, "alice").unwrap() {
+            PlayerLoad::Loaded(cs) => assert_eq!(cs.location, PlayerLocation::room(2)),
+            other => panic!("expected Loaded, got {other:?}"),
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn fallback_load_uses_backup_when_main_damaged() {
+        let dir = scratch_dir("fallback_bak");
+        write_player_save(&dir, "alice", &sample_player(1)).unwrap();
+        write_player_save(&dir, "alice", &sample_player(2)).unwrap();
+        fs::write(dir.join("alice.json"), "{ truncated").unwrap();
+        match load_player_with_fallback(&dir, "alice").unwrap() {
+            PlayerLoad::FromBackup { save, main_error } => {
+                assert_eq!(save.location, PlayerLocation::room(1));
+                assert_eq!(main_error.unwrap().kind(), io::ErrorKind::InvalidData);
+            }
+            other => panic!("expected FromBackup, got {other:?}"),
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn fallback_load_uses_backup_when_main_missing() {
+        let dir = scratch_dir("fallback_bak_missing");
+        write_player_save(&dir, "alice", &sample_player(1)).unwrap();
+        write_player_save(&dir, "alice", &sample_player(2)).unwrap();
+        quarantine_player_save(&dir, "alice").unwrap();
+        match load_player_with_fallback(&dir, "alice").unwrap() {
+            PlayerLoad::FromBackup { save, main_error } => {
+                assert_eq!(save.location, PlayerLocation::room(1));
+                assert!(main_error.is_none());
+            }
+            other => panic!("expected FromBackup, got {other:?}"),
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn write_player_save_skips_unchanged_record() {
+        let dir = scratch_dir("player_unchanged");
+        let second = sample_player(2);
+        write_player_save(&dir, "alice", &sample_player(1)).unwrap();
+        write_player_save(&dir, "alice", &second).unwrap();
+        write_player_save(&dir, "alice", &second).unwrap();
+        let bak: CharacterSave =
+            serde_json::from_str(&fs::read_to_string(dir.join("alice.json.bak")).unwrap()).unwrap();
+        assert_eq!(bak.location, PlayerLocation::room(1));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn retire_player_files_moves_leftovers_aside() {
+        let dir = scratch_dir("retire");
+        write_player_save(&dir, "zed", &sample_player(1)).unwrap();
+        write_player_save(&dir, "zed", &sample_player(2)).unwrap();
+        let moved = retire_player_files(&dir, "zed").unwrap();
+        assert_eq!(moved.len(), 2);
+        assert!(moved.iter().all(|p| p.exists()));
+        assert!(!dir.join("zed.json").exists() && !dir.join("zed.json.bak").exists());
+        assert!(matches!(load_player_with_fallback(&dir, "zed").unwrap(), PlayerLoad::New));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn retire_player_files_with_nothing_is_ok() {
+        let dir = scratch_dir("retire_none");
+        assert!(retire_player_files(&dir, "nobody").unwrap().is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn load_all_player_saves_uses_backup_for_damaged_main() {
+        let dir = scratch_dir("player_all_fallback");
+        write_player_save(&dir, "carol", &sample_player(1)).unwrap();
+        write_player_save(&dir, "carol", &sample_player(2)).unwrap();
+        fs::write(dir.join("carol.json"), "garbage").unwrap();
+        let (saves, bad) = load_all_player_saves(&dir);
+        assert_eq!(saves[0].1.location, PlayerLocation::room(1));
+        assert!(bad.is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn fallback_load_errors_when_both_damaged() {
+        let dir = scratch_dir("fallback_both");
+        fs::write(dir.join("alice.json"), "{ truncated").unwrap();
+        fs::write(dir.join("alice.json.bak"), "also bad").unwrap();
+        assert!(load_player_with_fallback(&dir, "alice").is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn fallback_load_missing_is_new() {
+        let dir = scratch_dir("fallback_new");
+        assert!(matches!(load_player_with_fallback(&dir, "nobody").unwrap(), PlayerLoad::New));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn quarantine_moves_damaged_file_aside() {
+        let dir = scratch_dir("quarantine");
+        fs::write(dir.join("alice.json"), "{ truncated").unwrap();
+        let dest = quarantine_player_save(&dir, "alice").unwrap();
+        assert!(dest.file_name().unwrap().to_str().unwrap().starts_with("alice.json.corrupt-"));
+        assert!(!dir.join("alice.json").exists());
+        assert_eq!(fs::read_to_string(dest).unwrap(), "{ truncated");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn quarantine_never_overwrites_earlier_incident() {
+        let dir = scratch_dir("quarantine_twice");
+        fs::write(dir.join("alice.json"), "first").unwrap();
+        let first = quarantine_player_save(&dir, "alice").unwrap();
+        fs::write(dir.join("alice.json"), "second").unwrap();
+        let second = quarantine_player_save(&dir, "alice").unwrap();
+        assert_ne!(first, second);
+        assert_eq!(fs::read_to_string(first).unwrap(), "first");
+        assert_eq!(fs::read_to_string(second).unwrap(), "second");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn load_all_player_saves_ignores_backup_and_corrupt_files() {
+        let dir = scratch_dir("player_all_bak");
+        write_player_save(&dir, "alice", &sample_player(1)).unwrap();
+        write_player_save(&dir, "alice", &sample_player(2)).unwrap();
+        fs::write(dir.join("bob.json.corrupt-1700000000"), "bad").unwrap();
+        let (saves, bad) = load_all_player_saves(&dir);
+        assert_eq!(saves.len(), 1);
+        assert!(bad.is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn load_all_player_saves_missing_dir_is_empty() {
+        let dir = scratch_dir("player_nodir").join("absent");
+        let (saves, bad) = load_all_player_saves(&dir);
+        assert!(saves.is_empty() && bad.is_empty());
+    }
+
+    #[test]
+    fn migrate_moves_legacy_entries_without_overwriting() {
+        let dir = scratch_dir("migrate");
+        write_player_save(&dir, "alice", &sample_player(9)).unwrap();
+        let mut save = WorldSave::default();
+        save.characters.insert("alice".to_string(), sample_player(1));
+        save.characters.insert("bob".to_string(), sample_player(2));
+
+        assert_eq!(migrate_character_saves(&mut save, &dir).unwrap(), 1);
+        assert!(save.characters.is_empty());
+        assert_eq!(load_player_save(&dir, "alice").unwrap().unwrap().location, PlayerLocation::room(9));
+        assert_eq!(load_player_save(&dir, "bob").unwrap().unwrap().location, PlayerLocation::room(2));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn migrated_world_save_omits_characters_key() {
+        let json = serde_json::to_string(&WorldSave::default()).unwrap();
+        assert!(!json.contains("characters"));
     }
 
     #[test]

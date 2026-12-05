@@ -9,7 +9,7 @@ use crate::world::object::{Bulk, EquipSlot, Material, ObjectCategory, ObjectFlag
 use crate::world::AreaRef;
 use crate::mob::{MobCore, MonsterInstance, Player};
 use crate::world::MonsterTemplate;
-use crate::persist::CharacterSave;
+use crate::persist::{CharacterSave, WorldSave};
 use crate::world::{Area, Direction, ExitDestination, HexCoord, ObjectInstance, PlayerLocation, World};
 use crate::world::mob_gen;
 
@@ -194,6 +194,30 @@ impl GameState {
             equipment:  p.equipment.clone(),
             last_area:  p.last_area,
         })
+    }
+
+    /// Snapshot for a reboot-refresh: the player is sent to `home` at full health,
+    /// keeping everything they carry and wear.
+    pub fn snapshot_character_at_home(&self, client_id: u32, home: PlayerLocation) -> Option<CharacterSave> {
+        let mut snap = self.snapshot_character(client_id)?;
+        snap.location  = home;
+        snap.health    = snap.max_health;
+        snap.last_area = None;
+        Some(snap)
+    }
+
+    pub fn capture_world(&self, save: &mut WorldSave) {
+        for zone in self.world.zones() {
+            let coord = zone.coord;
+            for area in zone.areas() {
+                let key = format!("{}:{}:{}", coord.q, coord.r, area.id);
+                save.area_objects.insert(key, area.objects.clone());
+            }
+        }
+        for (&room_id, room) in self.world.rooms() {
+            save.room_objects.insert(room_id, room.objects.clone());
+        }
+        save.generated_mob_templates = self.generated_mob_templates.clone();
     }
 }
 
@@ -2376,5 +2400,40 @@ mod tests {
         let out = teleport(PlayerLocation::area(HexCoord::new(9, 9), 99), CLIENT, &mut state);
         assert!(out.contains("No area"));
         assert_eq!(state.players[&CLIENT].core.location, start_loc());
+    }
+
+    // --- persistence snapshots ---
+
+    #[test]
+    fn home_snapshot_keeps_equipment_and_inventory() {
+        let mut state = make_state_with_equip_items();
+        execute(Command::Wield("knife".to_string()), CLIENT, &mut state);
+        state.players.get_mut(&CLIENT).unwrap().core.health = 40;
+        let home = PlayerLocation::room(ROOM_ID);
+
+        let snap = state.snapshot_character_at_home(CLIENT, home).unwrap();
+        assert_eq!(snap.location, home);
+        assert_eq!(snap.health, snap.max_health);
+        assert!(snap.last_area.is_none());
+        assert_eq!(snap.equipment.main_hand.as_ref().unwrap().template_id, "knife");
+        assert!(snap.inventory.iter().any(|o| o.template_id == "baton"));
+    }
+
+    #[test]
+    fn home_snapshot_unknown_client_is_none() {
+        let state = make_state();
+        assert!(state.snapshot_character_at_home(99, PlayerLocation::room(ROOM_ID)).is_none());
+    }
+
+    #[test]
+    fn capture_world_records_floor_objects() {
+        let mut state = make_state();
+        state.world.rooms.get_mut(&ROOM_ID).unwrap().objects.push(ObjectInstance::new("scrap"));
+        let mut save = WorldSave::default();
+        state.capture_world(&mut save);
+
+        assert_eq!(save.room_objects[&ROOM_ID][0].template_id, "scrap");
+        assert_eq!(save.area_objects["0:0:2"][0].template_id, "gate");
+        assert!(save.area_objects["0:0:1"].is_empty());
     }
 }

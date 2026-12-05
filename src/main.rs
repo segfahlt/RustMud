@@ -9,9 +9,10 @@ use rustmud::commands::{parse, Command};
 use rustmud::faction::Faction;
 use rustmud::game::{describe_location, execute, teleport, GameState};
 use rustmud::persist::{
-    character_name_taken, has_perm, hash_password, load_account, load_character, load_world_save,
-    verify_password, write_account, write_character, write_world_save,
-    AccountFile, CharacterFile, CharacterRef, CharacterSave, Permission, WorldSave,
+    backup_path, backup_world_save, character_name_taken, has_perm, hash_password, load_account,
+    load_all_player_saves, load_character, load_player_with_fallback, load_world_save,
+    migrate_character_saves, quarantine_player_save, retire_player_files, PlayerLoad, verify_password, write_account, write_character, write_player_save,
+    write_world_save, AccountFile, CharacterFile, CharacterRef, Permission, WorldSave,
 };
 use rustmud::proto::{GameMsg, GatewayMsg};
 use rustmud::world::loader::{flush_room_id_sequence, load_world};
@@ -22,6 +23,8 @@ const SOCKET_PATH:  &str = "/tmp/rustmud.sock";
 const ACCOUNTS_DIR: &str = "data/accounts";
 const CHARS_DIR:    &str = "data/characters";
 const SAVE_PATH:    &str = "data/save/state.json";
+const PLAYERS_DIR:  &str = "data/state/players";
+const AUTOSAVE_INTERVAL: Duration = Duration::from_secs(60);
 
 const INTRO_BANNER: &str = r#"
 {K}         .  *  .    .  *  .    .  *  .    .  *  .
@@ -87,7 +90,27 @@ async fn main() {
         std::process::exit(1);
     });
 
-    let mut save     = load_world_save(Path::new(SAVE_PATH));
+    let mut save = load_world_save(Path::new(SAVE_PATH)).unwrap_or_else(|e| {
+        eprintln!("Error loading save file {SAVE_PATH}: {e}");
+        eprintln!("Refusing to start: continuing would overwrite saved progress.");
+        let backup = backup_path(Path::new(SAVE_PATH));
+        if backup.exists() {
+            eprintln!("Repair the file or restore {} and restart.", backup.display());
+        } else {
+            eprintln!("Repair the file and restart (no backup exists yet).");
+        }
+        std::process::exit(1);
+    });
+    backup_world_save(Path::new(SAVE_PATH))
+        .unwrap_or_else(|e| eprintln!("Could not back up save file: {e}"));
+    match migrate_character_saves(&mut save, Path::new(PLAYERS_DIR)) {
+        Ok(0) => {}
+        Ok(n) => eprintln!("Moved {n} player record(s) from {SAVE_PATH} into {PLAYERS_DIR}/."),
+        Err(e) => {
+            eprintln!("Could not move player records into {PLAYERS_DIR}/: {e}");
+            std::process::exit(1);
+        }
+    }
 
     // Restore floor object state: replace each area/room's objects with the saved snapshot.
     // Areas and rooms not present in the save keep their JSON-loaded initial state.
@@ -114,11 +137,33 @@ async fn main() {
 
     let ctrl_c = tokio::signal::ctrl_c();
     tokio::pin!(ctrl_c);
+    let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .unwrap_or_else(|e| {
+            eprintln!("Could not install SIGTERM handler: {e}");
+            std::process::exit(1);
+        });
+    let mut autosave = tokio::time::interval_at(
+        tokio::time::Instant::now() + AUTOSAVE_INTERVAL,
+        AUTOSAVE_INTERVAL,
+    );
+    autosave.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
     let (signal_tx, mut signal_rx) = tokio::sync::mpsc::channel::<Signal>(4);
 
     'outer: loop {
-        let stream = connect_with_retry().await;
+        let stream = tokio::select! {
+            s = connect_with_retry() => s,
+            _ = &mut ctrl_c => {
+                do_save(&state, &sessions, &mut save, false);
+                eprintln!("State saved. Shutting down.");
+                break 'outer;
+            }
+            _ = sigterm.recv() => {
+                do_save(&state, &sessions, &mut save, false);
+                eprintln!("SIGTERM received. State saved. Shutting down.");
+                break 'outer;
+            }
+        };
         eprintln!("Connected to gateway.");
 
         let (reader, mut writer) = stream.into_split();
@@ -129,20 +174,30 @@ async fn main() {
                 biased;
 
                 _ = &mut ctrl_c => {
-                    do_save(&state, &sessions, &mut save, false).await;
+                    do_save(&state, &sessions, &mut save, false);
                     eprintln!("State saved. Shutting down.");
                     break 'outer;
+                }
+
+                _ = sigterm.recv() => {
+                    do_save(&state, &sessions, &mut save, false);
+                    eprintln!("SIGTERM received. State saved. Shutting down.");
+                    break 'outer;
+                }
+
+                _ = autosave.tick() => {
+                    do_save(&state, &sessions, &mut save, false);
                 }
 
                 Some(signal) = signal_rx.recv() => {
                     match signal {
                         Signal::Reboot => {
-                            do_save(&state, &sessions, &mut save, false).await;
+                            do_save(&state, &sessions, &mut save, false);
                             eprintln!("Rebooting game...");
                             std::process::exit(0);
                         }
                         Signal::RebootRefresh => {
-                            do_save(&state, &sessions, &mut save, true).await;
+                            do_save(&state, &sessions, &mut save, true);
                             send(&mut writer, GatewayMsg::DisconnectAll {
                                 message: "Game is rebooting. Reconnect to continue.".to_string(),
                             }).await;
@@ -150,7 +205,7 @@ async fn main() {
                             std::process::exit(0);
                         }
                         Signal::Shutdown => {
-                            do_save(&state, &sessions, &mut save, false).await;
+                            do_save(&state, &sessions, &mut save, false);
                             send(&mut writer, GatewayMsg::Shutdown).await;
                             eprintln!("Shutting down.");
                             std::process::exit(0);
@@ -165,7 +220,7 @@ async fn main() {
                                 Ok(m)  => m,
                                 Err(e) => { eprintln!("Bad message: {e}"); continue; }
                             };
-                            handle_msg(msg, &mut state, &mut sessions, &save, &mut writer, &signal_tx).await;
+                            handle_msg(msg, &mut state, &mut sessions, &mut writer, &signal_tx).await;
                         }
                         _ => break,
                     }
@@ -174,6 +229,7 @@ async fn main() {
         }
 
         eprintln!("Gateway disconnected. Reconnecting...");
+        do_save(&state, &sessions, &mut save, false);
         state.players.clear();
         sessions.clear();
     }
@@ -196,14 +252,18 @@ async fn handle_msg(
     msg:       GameMsg,
     state:     &mut GameState,
     sessions:  &mut HashMap<u32, SessionState>,
-    save:      &WorldSave,
     writer:    &mut tokio::net::unix::OwnedWriteHalf,
     signal_tx: &tokio::sync::mpsc::Sender<Signal>,
 ) {
     match msg {
         GameMsg::Connect { client_id, character_id: Some(cid), .. } => {
-            let s = restore_character(client_id, &cid, state, save, writer, false).await;
-            sessions.insert(client_id, s);
+            match restore_character(client_id, &cid, state, writer, false).await {
+                Ok(s)  => { sessions.insert(client_id, s); }
+                Err(msg) => {
+                    send(writer, GatewayMsg::Output { client_id, text: msg }).await;
+                    send(writer, GatewayMsg::Disconnect { client_id }).await;
+                }
+            }
         }
         GameMsg::Connect { client_id, .. } => {
             sessions.insert(client_id, SessionState::NeedUsername);
@@ -216,7 +276,7 @@ async fn handle_msg(
             if let Some(current) = sessions.remove(&client_id) {
                 let next = dispatch(
                     client_id, line.trim().to_string(),
-                    current, state, save, writer, signal_tx,
+                    current, state, writer, signal_tx,
                 ).await;
                 if let Some(s) = next {
                     sessions.insert(client_id, s);
@@ -225,8 +285,10 @@ async fn handle_msg(
         }
         GameMsg::Disconnect { client_id } => {
             eprintln!("Client {client_id} disconnected");
+            if let Some(SessionState::Playing { character_id, .. }) = sessions.remove(&client_id) {
+                save_player(client_id, &character_id, state);
+            }
             state.remove_player(client_id);
-            sessions.remove(&client_id);
         }
     }
 }
@@ -240,7 +302,6 @@ async fn dispatch(
     input:      String,
     current:    SessionState,
     state:      &mut GameState,
-    save:       &WorldSave,
     writer:     &mut tokio::net::unix::OwnedWriteHalf,
     signal_tx:  &tokio::sync::mpsc::Sender<Signal>,
 ) -> Option<SessionState> {
@@ -248,17 +309,17 @@ async fn dispatch(
         SessionState::NeedUsername =>
             on_username(client_id, input, writer).await,
         SessionState::NeedPassword { username } =>
-            on_password(client_id, input, username, state, save, writer).await,
+            on_password(client_id, input, username, state, writer).await,
         SessionState::NeedNewPassword { username } =>
             on_new_password(client_id, input, username, writer).await,
         SessionState::NeedPasswordConfirm { username, hash } =>
-            on_confirm_password(client_id, input, username, hash, state, save, writer).await,
+            on_confirm_password(client_id, input, username, hash, state, writer).await,
         SessionState::CharacterSelect { account_id } =>
-            on_char_select(client_id, input, account_id, state, save, writer).await,
+            on_char_select(client_id, input, account_id, state, writer).await,
         SessionState::NeedCharName { account_id } =>
-            on_char_name(client_id, input, account_id, state, save, writer).await,
+            on_char_name(client_id, input, account_id, state, writer).await,
         SessionState::Playing { account_id, character_id, permissions } =>
-            on_command(client_id, input, account_id, character_id, permissions, state, save, writer, signal_tx).await,
+            on_command(client_id, input, account_id, character_id, permissions, state, writer, signal_tx).await,
     }
 }
 
@@ -296,12 +357,11 @@ async fn on_password(
     input:     String,
     username:  String,
     state:     &mut GameState,
-    save:      &WorldSave,
     writer:    &mut tokio::net::unix::OwnedWriteHalf,
 ) -> Option<SessionState> {
     let account = load_account(Path::new(ACCOUNTS_DIR), &username)?;
     if verify_password(&input, &account.password_hash) {
-        let text = char_select_screen(&account, save, state);
+        let text = char_select_screen(&account, state);
         send(writer, GatewayMsg::Output { client_id, text }).await;
         Some(SessionState::CharacterSelect { account_id: username })
     } else {
@@ -337,7 +397,6 @@ async fn on_confirm_password(
     username:  String,
     hash:      String,
     state:     &mut GameState,
-    save:      &WorldSave,
     writer:    &mut tokio::net::unix::OwnedWriteHalf,
 ) -> Option<SessionState> {
     if !verify_password(&input, &hash) {
@@ -354,7 +413,7 @@ async fn on_confirm_password(
     };
     write_account(Path::new(ACCOUNTS_DIR), &account)
         .unwrap_or_else(|e| eprintln!("Could not write account: {e}"));
-    let text = char_select_screen(&account, save, state);
+    let text = char_select_screen(&account, state);
     send(writer, GatewayMsg::Output { client_id, text }).await;
     Some(SessionState::CharacterSelect { account_id: username })
 }
@@ -364,7 +423,6 @@ async fn on_char_select(
     input:      String,
     account_id: String,
     state:      &mut GameState,
-    save:       &WorldSave,
     writer:     &mut tokio::net::unix::OwnedWriteHalf,
 ) -> Option<SessionState> {
     let account = load_account(Path::new(ACCOUNTS_DIR), &account_id)?;
@@ -381,16 +439,24 @@ async fn on_char_select(
     if let Ok(num) = lower.parse::<usize>() {
         if num >= 1 && num <= account.characters.len() {
             let char_ref = account.characters[num - 1].clone();
-            let s = restore_character(client_id, &char_ref.id, state, save, writer, false).await;
-            send(writer, GatewayMsg::Authenticated {
-                client_id,
-                character_id: char_ref.id,
-            }).await;
-            return Some(s);
+            match restore_character(client_id, &char_ref.id, state, writer, false).await {
+                Ok(s) => {
+                    send(writer, GatewayMsg::Authenticated {
+                        client_id,
+                        character_id: char_ref.id,
+                    }).await;
+                    return Some(s);
+                }
+                Err(msg) => {
+                    let text = format!("{msg}\n{}", char_select_screen(&account, state));
+                    send(writer, GatewayMsg::Output { client_id, text }).await;
+                    return Some(SessionState::CharacterSelect { account_id });
+                }
+            }
         }
     }
 
-    let text = format!("Invalid choice.\n\n{}", char_select_screen(&account, save, state));
+    let text = format!("Invalid choice.\n\n{}", char_select_screen(&account, state));
     send(writer, GatewayMsg::Output { client_id, text }).await;
     Some(SessionState::CharacterSelect { account_id })
 }
@@ -400,7 +466,6 @@ async fn on_char_name(
     input:      String,
     account_id: String,
     state:      &mut GameState,
-    save:       &WorldSave,
     writer:     &mut tokio::net::unix::OwnedWriteHalf,
 ) -> Option<SessionState> {
     if !is_valid_char_name(&input) {
@@ -428,6 +493,13 @@ async fn on_char_name(
         [Permission::Player].into()
     };
 
+    match retire_player_files(Path::new(PLAYERS_DIR), &char_id) {
+        Ok(moved) => for p in moved {
+            eprintln!("Moved leftover player file for new character '{char_id}' to {}", p.display());
+        },
+        Err(e) => eprintln!("Could not move leftover player files for '{char_id}': {e}"),
+    }
+
     write_character(Path::new(CHARS_DIR), &CharacterFile {
         id:            char_id.clone(),
         account_id:    account_id.clone(),
@@ -453,9 +525,17 @@ async fn on_char_name(
         text: format!("Welcome to RustMud, {input}!{welcome_suffix} Type 'help' for commands.\n\n"),
     }).await;
 
-    let s = restore_character(client_id, &char_id, state, save, writer, true).await;
-    send(writer, GatewayMsg::Authenticated { client_id, character_id: char_id }).await;
-    Some(s)
+    match restore_character(client_id, &char_id, state, writer, true).await {
+        Ok(s) => {
+            send(writer, GatewayMsg::Authenticated { client_id, character_id: char_id }).await;
+            Some(s)
+        }
+        Err(msg) => {
+            send(writer, GatewayMsg::Output { client_id, text: msg }).await;
+            send(writer, GatewayMsg::Disconnect { client_id }).await;
+            None
+        }
+    }
 }
 
 async fn on_command(
@@ -465,7 +545,6 @@ async fn on_command(
     character_id: String,
     permissions:  HashSet<Permission>,
     state:        &mut GameState,
-    save:         &WorldSave,
     writer:       &mut tokio::net::unix::OwnedWriteHalf,
     signal_tx:    &tokio::sync::mpsc::Sender<Signal>,
 ) -> Option<SessionState> {
@@ -517,7 +596,7 @@ async fn on_command(
             {
                 "Permission denied.\n\n{c}>{/} ".to_string()
             } else {
-                let output = cmd_ofind(&id, state, save);
+                let output = cmd_ofind(&id, state);
                 format!("{output}\n{{c}}>{{/}} ")
             }
         }
@@ -536,6 +615,7 @@ async fn on_command(
             send_outbox(state, writer).await;
             send(writer, GatewayMsg::Output { client_id, text: output }).await;
             send(writer, GatewayMsg::Disconnect { client_id }).await;
+            save_player(client_id, &character_id, state);
             state.remove_player(client_id);
             return None;
         }
@@ -545,6 +625,7 @@ async fn on_command(
             if !keep_playing {
                 send(writer, GatewayMsg::Output { client_id, text: output }).await;
                 send(writer, GatewayMsg::Disconnect { client_id }).await;
+                save_player(client_id, &character_id, state);
                 state.remove_player(client_id);
                 return None;
             }
@@ -564,15 +645,47 @@ async fn restore_character(
     client_id:    u32,
     character_id: &str,
     state:        &mut GameState,
-    save:         &WorldSave,
     writer:       &mut tokio::net::unix::OwnedWriteHalf,
     is_new:       bool,
-) -> SessionState {
+) -> Result<SessionState, String> {
     let char_file    = load_character(Path::new(CHARS_DIR), character_id);
     let display_name = char_file.as_ref().map(|f| f.name.as_str()).unwrap_or(character_id);
     let account_id   = char_file.as_ref().map(|f| f.account_id.clone()).unwrap_or_default();
 
-    let (location, health, max_health) = match save.characters.get(character_id) {
+    // A new character never inherits a player file left over from a deleted
+    // character of the same name. For existing characters, refuse rather than
+    // start fresh when nothing is readable: playing on would overwrite the record.
+    let mut restore_note = String::new();
+    let player_save = if is_new {
+        None
+    } else {
+        match load_player_with_fallback(Path::new(PLAYERS_DIR), character_id) {
+            Ok(PlayerLoad::New)        => None,
+            Ok(PlayerLoad::Loaded(cs)) => Some(cs),
+            Ok(PlayerLoad::FromBackup { save: cs, main_error }) => {
+                match main_error {
+                    Some(e) => {
+                        eprintln!("Player record for {character_id} is damaged ({e}); restored from backup.");
+                        match quarantine_player_save(Path::new(PLAYERS_DIR), character_id) {
+                            Ok(dest) => eprintln!("Damaged record moved to {}", dest.display()),
+                            Err(qe)  => eprintln!("Could not move damaged record aside: {qe}"),
+                        }
+                    }
+                    None => eprintln!("Player record for {character_id} is missing; restored from backup."),
+                }
+                restore_note = "{Y}Your character record was damaged and has been restored \
+                                from the most recent backup. Some recent progress may be lost.{/}\n\n"
+                    .to_string();
+                Some(cs)
+            }
+            Err(e) => {
+                eprintln!("Could not load player record for {character_id} or its backup: {e}");
+                return Err("Your character record could not be loaded. Please contact an admin.\n".to_string());
+            }
+        }
+    };
+
+    let (location, health, max_health) = match &player_save {
         Some(cs) => {
             let loc = if location_exists(cs.location, &state.world) { cs.location } else { start_loc() };
             (loc, cs.health, cs.max_health)
@@ -590,7 +703,7 @@ async fn restore_character(
         p.core.max_health = max_health;
         p.is_admin        = has_perm(&permissions, Permission::Admin);
         p.faction         = char_file.as_ref().map(|f| f.faction).unwrap_or_default();
-        if let Some(cs) = save.characters.get(character_id) {
+        if let Some(cs) = &player_save {
             p.inventory  = cs.inventory.clone();
             p.equipment  = cs.equipment.clone();
             p.last_area  = cs.last_area;
@@ -601,11 +714,11 @@ async fn restore_character(
     let text = if is_new {
         format!("{loc_desc}\n{{c}}>{{/}} ")
     } else {
-        format!("Welcome back, {display_name}!\n\n{loc_desc}\n{{c}}>{{/}} ")
+        format!("{restore_note}Welcome back, {display_name}!\n\n{loc_desc}\n{{c}}>{{/}} ")
     };
     send(writer, GatewayMsg::Output { client_id, text }).await;
 
-    SessionState::Playing { account_id, character_id: character_id.to_string(), permissions }
+    Ok(SessionState::Playing { account_id, character_id: character_id.to_string(), permissions })
 }
 
 fn location_exists(loc: PlayerLocation, world: &World) -> bool {
@@ -621,15 +734,18 @@ fn location_exists(loc: PlayerLocation, world: &World) -> bool {
 // Character-select screen
 // ---------------------------------------------------------------------------
 
-fn char_select_screen(account: &AccountFile, save: &WorldSave, state: &GameState) -> String {
+fn char_select_screen(account: &AccountFile, state: &GameState) -> String {
     let mut out = format!("\nWelcome, {}!\n\n-- Characters --\n", account.username);
     if account.characters.is_empty() {
         out.push_str("  (no characters yet)\n");
     } else {
         for (i, cr) in account.characters.iter().enumerate() {
-            let location_name = save.characters.get(&cr.id)
-                .map(|cs| location_display_name(cs.location, &state.world))
-                .unwrap_or_else(|| "The Beginning".to_string());
+            let location_name = match load_player_with_fallback(Path::new(PLAYERS_DIR), &cr.id) {
+                Ok(PlayerLoad::Loaded(cs)) | Ok(PlayerLoad::FromBackup { save: cs, .. }) =>
+                    location_display_name(cs.location, &state.world),
+                Ok(PlayerLoad::New) => "The Beginning".to_string(),
+                Err(_)              => "(record unreadable)".to_string(),
+            };
             out.push_str(&format!("  {}. {} — {}\n", i + 1, cr.name, location_name));
         }
     }
@@ -673,7 +789,7 @@ fn count_in_objects(objects: &[rustmud::world::ObjectInstance], id: &str) -> Vec
     hits
 }
 
-fn cmd_ofind(id: &str, state: &GameState, save: &WorldSave) -> String {
+fn cmd_ofind(id: &str, state: &GameState) -> String {
     let short = state.world.object_registry.get(id)
         .map(|t| t.short.as_str())
         .unwrap_or("(unregistered template)");
@@ -739,7 +855,11 @@ fn cmd_ofind(id: &str, state: &GameState, save: &WorldSave) -> String {
         .map(|p| p.character_id.as_str())
         .collect();
     let mut offline_lines: Vec<String> = Vec::new();
-    for (char_id, cs) in &save.characters {
+    let (player_saves, unreadable) = load_all_player_saves(Path::new(PLAYERS_DIR));
+    for bad_id in unreadable.iter().filter(|id| !online_ids.contains(id.as_str())) {
+        offline_lines.push(format!("    {:<16} (record unreadable)", capitalize(bad_id)));
+    }
+    for (char_id, cs) in &player_saves {
         if online_ids.contains(char_id.as_str()) { continue; }
         let name = capitalize(char_id);
         let inv_hits = count_in_objects(&cs.inventory, id);
@@ -863,7 +983,7 @@ fn cmd_mobgen(coords: Option<(i32, i32, u32)>, client_id: u32, state: &GameState
 // Save helpers
 // ---------------------------------------------------------------------------
 
-async fn do_save(
+fn do_save(
     state:    &GameState,
     sessions: &HashMap<u32, SessionState>,
     save:     &mut WorldSave,
@@ -871,38 +991,28 @@ async fn do_save(
 ) {
     for (client_id, session) in sessions {
         if let SessionState::Playing { character_id, .. } = session {
-            let snapshot = if use_home {
-                let home = home_loc_for(character_id);
-                let (health, inventory) = state.players.get(client_id)
-                    .map(|p| (p.core.max_health, p.inventory.clone()))
-                    .unwrap_or((100, vec![]));
-                Some(CharacterSave {
-                    location: home, health, max_health: health, inventory,
-                    equipment: Default::default(), last_area: None,
-                })
+            if use_home {
+                if let Some(s) = state.snapshot_character_at_home(*client_id, home_loc_for(character_id)) {
+                    write_player_save(Path::new(PLAYERS_DIR), character_id, &s)
+                        .unwrap_or_else(|e| eprintln!("Save failed for {character_id}: {e}"));
+                }
             } else {
-                state.snapshot_character(*client_id)
-            };
-            if let Some(s) = snapshot {
-                save.characters.insert(character_id.clone(), s);
+                save_player(*client_id, character_id, state);
             }
         }
     }
+    write_save(state, save);
+}
 
-    // Capture current floor state for all areas and rooms.
-    for zone in state.world.zones() {
-        let coord = zone.coord;
-        for area in zone.areas() {
-            let key = format!("{}:{}:{}", coord.q, coord.r, area.id);
-            save.area_objects.insert(key, area.objects.clone());
-        }
+fn save_player(client_id: u32, character_id: &str, state: &GameState) {
+    if let Some(s) = state.snapshot_character(client_id) {
+        write_player_save(Path::new(PLAYERS_DIR), character_id, &s)
+            .unwrap_or_else(|e| eprintln!("Save failed for {character_id}: {e}"));
     }
-    for (&room_id, room) in state.world.rooms() {
-        save.room_objects.insert(room_id, room.objects.clone());
-    }
+}
 
-    save.generated_mob_templates = state.generated_mob_templates.clone();
-
+fn write_save(state: &GameState, save: &mut WorldSave) {
+    state.capture_world(save);
     write_world_save(save, Path::new(SAVE_PATH))
         .unwrap_or_else(|e| eprintln!("Save failed: {e}"));
     flush_room_id_sequence(Path::new("data"), &state.world)

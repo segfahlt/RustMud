@@ -2,3 +2,5 @@
 data/accounts/
 data/characters/
 data/save/
+data/state/*.tmp
+data/state/players/

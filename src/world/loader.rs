@@ -259,7 +259,12 @@ pub fn load_world(data_dir: &Path) -> Result<World, LoadError> {
 /// Call on every graceful shutdown so dynamic IDs remain unique across restarts.
 pub fn flush_room_id_sequence(data_dir: &Path, world: &World) -> io::Result<()> {
     let path = data_dir.join("state").join("last_room_id");
-    fs::write(path, format!("{}\n", world.room_id_seq_snapshot()))
+    let text = format!("{}\n", world.room_id_seq_snapshot());
+    // The file is tracked in git; rewriting identical contents every autosave would churn it.
+    if fs::read_to_string(&path).ok().as_deref() == Some(text.as_str()) {
+        return Ok(());
+    }
+    crate::persist::write_atomic(&path, &text)
 }
 
 pub fn load_worldmap(data_dir: &Path) -> WorldMap {
