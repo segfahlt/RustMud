@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,6 +27,10 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_PENDING_INPUT_PER_CLIENT: usize = 64;
 /// Backstop across all clients, bounding memory if many connections flood at once.
 const MAX_PENDING_INPUT: usize = 4096;
+/// Simultaneous connections allowed from one address. Players behind a shared
+/// address (a household, an office) count together. Loopback is exempt so a
+/// proxy or web client on this host does not put every player under one cap.
+const MAX_CONNECTIONS_PER_IP: usize = 8;
 
 type ClientId = u32;
 type TcpWriter  = tokio::net::tcp::OwnedWriteHalf;
@@ -38,6 +43,7 @@ struct ClientInfo {
     busy:         BusyNotice,
     writer_task:  JoinHandle<()>,
     reader:       AbortHandle,
+    addr:         SocketAddr,
     character_id: Option<String>,  // set once the game authenticates the client
     // TODO: auto-detect via TTYPE/MTTS telnet negotiation; allow player override with `color on/off`
     color:        bool,
@@ -170,7 +176,7 @@ impl BusyNotice {
 
 // All events funnel to the central handler task via this channel.
 enum Event {
-    ClientConnected(ClientId, String, OwnedReadHalf, TcpWriter),
+    ClientConnected(ClientId, SocketAddr, OwnedReadHalf, TcpWriter),
     ClientInput(ClientId, String),
     ClientDropped(ClientId),
     GameConnected(UnixWriter),
@@ -203,7 +209,18 @@ async fn main() {
 
     while let Some(event) = rx.recv().await {
         match event {
-            Event::ClientConnected(id, addr, read_half, writer) => {
+            Event::ClientConnected(id, addr, read_half, mut writer) => {
+                let from_ip = clients.values().map(|c| c.addr.ip());
+                if over_ip_limit(from_ip, addr.ip()) {
+                    eprintln!("Refused connection from {addr}: {MAX_CONNECTIONS_PER_IP} already open from that address");
+                    tokio::spawn(async move {
+                        let msg = "Too many connections from your address. Close one and try again.\r\n";
+                        let _ = tokio::time::timeout(WRITE_TIMEOUT, writer.write_all(msg.as_bytes())).await;
+                        let _ = writer.shutdown().await;
+                        drop(read_half);
+                    });
+                    continue;
+                }
                 eprintln!("Client {id} connected from {addr}");
                 let (out, out_rx) = mpsc::channel(CLIENT_QUEUE);
                 let writer_task = tokio::spawn(client_writer(id, writer, out_rx, reader_tx.clone()));
@@ -213,10 +230,12 @@ async fn main() {
                 let reader = tokio::spawn(client_reader(id, read_half, reader_tx.clone())).abort_handle();
                 clients.insert(id, ClientInfo {
                     out, pending: Arc::new(AtomicUsize::new(0)), busy: BusyNotice::default(),
-                    writer_task, reader, character_id: None, color: true,
+                    writer_task, reader, addr, character_id: None, color: true,
                 });
                 match &game {
-                    Some(gw) => gw.send_control(GameMsg::Connect { client_id: id, addr, character_id: None }),
+                    Some(gw) => gw.send_control(GameMsg::Connect {
+                        client_id: id, addr: addr.to_string(), character_id: None,
+                    }),
                     None => write_client(&mut clients, &game, id,
                         "[Game is starting up. Please wait...]\n\n"),
                 }
@@ -260,7 +279,7 @@ async fn main() {
                     if let Some(gw) = &game {
                         gw.send_control(GameMsg::Connect {
                             client_id: id,
-                            addr: "(reconnect)".to_string(),
+                            addr: clients[&id].addr.to_string(),
                             character_id,
                         });
                     }
@@ -324,6 +343,10 @@ async fn main() {
     }
 }
 
+fn over_ip_limit(open_from: impl Iterator<Item = IpAddr>, ip: IpAddr) -> bool {
+    !ip.is_loopback() && open_from.filter(|&o| o == ip).count() >= MAX_CONNECTIONS_PER_IP
+}
+
 // --- TCP accept loop ---
 
 async fn tcp_accept_loop(tx: mpsc::Sender<Event>, next_id: Arc<AtomicU32>) {
@@ -335,7 +358,7 @@ async fn tcp_accept_loop(tx: mpsc::Sender<Event>, next_id: Arc<AtomicU32>) {
             Ok((stream, addr)) => {
                 let id  = next_id.fetch_add(1, Ordering::Relaxed);
                 let (reader, writer) = stream.into_split();
-                let _ = tx.send(Event::ClientConnected(id, addr.to_string(), reader, writer)).await;
+                let _ = tx.send(Event::ClientConnected(id, addr, reader, writer)).await;
             }
             Err(e) => eprintln!("TCP accept error: {e}"),
         }
@@ -460,6 +483,22 @@ mod tests {
         assert_eq!(mine.load(Ordering::Relaxed), 0);
         assert_eq!(link.pending_input.load(Ordering::Relaxed), 0);
         assert_eq!(link.send_input(1, "look".into(), &mine), Err(InputRefused::Closed));
+    }
+
+    #[test]
+    fn connections_per_address_are_capped() {
+        let a = IpAddr::from([203, 0, 113, 5]);
+        let b = IpAddr::from([203, 0, 113, 6]);
+        let open = |n: usize| std::iter::repeat_n(a, n).chain(std::iter::once(b));
+        assert!(!over_ip_limit(open(MAX_CONNECTIONS_PER_IP - 1), a));
+        assert!(over_ip_limit(open(MAX_CONNECTIONS_PER_IP), a));
+        assert!(!over_ip_limit(open(MAX_CONNECTIONS_PER_IP), b), "other addresses unaffected");
+    }
+
+    #[test]
+    fn loopback_is_never_capped() {
+        let local = IpAddr::from([127, 0, 0, 1]);
+        assert!(!over_ip_limit(std::iter::repeat_n(local, 100), local));
     }
 
     #[test]

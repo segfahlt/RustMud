@@ -1,4 +1,7 @@
 use std::collections::{HashMap, HashSet};
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 use std::path::Path;
 use std::time::Duration;
 
@@ -8,6 +11,7 @@ use tokio::net::UnixStream;
 use rustmud::commands::{parse, Command};
 use rustmud::faction::Faction;
 use rustmud::game::{describe_location, execute, teleport, GameState};
+use rustmud::login_guard::{LoginGuard, Verdict};
 use rustmud::persist::{
     backup_path, backup_world_save, character_name_taken, create_account, has_perm, hash_password, load_account,
     load_all_player_saves, load_character, load_player_with_fallback, load_world_save,
@@ -109,8 +113,14 @@ enum AuthOutcome {
 #[derive(Clone)]
 struct AuthPool {
     tx:          tokio::sync::mpsc::Sender<AuthDone>,
-    permits:     std::sync::Arc<tokio::sync::Semaphore>,
-    next_ticket: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    permits:     Arc<tokio::sync::Semaphore>,
+    next_ticket: Arc<std::sync::atomic::AtomicU64>,
+    /// Tickets whose client still waits for the result. A job whose ticket is
+    /// gone (the client left) is skipped instead of burning an argon2 run.
+    live:        Arc<Mutex<HashSet<u64>>>,
+    guard:       Arc<Mutex<LoginGuard>>,
+    /// Client address as reported by the gateway, for per-address throttling.
+    ips:         Arc<Mutex<HashMap<u32, IpAddr>>>,
 }
 
 impl AuthPool {
@@ -118,17 +128,36 @@ impl AuthPool {
         let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).max(2);
         AuthPool {
             tx,
-            permits:     std::sync::Arc::new(tokio::sync::Semaphore::new(n)),
-            next_ticket: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1)),
+            permits:     Arc::new(tokio::sync::Semaphore::new(n)),
+            next_ticket: Arc::new(std::sync::atomic::AtomicU64::new(1)),
+            live:        Arc::default(),
+            guard:       Arc::default(),
+            ips:         Arc::default(),
         }
     }
 
-    /// Starts the job and returns the session state to wait in.
-    fn run(&self, client_id: u32, job: impl FnOnce() -> AuthOutcome + Send + 'static) -> SessionState {
+    fn begin(&self) -> u64 {
         let ticket = self.next_ticket.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.live.lock().unwrap().insert(ticket);
+        ticket
+    }
+
+    fn run_now(&self, client_id: u32, job: impl FnOnce() -> AuthOutcome + Send + 'static) -> SessionState {
+        let ticket = self.begin();
+        self.run(ticket, client_id, Duration::ZERO, job)
+    }
+
+    fn run(&self, ticket: u64, client_id: u32, delay: Duration,
+           job: impl FnOnce() -> AuthOutcome + Send + 'static) -> SessionState
+    {
         let pool = self.clone();
         tokio::spawn(async move {
-            let Ok(permit) = pool.permits.acquire_owned().await else { return };
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
+            }
+            if !pool.is_live(ticket) { return; }
+            let Ok(permit) = Arc::clone(&pool.permits).acquire_owned().await else { return };
+            if !pool.is_live(ticket) { return; }
             let outcome = tokio::task::spawn_blocking(job).await.unwrap_or_else(|e| {
                 eprintln!("Password job for client {client_id} failed: {e}");
                 AuthOutcome::Failed
@@ -138,6 +167,33 @@ impl AuthPool {
             let _ = pool.tx.send(AuthDone { client_id, ticket, outcome }).await;
         });
         SessionState::Authenticating { ticket }
+    }
+
+    fn is_live(&self, ticket: u64) -> bool {
+        self.live.lock().unwrap().contains(&ticket)
+    }
+
+    /// A no-op for tickets already finished.
+    fn cancel(&self, ticket: u64) {
+        self.live.lock().unwrap().remove(&ticket);
+        self.guard.lock().unwrap().cancel(ticket, Instant::now());
+    }
+
+    fn cancel_all(&self) {
+        self.live.lock().unwrap().clear();
+        self.guard.lock().unwrap().cancel_all();
+    }
+
+    /// The address to throttle by. Loopback is not throttled, matching the
+    /// gateway: players behind a local proxy all share it.
+    fn ip_of(&self, client_id: u32) -> Option<IpAddr> {
+        self.ips.lock().unwrap().get(&client_id).copied().filter(|ip| !ip.is_loopback())
+    }
+
+    /// The gateway does not report clients the game closed itself (refused,
+    /// kicked, taken over), so addresses are pruned against live sessions.
+    fn forget_gone(&self, sessions: &HashMap<u32, SessionState>) {
+        self.ips.lock().unwrap().retain(|id, _| sessions.contains_key(id));
     }
 }
 
@@ -279,7 +335,8 @@ async fn main() {
                 }
 
                 Some(done) = auth_rx.recv() => {
-                    on_auth_done(done, &mut state, &mut sessions, &mut writer).await;
+                    on_auth_done(done, &mut state, &mut sessions, &mut writer, &auth_tx).await;
+                    auth_tx.forget_gone(&sessions);
                 }
 
                 result = lines.next_line() => {
@@ -301,6 +358,8 @@ async fn main() {
         do_save(&state, &sessions, &mut save, false);
         state.players.clear();
         sessions.clear();
+        auth_tx.cancel_all();
+        auth_tx.ips.lock().unwrap().clear();
     }
 }
 
@@ -325,6 +384,12 @@ async fn handle_msg(
     signal_tx: &tokio::sync::mpsc::Sender<Signal>,
     auth_tx:   &AuthPool,
 ) {
+    if let GameMsg::Connect { client_id, addr, .. } = &msg {
+        match addr.parse::<SocketAddr>() {
+            Ok(a)  => { auth_tx.ips.lock().unwrap().insert(*client_id, a.ip()); }
+            Err(_) => { auth_tx.ips.lock().unwrap().remove(client_id); }
+        }
+    }
     match msg {
         GameMsg::Connect { client_id, character_id: Some(cid), .. } => {
             match restore_character(client_id, &cid, state, sessions, writer, false).await {
@@ -355,12 +420,15 @@ async fn handle_msg(
         }
         GameMsg::Disconnect { client_id } => {
             eprintln!("Client {client_id} disconnected");
-            if let Some(SessionState::Playing { character_id, .. }) = sessions.remove(&client_id) {
-                save_player(client_id, &character_id, state);
+            match sessions.remove(&client_id) {
+                Some(SessionState::Playing { character_id, .. }) => save_player(client_id, &character_id, state),
+                Some(SessionState::Authenticating { ticket }) => auth_tx.cancel(ticket),
+                _ => {}
             }
             state.remove_player(client_id);
         }
     }
+    auth_tx.forget_gone(sessions);
 }
 
 // ---------------------------------------------------------------------------
@@ -400,6 +468,14 @@ async fn dispatch(
 // ---------------------------------------------------------------------------
 // Individual state handlers
 // ---------------------------------------------------------------------------
+
+/// Rounds up to whole minutes, so a player is never told to retry too early.
+fn minutes_text(d: Duration) -> String {
+    match d.as_secs().div_ceil(60) {
+        0 | 1 => "a minute".to_string(),
+        n     => format!("{n} minutes"),
+    }
+}
 
 const ACCOUNT_UNREADABLE: &str =
     "That account can't be loaded right now. Please contact an admin.\nUsername: ";
@@ -457,7 +533,48 @@ async fn on_password(
             return Some(SessionState::NeedUsername);
         }
     };
-    Some(auth_tx.run(client_id, move || {
+    let ip = auth_tx.ip_of(client_id);
+    let ticket = auth_tx.begin();
+    let verdict = auth_tx.guard.lock().unwrap().check(ticket, ip, &username, Instant::now());
+    if !matches!(verdict, Verdict::Go { .. }) {
+        auth_tx.cancel(ticket);
+    }
+    let wait = match verdict {
+        Verdict::Go { wait } => wait,
+        Verdict::IpBlocked { retry_in } => {
+            eprintln!("Refused password attempt for '{username}' from {ip:?}: too many recent failures");
+            send(writer, GatewayMsg::Output {
+                client_id,
+                text: format!("Too many failed logins from your address. Try again in {}.\n",
+                    minutes_text(retry_in)),
+            }).await;
+            send(writer, GatewayMsg::Disconnect { client_id }).await;
+            return None;
+        }
+        Verdict::IpBusy => {
+            send(writer, GatewayMsg::Output {
+                client_id,
+                text: "Too many logins are being checked from your address. Try again in a minute.\nUsername: ".to_string(),
+            }).await;
+            return Some(SessionState::NeedUsername);
+        }
+        Verdict::AccountBusy { retry_in } => {
+            eprintln!("Refused password attempt for '{username}': account under repeated failed logins");
+            send(writer, GatewayMsg::Output {
+                client_id,
+                text: format!("Too many recent failed logins for this account. Try again in {}.\nUsername: ",
+                    minutes_text(retry_in)),
+            }).await;
+            return Some(SessionState::NeedUsername);
+        }
+    };
+    if !wait.is_zero() {
+        send(writer, GatewayMsg::Output {
+            client_id,
+            text: "This account has had many failed logins; checking your password may take a moment.\n".to_string(),
+        }).await;
+    }
+    Some(auth_tx.run(ticket, client_id, wait, move || {
         let ok = verify_password(&input, &account.password_hash);
         AuthOutcome::Login { account, ok, failures }
     }))
@@ -477,7 +594,7 @@ async fn on_new_password(
         }).await;
         return Some(SessionState::NeedNewPassword { username });
     }
-    Some(auth_tx.run(client_id, move || {
+    Some(auth_tx.run_now(client_id, move || {
         let hash = hash_password(&input);
         AuthOutcome::Hashed { username, hash }
     }))
@@ -490,7 +607,7 @@ fn on_confirm_password(
     hash:      String,
     auth_tx:   &AuthPool,
 ) -> Option<SessionState> {
-    Some(auth_tx.run(client_id, move || {
+    Some(auth_tx.run_now(client_id, move || {
         let ok = verify_password(&input, &hash);
         AuthOutcome::Confirmed { username, hash, ok }
     }))
@@ -503,9 +620,16 @@ async fn on_auth_done(
     state:    &mut GameState,
     sessions: &mut HashMap<u32, SessionState>,
     writer:   &mut tokio::net::unix::OwnedWriteHalf,
+    auth_tx:  &AuthPool,
 ) {
     let client_id = done.client_id;
-    if !matches!(sessions.get(&client_id), Some(SessionState::Authenticating { ticket }) if *ticket == done.ticket) {
+    let waiting = matches!(sessions.get(&client_id),
+        Some(SessionState::Authenticating { ticket }) if *ticket == done.ticket);
+    if let (true, AuthOutcome::Login { ok, .. }) = (waiting, &done.outcome) {
+        auth_tx.guard.lock().unwrap().finish(done.ticket, *ok, Instant::now());
+    }
+    auth_tx.cancel(done.ticket);
+    if !waiting {
         return;
     }
     let next = match done.outcome {
@@ -1270,5 +1394,94 @@ async fn send(writer: &mut tokio::net::unix::OwnedWriteHalf, msg: GatewayMsg) {
 async fn send_outbox(state: &mut GameState, writer: &mut tokio::net::unix::OwnedWriteHalf) {
     for (client_id, text) in state.take_outbox() {
         send(writer, GatewayMsg::Output { client_id, text }).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pool() -> AuthPool {
+        AuthPool::new(tokio::sync::mpsc::channel(1).0)
+    }
+
+    #[test]
+    fn minutes_text_rounds_up() {
+        assert_eq!(minutes_text(Duration::from_secs(0)), "a minute");
+        assert_eq!(minutes_text(Duration::from_secs(59)), "a minute");
+        assert_eq!(minutes_text(Duration::from_secs(61)), "2 minutes");
+        assert_eq!(minutes_text(Duration::from_secs(15 * 60)), "15 minutes");
+    }
+
+    #[test]
+    fn cancelled_ticket_is_no_longer_live() {
+        let p = pool();
+        let (a, b) = (p.begin(), p.begin());
+        assert!(p.is_live(a) && p.is_live(b));
+        p.cancel(a);
+        assert!(!p.is_live(a) && p.is_live(b));
+        p.cancel_all();
+        assert!(!p.is_live(b));
+    }
+
+    #[test]
+    fn cancelling_releases_the_guard_attempt() {
+        let p = pool();
+        let ip = Some(IpAddr::from([10, 0, 0, 1]));
+        let now = Instant::now();
+        for _ in 0..rustmud::login_guard::MAX_IP_FAILURES {
+            let t = p.begin();
+            assert!(matches!(p.guard.lock().unwrap().check(t, ip, "alice", now), Verdict::Go { .. }));
+            p.cancel(t);
+        }
+        let t = p.begin();
+        assert!(matches!(p.guard.lock().unwrap().check(t, ip, "alice", now), Verdict::Go { .. }));
+    }
+
+    #[test]
+    fn loopback_addresses_are_not_throttled() {
+        let p = pool();
+        p.ips.lock().unwrap().insert(1, IpAddr::from([127, 0, 0, 1]));
+        p.ips.lock().unwrap().insert(2, IpAddr::from([10, 0, 0, 2]));
+        assert_eq!(p.ip_of(1), None);
+        assert_eq!(p.ip_of(2), Some(IpAddr::from([10, 0, 0, 2])));
+        assert_eq!(p.ip_of(3), None);
+    }
+
+    #[test]
+    fn address_is_forgotten_once_the_session_is_gone() {
+        let p = pool();
+        p.ips.lock().unwrap().insert(1, IpAddr::from([10, 0, 0, 1]));
+        p.ips.lock().unwrap().insert(2, IpAddr::from([10, 0, 0, 2]));
+        p.forget_gone(&HashMap::from([(1, SessionState::NeedUsername)]));
+        assert!(p.ips.lock().unwrap().contains_key(&1));
+        assert!(!p.ips.lock().unwrap().contains_key(&2));
+    }
+
+    #[tokio::test]
+    async fn finished_job_reports_its_ticket() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        let p = AuthPool::new(tx);
+        let state = p.run_now(7, || AuthOutcome::Failed);
+        let SessionState::Authenticating { ticket } = state else { panic!("not waiting") };
+        let done = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.unwrap().unwrap();
+        assert_eq!((done.client_id, done.ticket), (7, ticket));
+    }
+
+    #[tokio::test]
+    async fn cancelled_job_never_runs() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        let p = AuthPool::new(tx);
+        let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = Arc::clone(&ran);
+        let ticket = p.begin();
+        p.run(ticket, 7, Duration::from_millis(50), move || {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            AuthOutcome::Failed
+        });
+        p.cancel(ticket);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!ran.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(rx.try_recv().is_err());
     }
 }
