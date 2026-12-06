@@ -296,7 +296,7 @@ pub struct ObjectTemplate {
 
 impl ObjectTemplate {
     pub fn matches_name(&self, input: &str) -> bool {
-        self.names.iter().any(|n| n.starts_with(input))
+        !input.is_empty() && self.names.iter().any(|n| n.starts_with(input))
     }
 
     pub fn is_stackable(&self) -> bool {

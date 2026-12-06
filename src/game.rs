@@ -11,7 +11,7 @@ use crate::mob::{MobCore, MonsterInstance, Player};
 use crate::world::MonsterTemplate;
 use crate::color::escape_player_text;
 use crate::persist::{CharacterSave, WorldSave};
-use crate::world::{Area, Direction, ExitDestination, HexCoord, ObjectInstance, PlayerLocation, World};
+use crate::world::{Area, Direction, ExitDestination, HexCoord, ObjectInstance, ObjectRegistry, PlayerLocation, World};
 use crate::world::mob_gen;
 
 pub struct GameState {
@@ -134,6 +134,15 @@ impl GameState {
         lines
     }
 
+    /// A player walked into an outdoor area: count the visit, then give the
+    /// area its chance to generate a new creature.
+    pub fn arrive_in_area(&mut self, area_ref: AreaRef) {
+        if let Some(a) = self.world.get_area_mut(area_ref) {
+            a.visit_count = a.visit_count.saturating_add(1);
+        }
+        self.try_generate_mob(area_ref);
+    }
+
     /// Run the procedural mob generation check for the given area.
     /// Silently no-ops if the area ref is invalid or the formula doesn't fire.
     pub fn try_generate_mob(&mut self, area_ref: AreaRef) {
@@ -163,11 +172,6 @@ impl GameState {
         self.world.mob_registry.insert(id.clone(), tmpl.clone());
         self.generated_mob_templates.insert(id, tmpl);
         self.monsters.insert(mob_id, instance);
-
-        // Increment visit counter.
-        if let Some(a) = self.world.get_area_mut(area_ref) {
-            a.visit_count = a.visit_count.saturating_add(1);
-        }
     }
 
     pub fn add_player(
@@ -412,7 +416,7 @@ fn go_direction(dir: Direction, client_id: u32, state: &mut GameState) -> String
             if let Some(new_ref) = area_exit {
                 state.players.get_mut(&client_id).unwrap().core.location =
                     PlayerLocation::area(new_ref.zone, new_ref.area_id);
-                state.try_generate_mob(new_ref);
+                state.arrive_in_area(new_ref);
                 return describe_location(client_id, state);
             }
 
@@ -438,11 +442,16 @@ fn go_direction(dir: Direction, client_id: u32, state: &mut GameState) -> String
                     describe_location(client_id, state)
                 }
                 Some(ExitDestination::Fixture(fixture_ref)) => {
-                    let p = state.players.get_mut(&client_id).unwrap();
-                    let return_loc = p.last_area.take().unwrap_or_else(|| {
+                    let remembered = state.players.get_mut(&client_id).unwrap().last_area.take()
+                        .filter(|loc| loc.as_area_ref().is_some_and(|r| state.world.get_area(r).is_some()));
+                    let return_loc = remembered.unwrap_or_else(|| {
                         PlayerLocation::area(fixture_ref.zone, fixture_ref.area_id)
                     });
+                    let p = state.players.get_mut(&client_id).unwrap();
                     p.core.location = return_loc;
+                    if let Some(area_ref) = return_loc.as_area_ref() {
+                        state.arrive_in_area(area_ref);
+                    }
                     describe_location(client_id, state)
                 }
                 None => "You can't go that way.\n".to_string(),
@@ -583,8 +592,12 @@ fn cmd_consume(target: &str, client_id: u32, state: &mut GameState) -> String {
         return format!("You can't consume {}.\n", tmpl.short);
     }
 
-    // Remove from inventory before mutating health (single-borrow window).
-    state.players.get_mut(&client_id).unwrap().inventory.remove(idx);
+    let inventory = &mut state.players.get_mut(&client_id).unwrap().inventory;
+    if inventory[idx].quantity > 1 {
+        inventory[idx].quantity -= 1;
+    } else {
+        inventory.remove(idx);
+    }
 
     let heal = tmpl.health_restore;
     if heal > 0 {
@@ -599,11 +612,11 @@ fn cmd_consume(target: &str, client_id: u32, state: &mut GameState) -> String {
 }
 
 fn parse_qty_target(input: &str) -> (u32, &str) {
-    let mut parts = input.splitn(2, ' ');
-    let first = parts.next().unwrap_or("");
+    let Some((first, rest)) = input.split_once(' ') else { return (0, input) };
+    let rest = rest.trim();
     match first.parse::<u32>() {
-        Ok(n) if n > 0 => (n, parts.next().unwrap_or("").trim()),
-        _              => (0, input),  // 0 = "all"
+        Ok(n) if n > 0 && !rest.is_empty() => (n, rest),
+        _                                  => (0, input),  // 0 = "all"
     }
 }
 
@@ -777,6 +790,9 @@ fn cmd_drop(target: &str, client_id: u32, state: &mut GameState) -> String {
                     return format!("You can't drop {}.\n", short);
                 }
             }
+            if let Some(inner) = undroppable_content(&obj, &state.world.object_registry) {
+                return format!("You can't drop {} while it holds {}.\n", short, inner);
+            }
             if stackable {
                 let held = obj.quantity;
                 let dropping = if qty_req == 0 { held } else { qty_req.min(held) };
@@ -841,6 +857,18 @@ fn cmd_drop(target: &str, client_id: u32, state: &mut GameState) -> String {
             }
         }
     }
+}
+
+/// Short name of the first NoDrop/Bonded item inside `obj`, at any depth.
+fn undroppable_content(obj: &ObjectInstance, registry: &ObjectRegistry) -> Option<String> {
+    obj.contents.iter().find_map(|inner| {
+        let tmpl = registry.get(&inner.template_id)?;
+        if tmpl.is_no_drop() || tmpl.is_bonded_flag() {
+            Some(tmpl.short.clone())
+        } else {
+            undroppable_content(inner, registry)
+        }
+    })
 }
 
 fn cmd_put_in(item: &str, container: &str, client_id: u32, state: &mut GameState) -> String {
@@ -997,6 +1025,9 @@ pub fn teleport(loc: PlayerLocation, client_id: u32, state: &mut GameState) -> S
     }
     if let Some(p) = state.players.get_mut(&client_id) {
         p.core.location = loc;
+        // A building exit falls back to its own area; a remembered area from
+        // before the teleport would send the player somewhere unrelated.
+        p.last_area = None;
     }
     describe_location(client_id, state)
 }
@@ -2393,6 +2424,191 @@ mod tests {
         // Area 1 has no gateway fixture.
         let (out, _) = execute(Command::Enter(Direction::North), CLIENT, &mut state);
         assert!(out.contains("nothing to enter"));
+    }
+
+    // --- containers, quantities and stacks ---
+
+    fn plain_template(id: &str, capacity: u32) -> ObjectTemplate {
+        ObjectTemplate {
+            id: id.to_string(), names: vec![id.to_string()],
+            short: format!("a {id}"), room_look: String::new(),
+            description: String::new(), read: None,
+            category: ObjectCategory::Component,
+            weight: Default::default(), bulk: Default::default(), material: Default::default(),
+            flags: vec![], value: 0,
+            equip_slot: None, health_restore: 0, consume_message: None, capacity,
+            state_lines: None, permanence: None, minimum_stage: None,
+            connects_to_room: None, direction: None, coherence_driven: false, persist_state: false,
+        }
+    }
+
+    #[test]
+    fn container_holding_nodrop_item_cannot_be_dropped() {
+        let mut state = make_state_with_gated_items();
+        state.world.object_registry.insert("sack".to_string(), plain_template("sack", 5));
+        state.players.get_mut(&CLIENT).unwrap().inventory.push(ObjectInstance::new("sack"));
+        let (out, _) = execute(Command::PutIn { item: "key".into(), container: "sack".into() }, CLIENT, &mut state);
+        assert!(out.contains("You put"), "got: {out}");
+        let (out, _) = execute(Command::Drop("sack".to_string()), CLIENT, &mut state);
+        assert!(out.contains("can't drop a sack while it holds a key"), "got: {out}");
+        assert!(state.players[&CLIENT].inventory.iter().any(|o| o.template_id == "sack"));
+        assert!(state.world.get_area(AreaRef { zone: HexCoord::new(0, 0), area_id: 1 }).unwrap()
+            .objects.iter().all(|o| o.template_id != "sack"));
+    }
+
+    #[test]
+    fn container_with_bonded_item_nested_deeper_cannot_be_dropped() {
+        let mut state = make_state_with_gated_items();
+        state.world.object_registry.insert("sack".to_string(), plain_template("sack", 5));
+        state.world.object_registry.insert("pouch".to_string(), plain_template("pouch", 5));
+        let mut pouch = ObjectInstance::new("pouch");
+        pouch.contents.push(ObjectInstance::new("pass"));
+        let mut sack = ObjectInstance::new("sack");
+        sack.contents.push(pouch);
+        state.players.get_mut(&CLIENT).unwrap().inventory.push(sack);
+        let (out, _) = execute(Command::Drop("sack".to_string()), CLIENT, &mut state);
+        assert!(out.contains("while it holds an access pass"), "got: {out}");
+    }
+
+    #[test]
+    fn container_with_ordinary_contents_can_be_dropped() {
+        let mut state = make_state();
+        state.world.object_registry.insert("sack".to_string(), plain_template("sack", 5));
+        state.world.object_registry.insert("pebble".to_string(), plain_template("pebble", 0));
+        let mut sack = ObjectInstance::new("sack");
+        sack.contents.push(ObjectInstance::new("pebble"));
+        state.players.get_mut(&CLIENT).unwrap().inventory.push(sack);
+        let (out, _) = execute(Command::Drop("sack".to_string()), CLIENT, &mut state);
+        assert!(out.contains("You drop a sack"), "got: {out}");
+    }
+
+    #[test]
+    fn drop_a_bare_number_does_not_drop_the_first_item() {
+        let mut state = make_state_with_data_items();
+        let before = state.players[&CLIENT].inventory.len();
+        let (out, _) = execute(Command::Drop("5".to_string()), CLIENT, &mut state);
+        assert!(out.contains("aren't carrying any '5'"), "got: {out}");
+        assert_eq!(state.players[&CLIENT].inventory.len(), before);
+    }
+
+    #[test]
+    fn parse_qty_target_needs_a_name_after_the_number() {
+        assert_eq!(parse_qty_target("5"), (0, "5"));
+        assert_eq!(parse_qty_target("5 "), (0, "5 "));
+        assert_eq!(parse_qty_target("3 scrap"), (3, "scrap"));
+        assert_eq!(parse_qty_target("scrap"), (0, "scrap"));
+    }
+
+    #[test]
+    fn eating_from_a_stack_consumes_one() {
+        let mut state = make_state_with_consumables();
+        let player = state.players.get_mut(&CLIENT).unwrap();
+        player.inventory.retain(|o| o.template_id != "ration");
+        let mut stack = ObjectInstance::new("ration");
+        stack.quantity = 3;
+        player.inventory.push(stack);
+        execute(Command::Eat("ration".to_string()), CLIENT, &mut state);
+        let left = state.players[&CLIENT].inventory.iter().find(|o| o.template_id == "ration").unwrap();
+        assert_eq!(left.quantity, 2);
+    }
+
+    // --- gateways and visits ---
+
+    #[test]
+    fn teleport_forgets_the_area_a_building_was_entered_from() {
+        let mut state = make_state();
+        state.players.get_mut(&CLIENT).unwrap().last_area = Some(start_loc());
+        teleport(PlayerLocation::room(ROOM_ID), CLIENT, &mut state);
+        assert_eq!(state.players[&CLIENT].last_area, None);
+        execute(Command::Go(Direction::South), CLIENT, &mut state);
+        assert_eq!(state.players[&CLIENT].core.location, PlayerLocation::area(HexCoord::new(0, 0), 2));
+    }
+
+    #[test]
+    fn leaving_a_building_ignores_a_remembered_area_that_no_longer_exists() {
+        let mut state = make_state();
+        state.players.get_mut(&CLIENT).unwrap().last_area =
+            Some(PlayerLocation::area(HexCoord::new(7, 7), 9));
+        state.players.get_mut(&CLIENT).unwrap().core.location = PlayerLocation::room(ROOM_ID);
+        execute(Command::Go(Direction::South), CLIENT, &mut state);
+        assert_eq!(state.players[&CLIENT].core.location, PlayerLocation::area(HexCoord::new(0, 0), 2));
+    }
+
+    #[test]
+    fn validate_reports_area_gateway_reached_only_by_up_or_down() {
+        let mut state = make_state();
+        state.world.object_registry.get_mut("gate").unwrap().direction = Some("down".to_string());
+        let errors = state.world.validate();
+        assert!(errors.iter().any(|e| e.contains("'gate' uses 'down'")), "{errors:?}");
+    }
+
+    #[test]
+    fn gateway_found_behind_other_objects() {
+        let mut state = make_state();
+        state.world.object_registry.insert("rubble".to_string(), plain_template("rubble", 0));
+        let area2 = AreaRef { zone: HexCoord::new(0, 0), area_id: 2 };
+        let objects = &mut state.world.get_area_mut(area2).unwrap().objects;
+        objects.insert(0, ObjectInstance::new("rubble"));
+        objects.insert(0, ObjectInstance::new("no_such_template"));
+        execute(Command::Go(Direction::North), CLIENT, &mut state);
+        execute(Command::Go(Direction::North), CLIENT, &mut state);
+        assert_eq!(state.players[&CLIENT].core.location, PlayerLocation::room(ROOM_ID));
+    }
+
+    #[test]
+    fn gateway_with_misspelled_direction_matches_nothing() {
+        let mut state = make_state();
+        state.world.object_registry.get_mut("gate").unwrap().direction = Some("nrth".to_string());
+        execute(Command::Go(Direction::North), CLIENT, &mut state);
+        let (out, _) = execute(Command::Go(Direction::West), CLIENT, &mut state);
+        assert!(out.contains("can't go that way"), "got: {out}");
+        assert!(state.world.validate().iter().any(|e| e.contains("unknown direction 'nrth'")));
+    }
+
+    #[test]
+    fn walking_into_an_area_counts_a_visit() {
+        let mut state = make_state();
+        let area2 = AreaRef { zone: HexCoord::new(0, 0), area_id: 2 };
+        execute(Command::Go(Direction::North), CLIENT, &mut state);
+        assert_eq!(state.world.get_area(area2).unwrap().visit_count, 1);
+        execute(Command::Go(Direction::North), CLIENT, &mut state); // into the room
+        execute(Command::Go(Direction::South), CLIENT, &mut state); // out through the gate
+        assert_eq!(state.world.get_area(area2).unwrap().visit_count, 2);
+    }
+
+    // --- world validation ---
+
+    #[test]
+    fn validate_reports_gateway_to_missing_room() {
+        let mut state = make_state();
+        state.world.object_registry.get_mut("gate").unwrap().connects_to_room = Some(999);
+        let errors = state.world.validate();
+        assert!(errors.iter().any(|e| e.contains("gateway 'gate' leads to missing room 999")), "{errors:?}");
+    }
+
+    #[test]
+    fn validate_reports_unknown_mob_spawn() {
+        let mut state = make_state();
+        state.world.get_area_mut(AreaRef { zone: HexCoord::new(0, 0), area_id: 1 }).unwrap()
+            .mob_spawns.push("ghost".to_string());
+        let errors = state.world.validate();
+        assert!(errors.iter().any(|e| e.contains("spawns unknown mob 'ghost'")), "{errors:?}");
+    }
+
+    #[test]
+    fn validate_reports_room_exit_through_a_non_gateway() {
+        let mut state = make_state();
+        state.world.object_registry.insert("rubble".to_string(), plain_template("rubble", 0));
+        let area2 = AreaRef { zone: HexCoord::new(0, 0), area_id: 2 };
+        state.world.get_area_mut(area2).unwrap().objects.push(ObjectInstance::new("rubble"));
+        let room = state.world.get_room_mut(ROOM_ID).unwrap();
+        for dest in room.exits.values_mut() {
+            if let ExitDestination::Fixture(f) = dest {
+                f.fixture_id = "rubble".to_string();
+            }
+        }
+        let errors = state.world.validate();
+        assert!(errors.iter().any(|e| e.contains("'rubble' is not a gateway")), "{errors:?}");
     }
 
     // --- last_area tracking ---

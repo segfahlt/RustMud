@@ -170,6 +170,8 @@ pub enum LoadError {
     UnknownRoomDirection { path: PathBuf, room_id: u32, direction: String },
     UnknownTemplate { path: PathBuf, area_id: u32, template_id: String },
     DuplicateRoom { path: PathBuf, room_id: u32 },
+    /// A zone, area or template id defined twice; the later one would silently replace the first.
+    Duplicate { path: PathBuf, what: String },
     InvalidWorld(Vec<String>),
 }
 
@@ -194,6 +196,9 @@ impl fmt::Display for LoadError {
             }
             LoadError::DuplicateRoom { path, room_id } => {
                 write!(f, "In {}: room id {} already registered", path.display(), room_id)
+            }
+            LoadError::Duplicate { path, what } => {
+                write!(f, "In {}: {} is already defined", path.display(), what)
             }
             LoadError::InvalidWorld(errors) => {
                 write!(f, "World validation failed:\n  {}", errors.join("\n  "))
@@ -277,19 +282,35 @@ pub fn load_worldmap(data_dir: &Path) -> WorldMap {
 
 // --- Private helpers ---
 
+fn insert_unique<T>(map: &mut HashMap<String, T>, id: String, value: T, path: &Path, kind: &str)
+    -> Result<(), LoadError>
+{
+    if map.contains_key(&id) {
+        return Err(LoadError::Duplicate { path: path.to_path_buf(), what: format!("{kind} '{id}'") });
+    }
+    map.insert(id, value);
+    Ok(())
+}
+
 fn load_zone_into(path: &Path, world: &mut World) -> Result<(), LoadError> {
     let content = fs::read_to_string(path)?;
     let zone_file: ZoneFile = serde_json::from_str(&content)
         .map_err(|e| LoadError::Json { path: path.to_path_buf(), source: e })?;
 
     for tmpl in zone_file.object_templates {
-        world.object_registry.insert(tmpl.id.clone(), tmpl);
+        insert_unique(&mut world.object_registry, tmpl.id.clone(), tmpl, path, "object template")?;
     }
     for tmpl in zone_file.mob_templates {
-        world.mob_registry.insert(tmpl.id.clone(), tmpl);
+        insert_unique(&mut world.mob_registry, tmpl.id.clone(), tmpl, path, "mob template")?;
     }
 
     let coord = HexCoord::new(zone_file.q, zone_file.r);
+    if world.get_zone(coord).is_some() {
+        return Err(LoadError::Duplicate {
+            path: path.to_path_buf(),
+            what: format!("zone ({},{})", coord.q, coord.r),
+        });
+    }
     let mut zone = Zone::new(coord, zone_file.name, zone_file.description);
     zone.biome_origin = zone_file.biome_origin;
     zone.coherence    = zone_file.coherence;
@@ -297,6 +318,9 @@ fn load_zone_into(path: &Path, world: &mut World) -> Result<(), LoadError> {
 
     for area_file in zone_file.areas {
         let area_id = area_file.id;
+        if zone.get_area(area_id).is_some() {
+            return Err(LoadError::Duplicate { path: path.to_path_buf(), what: format!("area id {area_id}") });
+        }
         let mut exits = HashMap::new();
 
         for (dir_str, area_ref) in area_file.exits {
@@ -313,7 +337,7 @@ fn load_zone_into(path: &Path, world: &mut World) -> Result<(), LoadError> {
         for fixture in area_file.fixtures {
             let template_id = fixture.id.clone();
             let tmpl = fixture.into_template();
-            world.object_registry.insert(template_id.clone(), tmpl);
+            insert_unique(&mut world.object_registry, template_id.clone(), tmpl, path, "fixture")?;
             objects.push(ObjectInstance::new(template_id));
         }
 
@@ -353,10 +377,10 @@ fn load_building_into(path: &Path, world: &mut World) -> Result<(), LoadError> {
         .map_err(|e| LoadError::Json { path: path.to_path_buf(), source: e })?;
 
     for tmpl in building.object_templates {
-        world.object_registry.insert(tmpl.id.clone(), tmpl);
+        insert_unique(&mut world.object_registry, tmpl.id.clone(), tmpl, path, "object template")?;
     }
     for tmpl in building.mob_templates {
-        world.mob_registry.insert(tmpl.id.clone(), tmpl);
+        insert_unique(&mut world.mob_registry, tmpl.id.clone(), tmpl, path, "mob template")?;
     }
 
     for room_file in building.rooms {
@@ -380,7 +404,7 @@ fn load_building_into(path: &Path, world: &mut World) -> Result<(), LoadError> {
         for fixture in room_file.fixtures {
             let template_id = fixture.id.clone();
             let tmpl = fixture.into_template();
-            world.object_registry.insert(template_id.clone(), tmpl);
+            insert_unique(&mut world.object_registry, template_id.clone(), tmpl, path, "fixture")?;
             objects.push(ObjectInstance::new(template_id));
         }
 
@@ -479,6 +503,54 @@ mod tests {
         assert!(tmpl.category.is_fixture());
         assert!(tmpl.state_lines.is_some());
         assert_eq!(tmpl.description, "A solid gate.");
+    }
+
+    fn scratch_data(name: &str, zones: &[(&str, &str)]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("rustmud_loader_{name}_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("zones")).unwrap();
+        for (file, json) in zones {
+            fs::write(dir.join("zones").join(file), json).unwrap();
+        }
+        dir
+    }
+
+    fn load_error(name: &str, zones: &[(&str, &str)]) -> String {
+        let dir = scratch_data(name, zones);
+        let result = load_world(&dir);
+        fs::remove_dir_all(&dir).unwrap();
+        match result {
+            Ok(_)  => panic!("expected a load error"),
+            Err(e) => e.to_string(),
+        }
+    }
+
+    #[test]
+    fn duplicate_zone_coordinates_are_rejected() {
+        let z = r#"{ "q": 0, "r": 0, "name": "Z", "description": "D", "areas": [] }"#;
+        let err = load_error("dup_zone", &[("a.json", z), ("b.json", z)]);
+        assert!(err.contains("zone (0,0) is already defined"), "{err}");
+    }
+
+    #[test]
+    fn duplicate_area_ids_are_rejected() {
+        let z = r#"{ "q": 0, "r": 0, "name": "Z", "description": "D", "areas": [
+            { "id": 1, "name": "A", "description": "." },
+            { "id": 1, "name": "B", "description": "." } ] }"#;
+        let err = load_error("dup_area", &[("a.json", z)]);
+        assert!(err.contains("area id 1 is already defined"), "{err}");
+    }
+
+    #[test]
+    fn duplicate_fixture_ids_across_files_are_rejected() {
+        let fixture = r#"{ "id": "door", "names": ["door"], "category": "structural",
+                           "state_lines": { "default": "A door." }, "examine": "A door." }"#;
+        let a = format!(r#"{{ "q": 0, "r": 0, "name": "A", "description": "D",
+            "areas": [ {{ "id": 1, "name": "A", "description": ".", "fixtures": [{fixture}] }} ] }}"#);
+        let b = format!(r#"{{ "q": 1, "r": 0, "name": "B", "description": "D",
+            "areas": [ {{ "id": 1, "name": "B", "description": ".", "fixtures": [{fixture}] }} ] }}"#);
+        let err = load_error("dup_fixture", &[("a.json", &a), ("b.json", &b)]);
+        assert!(err.contains("fixture 'door' is already defined"), "{err}");
     }
 
     #[test]

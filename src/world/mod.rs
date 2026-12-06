@@ -126,16 +126,14 @@ impl World {
     /// If its `direction` field is set, it only triggers for that direction.
     pub fn find_gateway(&self, area_ref: AreaRef, dir: Direction) -> Option<u32> {
         let area = self.get_area(area_ref)?;
-        for obj in &area.objects {
+        area.objects.iter().find_map(|obj| {
             let tmpl = self.object_registry.get(&obj.template_id)?;
             let room_id = tmpl.connects_to_room?;
-            let fixture_dir = tmpl.direction.as_deref()
-                .and_then(|d| d.parse::<Direction>().ok());
-            if fixture_dir.is_none() || fixture_dir == Some(dir) {
-                return Some(room_id);
+            match tmpl.direction.as_deref() {
+                None    => Some(room_id),
+                Some(d) => (d.parse::<Direction>().ok()? == dir).then_some(room_id),
             }
-        }
-        None
+        })
     }
 
     // Checks that all Area exits point to existing Areas,
@@ -157,11 +155,26 @@ impl World {
                         ));
                     }
                 }
+                let place = format!("Area ({},{}) id={}", coord.q, coord.r, area_id);
+                self.validate_contents(&place, &area.objects, &area.mob_spawns, &mut errors);
+                // Up and Down are not walkable outdoors, so such a gateway could never be entered.
+                for obj in &area.objects {
+                    let Some(tmpl) = self.object_registry.get(&obj.template_id) else { continue };
+                    let dir = tmpl.direction.as_deref().and_then(|d| d.parse::<Direction>().ok());
+                    if tmpl.connects_to_room.is_some() && matches!(dir, Some(Direction::Up | Direction::Down)) {
+                        errors.push(format!(
+                            "{place}: gateway '{}' uses '{}', which cannot be walked outdoors",
+                            tmpl.id, tmpl.direction.as_deref().unwrap_or_default()
+                        ));
+                    }
+                }
             }
         }
 
         for room_id in self.rooms.keys() {
             let room = self.get_room(*room_id).unwrap();
+            let place = format!("Room {}", room_id);
+            self.validate_contents(&place, &room.objects, &room.mob_spawns, &mut errors);
             for (dir, dest) in &room.exits {
                 match dest {
                     ExitDestination::Room { room_id: target_id } => {
@@ -181,6 +194,13 @@ impl World {
                                     room_id, dir, fixture_ref.fixture_id,
                                     fixture_ref.zone.q, fixture_ref.zone.r, fixture_ref.area_id
                                 ));
+                            } else if self.object_registry.get(&fixture_ref.fixture_id)
+                                .and_then(|t| t.connects_to_room).is_none()
+                            {
+                                errors.push(format!(
+                                    "Room {} exit {:?}: fixture '{}' is not a gateway",
+                                    room_id, dir, fixture_ref.fixture_id
+                                ));
                             }
                         } else {
                             errors.push(format!(
@@ -195,6 +215,26 @@ impl World {
         }
 
         errors
+    }
+
+    /// Gateways must lead to a real room in a real direction, and spawn lists
+    /// must name known creatures, or players get stuck or spawns silently vanish.
+    fn validate_contents(&self, place: &str, objects: &[ObjectInstance], mob_spawns: &[String],
+                         errors: &mut Vec<String>) {
+        for obj in objects {
+            let Some(tmpl) = self.object_registry.get(&obj.template_id) else { continue };
+            if let Some(room_id) = tmpl.connects_to_room.filter(|&id| self.get_room(id).is_none()) {
+                errors.push(format!("{place}: gateway '{}' leads to missing room {room_id}", tmpl.id));
+            }
+            if let Some(d) = tmpl.direction.as_deref().filter(|d| d.parse::<Direction>().is_err()) {
+                errors.push(format!("{place}: '{}' has unknown direction '{d}'", tmpl.id));
+            }
+        }
+        for id in mob_spawns {
+            if !self.mob_registry.contains_key(id) {
+                errors.push(format!("{place}: spawns unknown mob '{id}'"));
+            }
+        }
     }
 }
 
