@@ -9,6 +9,8 @@ pub enum GameMsg {
     Connect    { client_id: u32, addr: String, character_id: Option<String> },
     Input      { client_id: u32, line: String },
     Disconnect { client_id: u32 },
+    /// The client reported its window size (telnet NAWS); sent again on resize.
+    WindowSize { client_id: u32, width: u16, height: u16 },
 }
 
 /// Messages flowing game → gateway.

@@ -90,6 +90,10 @@ pub struct CharacterSave {
     /// Last Area visited — used to return players when exiting a Room cluster.
     #[serde(default)]
     pub last_area:  Option<PlayerLocation>,
+    #[serde(default)]
+    pub preferred_page_length: Option<u16>,
+    #[serde(default)]
+    pub preferred_page_width:  Option<u16>,
 }
 
 // --- World save (data/save/state.json) ---
@@ -588,7 +592,19 @@ mod tests {
             inventory:  vec![make_obj("knife")],
             equipment:  Equipment::default(),
             last_area:  None,
+            preferred_page_length: Some(30),
+            preferred_page_width:  None,
         }
+    }
+
+    #[test]
+    fn page_preferences_round_trip_and_old_saves_load() {
+        let json = serde_json::to_string(&sample_player(1)).unwrap();
+        let back: CharacterSave = serde_json::from_str(&json).unwrap();
+        assert_eq!((back.preferred_page_length, back.preferred_page_width), (Some(30), None));
+        let old: CharacterSave = serde_json::from_str(
+            r#"{"location":{"type":"room","room_id":1},"health":1,"max_health":1}"#).unwrap();
+        assert_eq!((old.preferred_page_length, old.preferred_page_width), (None, None));
     }
 
     #[test]

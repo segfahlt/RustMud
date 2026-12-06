@@ -6,6 +6,7 @@ use rand::rngs::StdRng;
 use crate::commands::{help_text, Command, OHelpQuery};
 use crate::clock::{describe_time, format_game_time, unix_ms_now, GameClock, TimeConfig};
 use crate::faction::Faction;
+use crate::pager;
 use crate::world::object::{Bulk, EquipSlot, Material, ObjectCategory, ObjectFlag, ObjectTemplate, Weight};
 use crate::world::AreaRef;
 use crate::mob::{MobCore, MonsterInstance, Player};
@@ -29,6 +30,10 @@ pub struct GameState {
     pub outbox: Vec<(u32, String)>,
     pub clock:    GameClock,
     pub time_cfg: TimeConfig,
+    /// Window size each client reported (width, height), by client id.
+    pub reported_windows: HashMap<u32, (u16, u16)>,
+    /// Output still waiting behind a --More-- prompt, by client id.
+    pub more: HashMap<u32, String>,
 }
 
 impl GameState {
@@ -41,6 +46,8 @@ impl GameState {
             outbox: Vec::new(),
             clock:    GameClock::start(unix_ms_now(), TimeConfig::default().real_minutes_per_game_day),
             time_cfg: TimeConfig::default(),
+            reported_windows: HashMap::new(),
+            more: HashMap::new(),
         };
         state.spawn_initial_mobs();
         state
@@ -219,6 +226,51 @@ impl GameState {
 
     pub fn remove_player(&mut self, client_id: u32) {
         self.players.remove(&client_id);
+        self.more.remove(&client_id);
+    }
+
+    /// (page length, page width) for a client; length None means paging is off.
+    pub fn page_size(&self, client_id: u32) -> (Option<u16>, u16) {
+        let reported = self.reported_windows.get(&client_id).copied();
+        let player = self.players.get(&client_id);
+        (
+            pager::page_length(player.and_then(|p| p.preferred_page_length), reported.map(|(_, h)| h)),
+            pager::page_width(player.and_then(|p| p.preferred_page_width), reported.map(|(w, _)| w)),
+        )
+    }
+
+    /// Returns what fits on one page; the rest waits for `more_input`.
+    pub fn page(&mut self, client_id: u32, text: String) -> String {
+        let (Some(length), width) = self.page_size(client_id) else { return text };
+        match pager::split_page(&text, length, width) {
+            (page, Some(rest)) => {
+                self.more.insert(client_id, rest);
+                format!("{page}{}", pager::MORE_PROMPT)
+            }
+            (page, None) => {
+                self.more.remove(&client_id);
+                page
+            }
+        }
+    }
+
+    /// Handles input while output is paused at --More--. Enter shows the next
+    /// page and `q` stops; anything else drops the rest and returns None so the
+    /// input runs as a command. A bare `q` with nothing paused is swallowed too:
+    /// `q` alone would otherwise mean `quit`, and a player answering a --More--
+    /// that a reboot (or a double press) already cleared would be logged out.
+    pub fn more_input(&mut self, client_id: u32, input: &str) -> Option<String> {
+        let input = input.trim();
+        if input.eq_ignore_ascii_case("q") {
+            let note = if self.more.remove(&client_id).is_some() { "" } else { "Nothing to page. Type 'quit' to leave.\n" };
+            return Some(format!("{note}{{c}}>{{/}} "));
+        }
+        if input.is_empty() {
+            let rest = self.more.remove(&client_id)?;
+            return Some(self.page(client_id, rest));
+        }
+        self.more.remove(&client_id);
+        None
     }
 
     pub fn snapshot_character(&self, client_id: u32) -> Option<CharacterSave> {
@@ -230,6 +282,8 @@ impl GameState {
             inventory:  p.inventory.clone(),
             equipment:  p.equipment.clone(),
             last_area:  p.last_area,
+            preferred_page_length: p.preferred_page_length,
+            preferred_page_width:  p.preferred_page_width,
         })
     }
 
@@ -302,6 +356,8 @@ pub fn execute(cmd: Command, client_id: u32, state: &mut GameState) -> (String, 
         Command::Help(topic)     => (help_text(topic.as_deref()), true),
         Command::OHelp(query)    => (cmd_ohelp(&query, state), true),
         Command::Time            => (describe_time(state.clock.now()), true),
+        Command::Pref { name, value } =>
+            (crate::prefs::cmd_pref(name.as_deref(), value.as_deref(), client_id, state), true),
         Command::Quit            => ("Farewell.\n".to_string(), false),
         // Admin commands are intercepted in the connection layer before reaching here.
         Command::Shutdown | Command::Reboot | Command::RebootRefresh | Command::Teleport(_)
@@ -2963,5 +3019,141 @@ mod tests {
         execute(Command::Go(Direction::North), CLIENT, &mut state);
         execute(Command::Go(Direction::North), CLIENT, &mut state);
         assert!(area_info(CLIENT, &state).contains("only works in an outdoor area"));
+    }
+
+    // --- paging and screen preferences ---
+
+    fn help_paged(state: &mut GameState) -> String {
+        let (out, _) = execute(Command::Help(None), CLIENT, state);
+        state.page(CLIENT, format!("{out}\n{{c}}>{{/}} "))
+    }
+
+    #[test]
+    fn help_pauses_at_more_and_enter_continues() {
+        let mut state = make_state();
+        state.reported_windows.insert(CLIENT, (80, 21));
+        let first = help_paged(&mut state);
+        assert_eq!(first.lines().count(), 21, "20 lines plus the --More-- line");
+        assert!(first.ends_with(crate::pager::MORE_PROMPT));
+        let mut pages = 1;
+        let mut last = first;
+        while last.ends_with(crate::pager::MORE_PROMPT) {
+            last = state.more_input(CLIENT, "").expect("another page");
+            pages += 1;
+        }
+        assert!(pages >= 3, "help spans several pages at 20 lines: {pages}");
+        assert!(last.ends_with("{c}>{/} "), "last page ends with the prompt");
+        assert!(state.more_input(CLIENT, "").is_none(), "nothing left");
+    }
+
+    #[test]
+    fn q_stops_paging_and_other_input_runs_as_a_command() {
+        let mut state = make_state();
+        help_paged(&mut state);
+        assert_eq!(state.more_input(CLIENT, "Q").as_deref(), Some("{c}>{/} "));
+        assert!(state.more.is_empty());
+        help_paged(&mut state);
+        assert_eq!(state.more_input(CLIENT, "look"), None);
+        assert!(state.more.is_empty(), "the rest is dropped");
+    }
+
+    #[test]
+    fn input_without_pending_pages_is_a_command() {
+        let mut state = make_state();
+        assert_eq!(state.more_input(CLIENT, ""), None);
+        assert_eq!(state.more_input(CLIENT, "look"), None);
+    }
+
+    #[test]
+    fn bare_q_never_quits() {
+        let mut state = make_state();
+        help_paged(&mut state);
+        assert_eq!(state.more_input(CLIENT, "q").as_deref(), Some("{c}>{/} "));
+        assert_eq!(state.more_input(CLIENT, "q").as_deref(), Some("Nothing to page. Type 'quit' to leave.\n{c}>{/} "),
+            "a second q is not read as quit");
+        assert_eq!(state.more_input(CLIENT, "quit"), None, "quit still works");
+    }
+
+    fn pref(state: &mut GameState, input: &str) -> String {
+        execute(crate::commands::parse(input).unwrap(), CLIENT, state).0
+    }
+
+    #[test]
+    fn bare_pref_lists_every_preference() {
+        let mut state = make_state();
+        state.reported_windows.insert(CLIENT, (100, 41));
+        let out = pref(&mut state, "pref");
+        assert!(out.contains("pagelength  40 lines (your client reports 41)"), "got: {out}");
+        assert!(out.contains("pagewidth   100 characters (your client reports 100)"), "got: {out}");
+    }
+
+    #[test]
+    fn pref_with_a_name_shows_details() {
+        let mut state = make_state();
+        let out = pref(&mut state, "pref pagelength");
+        assert!(out.starts_with("pagelength: 23 lines (default; your client did not report a size)"), "got: {out}");
+        assert!(out.contains("Values: 10-200, off"), "got: {out}");
+    }
+
+    #[test]
+    fn pref_sets_page_length_and_auto_clears_it() {
+        let mut state = make_state();
+        state.reported_windows.insert(CLIENT, (100, 41));
+        let out = pref(&mut state, "pref pagelength 15");
+        assert_eq!(out, "pagelength is now 15 lines (your setting).\n");
+        assert_eq!(state.snapshot_character(CLIENT).unwrap().preferred_page_length, Some(15));
+        let out = pref(&mut state, "pref pagelength auto");
+        assert_eq!(out, "pagelength is now 40 lines (your client reports 41).\n");
+    }
+
+    #[test]
+    fn pref_accepts_a_unique_prefix() {
+        let mut state = make_state();
+        assert!(pref(&mut state, "pref pagew 120").starts_with("pagewidth is now 120"));
+        let out = pref(&mut state, "pref page");
+        assert!(out.contains("could mean pagelength or pagewidth"), "got: {out}");
+    }
+
+    #[test]
+    fn pref_rejects_unknown_names_and_bad_values() {
+        let mut state = make_state();
+        assert!(pref(&mut state, "pref colour").contains("no preference called 'colour'"));
+        let out = pref(&mut state, "pref pagelength 5");
+        assert_eq!(out, "5 is not allowed. pagelength takes: 10-200, off (never pause), auto (fit your client's window).\n");
+        assert!(pref(&mut state, "pref pagewidth off").contains("off is not allowed"));
+        assert_eq!(state.snapshot_character(CLIENT).unwrap().preferred_page_width, None, "unchanged");
+    }
+
+    #[test]
+    fn pagelength_off_disables_paging() {
+        let mut state = make_state();
+        assert_eq!(pref(&mut state, "pref pagelength off"), "pagelength is now off (your setting).\n");
+        assert!(!help_paged(&mut state).ends_with(crate::pager::MORE_PROMPT));
+    }
+
+    #[test]
+    fn pagewidth_counts_wrapped_lines() {
+        let mut state = make_state();
+        pref(&mut state, "pref pagewidth 40");
+        assert_eq!(state.snapshot_character(CLIENT).unwrap().preferred_page_width, Some(40));
+        let long_lines: String = (0..12).map(|_| format!("{}\n", "x".repeat(80))).collect();
+        let page = state.page(CLIENT, long_lines);
+        assert_eq!(page.lines().count(), 12, "11 lines of 2 rows each fit the 23-row page, then --More--");
+    }
+
+    #[test]
+    fn unusable_height_report_is_labelled_as_the_default() {
+        let mut state = make_state();
+        state.reported_windows.insert(CLIENT, (80, 1));
+        let out = pref(&mut state, "pref");
+        assert!(out.contains("23 lines (default; your client did not report a size)"), "got: {out}");
+    }
+
+    #[test]
+    fn leaving_clears_pending_pages() {
+        let mut state = make_state();
+        help_paged(&mut state);
+        state.remove_player(CLIENT);
+        assert!(state.more.is_empty());
     }
 }

@@ -40,6 +40,7 @@ pub enum Command {
     Inventory,                  // inventory | i
     WorldMap,                   // wmap | worldmap
     Time,                       // time
+    Pref { name: Option<String>, value: Option<String> },  // pref [<name> [<value>]]
     Say(String),                 // say <message>            — current location only
     Yell(String),                // yell <message>            — current location + adjacent areas
     Whisper { target: String, text: String },  // whisper <player> <message> — same location, private
@@ -285,6 +286,16 @@ mod tests {
     // --- ofind ---
     #[test] fn parse_ofind_id()     { assert!(matches!(parse("ofind hunting_knife"), Ok(Command::OFind(_)))); }
     #[test] fn parse_ofind_empty()  { assert!(matches!(parse("ofind"),               Err(ParseError::MissingTarget(_)))); }
+
+    // --- pref ---
+    fn pref_parts(input: &str) -> Option<(Option<String>, Option<String>)> {
+        match parse(input) { Ok(Command::Pref { name, value }) => Some((name, value)), _ => None }
+    }
+    #[test] fn parse_pref_bare()      { assert_eq!(pref_parts("pref"), Some((None, None))); }
+    #[test] fn parse_pref_name()      { assert_eq!(pref_parts("pref PageLength"), Some((Some("pagelength".into()), None))); }
+    #[test] fn parse_pref_set()       { assert_eq!(pref_parts("pref pagelength 30"), Some((Some("pagelength".into()), Some("30".into())))); }
+    #[test] fn parse_pref_extra_args() { assert!(matches!(parse("pref pagelength 30 40"), Err(ParseError::MissingTarget(_)))); }
+    #[test] fn parse_pre_is_pref()    { assert_eq!(pref_parts("pre"), Some((None, None))); }
 
     // --- time / areainfo ---
     #[test] fn parse_time()            { assert!(matches!(parse("time"),          Ok(Command::Time))); }

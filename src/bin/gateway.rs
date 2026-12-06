@@ -12,7 +12,7 @@ use tokio::net::tcp::OwnedReadHalf;
 
 use rustmud::color::colorize;
 use rustmud::proto::{GameMsg, GatewayMsg};
-use rustmud::telnet::LineDecoder;
+use rustmud::telnet::{LineDecoder, DO_NAWS};
 
 const TCP_ADDR:    &str = "0.0.0.0:4000";
 const SOCKET_PATH: &str = "/tmp/rustmud.sock";
@@ -45,6 +45,10 @@ struct ClientInfo {
     reader:       AbortHandle,
     addr:         SocketAddr,
     character_id: Option<String>,  // set once the game authenticates the client
+    window:       Option<(u16, u16)>,
+    /// False when the latest window size could not be queued (input caps); it is
+    /// sent with the client's next input instead.
+    window_sent:  bool,
     // TODO: auto-detect via TTYPE/MTTS telnet negotiation; allow player override with `color on/off`
     color:        bool,
 }
@@ -106,6 +110,12 @@ impl GameLink {
     fn send_input(&self, client_id: ClientId, line: String, client_pending: &Arc<AtomicUsize>)
         -> Result<(), InputRefused>
     {
+        self.send_capped(GameMsg::Input { client_id, line }, client_pending)
+    }
+
+    /// Client-driven messages count against the input caps, so a client cannot
+    /// grow the game queue without bound.
+    fn send_capped(&self, msg: GameMsg, client_pending: &Arc<AtomicUsize>) -> Result<(), InputRefused> {
         if self.tx.is_closed() {
             return Err(InputRefused::Closed);
         }
@@ -114,7 +124,7 @@ impl GameLink {
         {
             return Err(InputRefused::Busy);
         }
-        let text = to_line(&GameMsg::Input { client_id, line });
+        let text = to_line(&msg);
         client_pending.fetch_add(1, Ordering::Relaxed);
         self.pending_input.fetch_add(1, Ordering::Relaxed);
         if self.tx.send((text, Some(Arc::clone(client_pending)))).is_err() {
@@ -178,6 +188,7 @@ impl BusyNotice {
 enum Event {
     ClientConnected(ClientId, SocketAddr, OwnedReadHalf, TcpWriter),
     ClientInput(ClientId, String),
+    ClientWindow(ClientId, u16, u16),
     ClientDropped(ClientId),
     GameConnected(UnixWriter),
     GameMsg(GatewayMsg),
@@ -222,6 +233,8 @@ async fn main() {
                     continue;
                 }
                 eprintln!("Client {id} connected from {addr}");
+                // A fresh socket's send buffer is empty, so this tiny write cannot block.
+                let _ = writer.try_write(&DO_NAWS);
                 let (out, out_rx) = mpsc::channel(CLIENT_QUEUE);
                 let writer_task = tokio::spawn(client_writer(id, writer, out_rx, reader_tx.clone()));
                 // The reader is started here, by this loop, rather than in the accept
@@ -230,7 +243,7 @@ async fn main() {
                 let reader = tokio::spawn(client_reader(id, read_half, reader_tx.clone())).abort_handle();
                 clients.insert(id, ClientInfo {
                     out, pending: Arc::new(AtomicUsize::new(0)), busy: BusyNotice::default(),
-                    writer_task, reader, addr, character_id: None, color: true,
+                    writer_task, reader, addr, character_id: None, window: None, window_sent: true, color: true,
                 });
                 match &game {
                     Some(gw) => gw.send_control(GameMsg::Connect {
@@ -243,6 +256,9 @@ async fn main() {
 
             Event::ClientInput(id, line) => {
                 let Some(info) = clients.get_mut(&id) else { continue };
+                if let (false, Some((width, height)), Some(gw)) = (info.window_sent, info.window, &game) {
+                    info.window_sent = gw.send_capped(GameMsg::WindowSize { client_id: id, width, height }, &info.pending).is_ok();
+                }
                 let refused = match &game {
                     Some(gw) => gw.send_input(id, line, &info.pending).err(),
                     None     => Some(InputRefused::Closed),
@@ -256,6 +272,18 @@ async fn main() {
                     Some(InputRefused::Closed) => write_client(&mut clients, &game, id,
                         "[Game is rebooting. Please wait...]\n"),
                 }
+            }
+
+            Event::ClientWindow(id, width, height) => {
+                let Some(info) = clients.get_mut(&id) else { continue };
+                if info.window == Some((width, height)) {
+                    continue;
+                }
+                info.window = Some((width, height));
+                info.window_sent = match &game {
+                    Some(gw) => gw.send_capped(GameMsg::WindowSize { client_id: id, width, height }, &info.pending).is_ok(),
+                    None     => true,
+                };
             }
 
             Event::ClientDropped(id) => {
@@ -282,6 +310,12 @@ async fn main() {
                             addr: clients[&id].addr.to_string(),
                             character_id,
                         });
+                        if let Some((width, height)) = clients[&id].window {
+                            gw.send_control(GameMsg::WindowSize { client_id: id, width, height });
+                        }
+                        if let Some(info) = clients.get_mut(&id) {
+                            info.window_sent = true;
+                        }
                     }
                 }
             }
@@ -374,6 +408,11 @@ async fn client_reader(id: ClientId, mut reader: OwnedReadHalf, tx: mpsc::Sender
             Ok(n) => {
                 for line in decoder.feed(&buf[..n]) {
                     if tx.send(Event::ClientInput(id, line)).await.is_err() { return; }
+                }
+                if let Some((w, h)) = decoder.take_window_size()
+                    && tx.send(Event::ClientWindow(id, w, h)).await.is_err()
+                {
+                    return;
                 }
             }
         }

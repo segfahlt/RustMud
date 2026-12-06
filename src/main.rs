@@ -390,6 +390,8 @@ async fn main() {
         eprintln!("Gateway disconnected. Reconnecting...");
         do_save(&state, &sessions, &mut save, false);
         state.players.clear();
+        state.more.clear();
+        state.reported_windows.clear();
         sessions.clear();
         auth_tx.cancel_all();
         auth_tx.ips.lock().unwrap().clear();
@@ -451,6 +453,9 @@ async fn handle_msg(
                 }
             }
         }
+        GameMsg::WindowSize { client_id, width, height } => {
+            state.reported_windows.insert(client_id, (width, height));
+        }
         GameMsg::Disconnect { client_id } => {
             eprintln!("Client {client_id} disconnected");
             match sessions.remove(&client_id) {
@@ -462,6 +467,8 @@ async fn handle_msg(
         }
     }
     auth_tx.forget_gone(sessions);
+    state.reported_windows.retain(|id, _| sessions.contains_key(id));
+    state.more.retain(|id, _| sessions.contains_key(id));
 }
 
 // ---------------------------------------------------------------------------
@@ -889,6 +896,10 @@ async fn on_command(
     writer:       &mut tokio::net::unix::OwnedWriteHalf,
     signal_tx:    &tokio::sync::mpsc::Sender<Signal>,
 ) -> Option<SessionState> {
+    if let Some(text) = state.more_input(client_id, &input) {
+        send(writer, GatewayMsg::Output { client_id, text }).await;
+        return Some(SessionState::Playing { account_id, character_id, permissions });
+    }
     let text = match parse(&input) {
         Ok(Command::Shutdown) => {
             if !has_perm(&permissions, Permission::Admin) {
@@ -958,6 +969,7 @@ async fn on_command(
         }
         Err(e) => format!("{e}\n\n{{c}}>{{/}} "),
     };
+    let text = state.page(client_id, text);
     send(writer, GatewayMsg::Output { client_id, text }).await;
     Some(SessionState::Playing { account_id, character_id, permissions })
 }
@@ -1053,6 +1065,7 @@ async fn restore_character(
         None => (start_loc(), 100, 100),
     };
 
+    state.more.remove(&client_id);
     state.add_player(client_id, character_id, display_name, location);
 
     if let Some(p) = state.players.get_mut(&client_id) {
@@ -1064,6 +1077,8 @@ async fn restore_character(
             p.inventory  = cs.inventory.clone();
             p.equipment  = cs.equipment.clone();
             p.last_area  = cs.last_area;
+            p.preferred_page_length = cs.preferred_page_length;
+            p.preferred_page_width  = cs.preferred_page_width;
         }
     }
 

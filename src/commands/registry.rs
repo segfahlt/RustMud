@@ -44,6 +44,15 @@ pub struct CommandDef {
     pub parse:          fn(&str) -> Result<Command, ParseError>,
 }
 
+fn parse_pref(rest: &str) -> Result<Command, ParseError> {
+    let mut words = rest.split_whitespace().map(str::to_string);
+    let (name, value) = (words.next(), words.next());
+    if words.next().is_some() {
+        return Err(ParseError::MissingTarget("Usage: pref [<name> [<value>]]".to_string()));
+    }
+    Ok(Command::Pref { name, value })
+}
+
 fn no_args(rest: &str, name: &str, cmd: Command) -> Result<Command, ParseError> {
     if rest.is_empty() {
         Ok(cmd)
@@ -357,6 +366,13 @@ impl Registry {
                 usage: "time",
                 description: "Show the time of day and the game day.",
                 parse: |rest| no_args(rest, "time", Command::Time),
+            },
+            CommandDef {
+                name: "pref", priority: 30, aliases: &[], full_word_only: false,
+                category: Category::Info,
+                usage: "pref [<name> [<value>]]",
+                description: "List your preferences, show one, or change one.",
+                parse: parse_pref,
             },
             CommandDef {
                 name: "areainfo", priority: 30, aliases: &[], full_word_only: false,

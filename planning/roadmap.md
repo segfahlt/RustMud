@@ -36,6 +36,7 @@ Making the world feel real and characters worth playing.
 - [ ] `score` / `stats` command: display character info
 - [ ] Room descriptions: time-of-day variations, weather
 - [ ] Zone flags: indoor/outdoor, safe, no-magic, etc.
+- [ ] Intro screen for brand-new players on first sign-in, skippable: the basics (history, why they are where they are, how to get going). Today a new character is just dropped in a room with nothing to orient them.
 
 ---
 
@@ -122,6 +123,14 @@ Using language models to make the world feel alive and infinitely variable. This
 - Context injection: how much world state goes in the prompt? How is it kept fresh?
 
 See `design/llm-integration.md` for design as it develops.
+
+---
+
+## Companion Website
+
+A site players can read outside the game.
+
+- [ ] Static site built from `lore/` (player-facing lore) plus a help page exported from the command registry, so it never drifts from the game. No `design/` or `planning/` docs (spoilers).
 
 ---
 

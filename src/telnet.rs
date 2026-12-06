@@ -14,6 +14,12 @@ const WILL: u8 = 251;
 const WONT: u8 = 252;
 const DO:   u8 = 253;
 const DONT: u8 = 254;
+/// Negotiate About Window Size (RFC 1073).
+pub const NAWS: u8 = 31;
+/// Sent by the gateway on connect: asks the client to report its window size.
+pub const DO_NAWS: [u8; 3] = [IAC, DO, NAWS];
+/// A subnegotiation longer than this is not one we read; its bytes are dropped.
+const MAX_SUB: usize = 64;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -27,8 +33,10 @@ enum State {
 
 #[derive(Debug, Default)]
 pub struct LineDecoder {
-    state: State,
-    line:  Vec<u8>,
+    state:  State,
+    line:   Vec<u8>,
+    sub:    Vec<u8>,
+    window: Option<(u16, u16)>,
 }
 
 impl LineDecoder {
@@ -53,16 +61,38 @@ impl LineDecoder {
                 State::Iac => {
                     self.state = match b {
                         WILL | WONT | DO | DONT => State::Option,
-                        SB  => State::Sub,
+                        SB  => { self.sub.clear(); State::Sub }
                         _   => State::Data,
                     };
                 }
                 State::Option => self.state = State::Data,
-                State::Sub    => if b == IAC { self.state = State::SubIac },
-                State::SubIac => self.state = if b == SE { State::Data } else { State::Sub },
+                State::Sub    => if b == IAC { self.state = State::SubIac } else { self.push_sub(b) },
+                State::SubIac => match b {
+                    SE  => { self.end_sub(); self.state = State::Data }
+                    IAC => { self.push_sub(IAC); self.state = State::Sub }
+                    _   => self.state = State::Sub,
+                },
             }
         }
         out
+    }
+
+    /// The latest window size (width, height) the client reported, once.
+    pub fn take_window_size(&mut self) -> Option<(u16, u16)> {
+        self.window.take()
+    }
+
+    fn push_sub(&mut self, b: u8) {
+        if self.sub.len() < MAX_SUB {
+            self.sub.push(b);
+        }
+    }
+
+    fn end_sub(&mut self) {
+        if let [NAWS, w1, w2, h1, h2] = self.sub[..] {
+            self.window = Some((u16::from_be_bytes([w1, w2]), u16::from_be_bytes([h1, h2])));
+        }
+        self.sub.clear();
     }
 
     /// Returns the unterminated line still buffered, if any. Called when the
@@ -100,6 +130,46 @@ impl LineDecoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_window_size_from_naws() {
+        let mut d = LineDecoder::new();
+        let input = [IAC, WILL, NAWS, IAC, SB, NAWS, 0, 120, 0, 40, IAC, SE, b'h', b'i', b'\n'];
+        assert_eq!(d.feed(&input), vec!["hi"]);
+        assert_eq!(d.take_window_size(), Some((120, 40)));
+        assert_eq!(d.take_window_size(), None, "reported once");
+    }
+
+    #[test]
+    fn naws_size_with_an_escaped_255_byte() {
+        let mut d = LineDecoder::new();
+        d.feed(&[IAC, SB, NAWS, 1, IAC, IAC, 0, 50, IAC, SE]);
+        assert_eq!(d.take_window_size(), Some((511, 50)));
+    }
+
+    #[test]
+    fn naws_split_across_reads_and_resized() {
+        let mut d = LineDecoder::new();
+        d.feed(&[IAC, SB, NAWS, 0, 80]);
+        assert_eq!(d.take_window_size(), None);
+        d.feed(&[0, 24, IAC, SE]);
+        assert_eq!(d.take_window_size(), Some((80, 24)));
+        d.feed(&[IAC, SB, NAWS, 0, 100, 0, 30, IAC, SE]);
+        assert_eq!(d.take_window_size(), Some((100, 30)));
+    }
+
+    #[test]
+    fn malformed_or_other_subnegotiations_report_nothing() {
+        let mut d = LineDecoder::new();
+        d.feed(&[IAC, SB, NAWS, 0, 80, 0, IAC, SE]);
+        d.feed(&[IAC, SB, 24, 0, 80, 0, 24, IAC, SE]);
+        assert_eq!(d.take_window_size(), None);
+        let mut long = vec![IAC, SB, NAWS];
+        long.extend([7u8; 500]);
+        long.extend([IAC, SE, b'o', b'k', b'\n']);
+        assert_eq!(d.feed(&long), vec!["ok"]);
+        assert_eq!(d.take_window_size(), None);
+    }
 
     #[test]
     fn backspace_and_delete_erase_the_previous_character() {

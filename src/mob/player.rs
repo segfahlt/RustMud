@@ -70,6 +70,9 @@ pub struct Player {
     pub is_admin:     bool,
     /// Cached from the character file — determines who hears faction channel chat.
     pub faction:      Faction,
+    /// None follows the client's reported window; a page length of 0 turns paging off.
+    pub preferred_page_length: Option<u16>,
+    pub preferred_page_width:  Option<u16>,
 }
 
 impl Player {
@@ -82,6 +85,8 @@ impl Player {
             last_area:    None,
             is_admin:     false,
             faction:      Faction::default(),
+            preferred_page_length: None,
+            preferred_page_width:  None,
         }
     }
 }
