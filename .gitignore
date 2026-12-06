@@ -4,3 +4,9 @@ data/characters/
 data/save/
 data/state/*.tmp
 data/state/players/
+# Python virtual environments for worldgen (rebuild from worldgen/requirements.txt)
+worldgen/bin/
+worldgen/lib/
+worldgen/lib64
+worldgen/pyvenv.cfg
+worldgen/.venv/

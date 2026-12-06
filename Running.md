@@ -59,6 +59,9 @@ To reload game logic or world data without disconnecting players:
 3. Restart: `cargo run`
 4. Players automatically receive their welcome message when the game reconnects.
 
+The in-game `reboot` command (Dev permission, must be typed in full) saves and exits the game the same way;
+start it again with `cargo run`. Nothing restarts it automatically.
+
 The gateway never needs to restart. Only restart it if you change gateway code itself.
 
 ---

@@ -272,7 +272,11 @@ pub fn load_player_with_fallback(players_dir: &Path, id: &str) -> io::Result<Pla
     let main_error = match load_player_save(players_dir, id) {
         Ok(Some(cs)) => return Ok(PlayerLoad::Loaded(cs)),
         Ok(None)     => None,
-        Err(e)       => Some(e),
+        // Only a record that was read but doesn't parse is damaged. A failed read
+        // (no file handles, I/O error, permissions) may pass, and falling back
+        // would quarantine a good file and roll the player back.
+        Err(e) if e.kind() == io::ErrorKind::InvalidData => Some(e),
+        Err(e)       => return Err(e),
     };
     let backup = backup_path(&player_path(players_dir, id));
     let backup_result = match fs::read_to_string(&backup) {
@@ -754,6 +758,28 @@ mod tests {
         let (saves, bad) = load_all_player_saves(&dir);
         assert!(saves.is_empty());
         assert_eq!(bad, vec!["alice".to_string()]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fallback_load_refuses_when_main_cannot_be_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch_dir("fallback_unreadable");
+        write_player_save(&dir, "alice", &sample_player(1)).unwrap();
+        write_player_save(&dir, "alice", &sample_player(2)).unwrap();
+        let main = dir.join("alice.json");
+        fs::set_permissions(&main, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::read_to_string(&main).is_ok() {
+            // Running as root: permissions don't stop reads, so the case can't be made.
+            fs::set_permissions(&main, fs::Permissions::from_mode(0o644)).unwrap();
+            fs::remove_dir_all(&dir).unwrap();
+            return;
+        }
+        let result = load_player_with_fallback(&dir, "alice");
+        fs::set_permissions(&main, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(result.is_err(), "expected Err, got {result:?}");
+        assert!(main.exists(), "main record must be left in place");
         fs::remove_dir_all(&dir).unwrap();
     }
 

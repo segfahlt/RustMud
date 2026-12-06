@@ -65,7 +65,7 @@ Objects are defined as **templates** (blueprints in JSON data files) and instant
 - **Stacking** — stackable items merge automatically on pickup and split on drop; quantity is shown in inventory
 - **Containers** — items can be put into and retrieved from carried bags and cases
 - **Bonded items** — bind to the first character who picks them up; no other character can take them
-- **Quest / NoDrop** — enforced at drop and sell; cannot be discarded
+- **Quest / NoDrop** — cannot be dropped, either directly or inside a container
 
 ## Commands
 
@@ -123,7 +123,7 @@ data/
   zones/           # Outdoor hex world — committed to git
   buildings/       # Interior room clusters — committed to git
   world/           # World map and global config
-  state/           # Runtime — gitignored (room ID sequence)
+  state/           # Runtime — room ID sequence; players/ holds per-player save files (gitignored)
   accounts/        # Runtime — gitignored
   characters/      # Runtime — gitignored
   save/            # Runtime — gitignored (world state)

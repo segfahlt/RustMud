@@ -59,14 +59,18 @@ Each connected client has a `SessionState` entry in a `HashMap<u32, SessionState
 ```
 NeedUsername
     │ valid username
-    ├── account exists ──► NeedPassword ──► verified ──► CharacterSelect
-    └── new account   ──► NeedNewPassword ──► NeedPasswordConfirm ──► CharacterSelect
-                                                                           │
-                                                         N (new char) ──► NeedCharName
-                                                         1..n (pick)  ──► Playing
-                                                                           │
-                                                                      Playing (game loop)
+    ├── account exists ──► NeedPassword ──► (Authenticating) ──► CharacterSelect
+    └── new account   ──► NeedNewPassword ──► (Authenticating) ──► NeedPasswordConfirm ──► (Authenticating) ──► CharacterSelect
+                                                                                                                   │
+                                                                                 N (new char) ──► NeedCharName ──► Playing
+                                                                                 1..n (pick)  ──────────────────► Playing
 ```
+
+- Password hashing and checking (argon2id) run on blocking threads, limited to one job per CPU. While a job runs
+  the session is `Authenticating { ticket }` and input is ignored; the result is only applied if its ticket matches.
+- Three wrong passwords on one connection disconnect it.
+- Logging in to a character that is already online takes over the existing session (live inventory and position
+  move to the new connection) instead of loading a second copy from disk.
 
 `SessionState::Playing` carries `{ account_id, character_id, permissions }`. Permissions are loaded from the character file at login and cached in the session — they don't refresh mid-session.
 
@@ -76,25 +80,37 @@ On `GameMsg::Connect { character_id: Some(id) }` (reboot reconnect), the game sk
 
 ## Persistence
 
+All writes are atomic: write a temp file, fsync, rename over the target, fsync the directory.
+
 ### Runtime files (gitignored)
 
-| Path | Content |
-|------|---------|
-| `data/accounts/<username>.json` | Account: id, username, password_hash (argon2id), character list |
-| `data/characters/<name>.json` | Character: id, account_id, display name, home_room, permissions |
-| `data/save/state.json` | World save: character positions + health (written on shutdown/reboot) |
+| Path | Content | Written |
+|------|---------|---------|
+| `data/accounts/<username>.json` | Account: username, password_hash (argon2id), character list | on sign-up / new character |
+| `data/characters/<id>.json` | Character: id, account_id, display name, home_location, permissions, faction | on creation |
+| `data/state/players/<id>.json` | Player state: location, health, inventory, equipment, last_area | on quit, disconnect, autosave, shutdown |
+| `data/state/players/<id>.json.bak` | The previous good version of the player file | whenever the player file changes |
+| `data/save/state.json` | World state: floor objects in areas and rooms, generated mob templates | autosave, shutdown, reboot |
+| `data/save/state.json.bak` | Copy of the world save taken at startup | startup |
+| `data/state/last_room_id` | Room id sequence for rooms created at runtime | autosave, shutdown, reboot |
 
 ### Static data (committed)
 
 | Path | Content |
 |------|---------|
-| `data/zones/*.json` | Zone definitions: rooms, exits, descriptions |
+| `data/zones/*.json` | Outdoor zones: areas, gateways, object and mob templates |
+| `data/buildings/*.json` | Building interiors: rooms, exits, object and mob templates |
+| `data/world/map.txt` | World map shown by `wmap` |
 
 ### Key invariants
 
 - Character ID = `name.to_lowercase()`. Globally unique. Stable across reboots.
 - Permissions live on the character file, not the account. One account can hold an admin character and a regular player character for testing.
-- `write_world_save` is called on every clean shutdown and reboot. Dirty exits lose position data but nothing permanent.
+- A quit or disconnect saves only that player's file. Everything is saved every 60 s (autosave) and on shutdown, reboot, Ctrl+C and SIGTERM. A crash can lose up to 60 s of world changes.
+- An unchanged player record is not rewritten, so the `.bak` is always one real change old.
+- If a player file is damaged, login restores from `.bak`, moves the damaged file aside as `.corrupt-<time>`, and tells the player. If both are unreadable the login is refused; a character is never silently restarted.
+- The game refuses to start if `state.json` exists but cannot be read.
+- Legacy saves that kept player state inside `state.json` are migrated to per-player files at startup.
 
 ---
 
@@ -103,44 +119,66 @@ On `GameMsg::Connect { character_id: Some(id) }` (reboot reconnect), the game sk
 ```
 src/
   lib.rs              — pub mod declarations
-  main.rs             — game loop, session state machine, save/restore
+  main.rs             — game loop, session state machine, password jobs, admin commands, save/restore
   proto.rs            — GameMsg / GatewayMsg IPC types
-  persist.rs          — all file I/O: accounts, characters, world save, permissions
+  persist.rs          — all file I/O: accounts, characters, player state, world save, permissions
+  game.rs             — GameState, execute(), movement, items, chat, mob generation trigger
+  color.rs            — {tag} colour codes, escape_player_text()
+  telnet.rs           — LineDecoder: strips telnet negotiation, handles backspace, caps line length
+  faction.rs          — Faction
   commands/
     mod.rs            — Command enum, parse(), help_text()
     registry.rs       — CommandDef, Registry, priority-based prefix matching
-  game.rs             — GameState, execute(), movement logic
   world/
-    mod.rs            — World (zone map), load helpers
-    zone.rs           — Zone struct
-    room.rs           — Room, RoomRef, Direction, exits map
-    loader.rs         — Load zones from data/zones/*.json
+    mod.rs            — World (zones, rooms, registries), find_gateway(), validate()
+    hex.rs            — HexCoord, AreaRef, FixtureRef, ExitDestination, PlayerLocation
+    zone.rs, area.rs  — Zone, Area
+    room.rs           — Room, Direction
+    object.rs         — ObjectTemplate, ObjectInstance
+    mob_template.rs   — MonsterTemplate
+    mob_gen.rs        — procedural creature generation
+    worldmap.rs       — world map
+    loader.rs         — load zones and buildings, duplicate checks
   mob/
-    mod.rs
+    mod.rs            — Mobile trait, Mob enum
     core.rs           — MobCore: id, name, location, health
-    player.rs         — Player: MobCore + character_id
+    player.rs         — Player: MobCore + character_id, inventory, equipment
+    npc.rs, monster.rs
   bin/
     gateway.rs        — Durable TCP+Unix gateway
     schema.rs         — Prints JSON Schema for zone files
 ```
 
+### Gateway protections
+
+- Each client has its own writer task with a bounded queue; a client that stops reading is dropped
+  instead of stalling everyone else.
+- Writes to the game go through a dedicated task, so a burst of input cannot deadlock the gateway and the game.
+- Input is limited per client (64 queued lines); excess input gets one `[Server busy: input dropped.]` notice per burst.
+- Lines are capped at 1 KB and telnet negotiation bytes are removed before they reach the game.
+
 ---
 
 ## Reboot Mechanics
 
+There is no process supervisor in the repo: after `reboot` or `reboot refresh` the game process exits and must be
+started again (by hand or by whatever runs it). The gateway keeps players connected meanwhile.
+
 | Event | What happens |
 |-------|-------------|
-| `Ctrl+C` on game | `do_save()` at current positions, game exits, gateway waits |
-| `reboot` command | Same as Ctrl+C — gateway re-announces clients, game restores sessions |
-| `reboot refresh` | `do_save(use_home=true)` — saves everyone at `home_room`, gateway sends `DisconnectAll`, game exits |
-| `shutdown` command | `do_save()`, gateway receives `Shutdown` → disconnects all → `process::exit(0)` |
+| `Ctrl+C` / SIGTERM on game | Save everyone at their current position, game exits, gateway waits for it to return |
+| `reboot` command (Dev) | Same save, game exits; on restart the gateway re-announces clients and sessions are restored |
+| `reboot refresh` (Admin) | Save everyone at their home location, gateway sends `DisconnectAll`, game exits |
+| `shutdown` command (Admin) | Save, gateway receives `Shutdown` → disconnects all → gateway exits |
+
+`shutdown` and `reboot` must be typed in full; they are never matched by abbreviation.
 
 ---
 
 ## Adding Features: Key Extension Points
 
 - **New command** → `src/commands/registry.rs` (new `CommandDef`) + `src/commands/mod.rs` (new `Command` variant) + `src/game.rs` (`execute()` match arm)
-- **New world data** → `src/world/` structs + zone JSON schema
-- **New character data** → `CharacterFile` in `persist.rs` + migration note in agent actions
+- **New world data** → `src/world/` structs + loader file structs + checks in `World::validate()`
+- **New character data** → `CharacterFile` (rarely changes) or `CharacterSave` (changes in play) in `persist.rs`, with `#[serde(default)]` so old files still load
 - **New IPC message** → `proto.rs` + handler in gateway.rs `Event::GameMsg` match + sender in main.rs
 - **New permission** → `Permission` enum in `persist.rs` + check with `has_perm()` at the call site

@@ -23,17 +23,11 @@ Add a `CommandDef` to the `vec!` in `Registry::build()`:
 
 ```rust
 CommandDef {
-    name: "say", priority: 10, aliases: &["'"],
+    name: "say", priority: 15, aliases: &[], full_word_only: false,
     category: Category::Communication,
     usage: "say <message>",
-    description: "Say something to everyone in the room.",
-    parse: |rest| {
-        if rest.is_empty() {
-            Err(ParseError::UnknownCommand("say what?".into()))
-        } else {
-            Ok(Command::Say(rest.to_string()))
-        }
-    },
+    description: "Say something to everyone in your location.",
+    parse: parse_say,
 },
 ```
 
@@ -41,19 +35,33 @@ CommandDef {
 
 | Value | Used for |
 |-------|----------|
-| 5 | Direction commands (`north`, `south`, etc.) — always win single-char prefix |
-| 10 | Regular commands (`look`, `help`, `quit`, `say`, ...) |
-| 20 | Admin commands (`shutdown`, `reboot`) — lose to any single-char |
+| 5 | Cardinal directions and `up`/`down` — always win a single-letter prefix |
+| 6 | Diagonal directions (`northeast`, ...) |
+| 9 | `ooc` (so `o` is ooc) |
+| 10 | Core commands (`look`, `examine`, `go`, `enter`, `help`, `inventory`, `quit`, ...) |
+| 15 | Item and chat commands (`get`, `drop`, `read`, `say`, `tell`, `yell`, ...) |
+| 16 | `remove` (so `r`/`re` is read; `rem` reaches remove) |
+| 20 | Rarely abbreviated and admin commands (`drink`, `teleport`, `shutdown`, `reboot`) |
 
-Lower number = higher priority. When a prefix matches multiple commands, the lowest priority number wins. If two commands at the same priority share a prefix, that's a configuration error (`AmbiguousCommand`).
+Lower number = higher priority. When a prefix matches multiple commands, the lowest priority number wins. If the best two matches share a priority, the player gets `AmbiguousCommand`; the `no_prefix_is_ambiguous` test in `registry.rs` fails if any prefix of any command name is ambiguous, so pick priorities that avoid ties.
+
+### Disruptive commands
+
+Set `full_word_only: true` for anything that must never run by accident (`shutdown`, `reboot`). Such a command is reached only by its exact name or an alias, never by a prefix.
 
 ### Aliases
 
-Use aliases for shortcuts that can't be expressed as name prefixes — special characters (`'` for say, `"` for emote, `?` for help) or full alternative words (`exit` for quit). Do **not** use aliases as abbreviations; the prefix matcher handles those automatically.
+Use aliases for shortcuts that can't be expressed as name prefixes — special characters (`?` for help) or full alternative words (`exit` for quit, `take` for get, `goto` for teleport). Do **not** use aliases as abbreviations; the prefix matcher handles those automatically.
 
 ### Categories
 
-`Movement`, `Info`, `Communication`, `Admin`. Add new categories to the `Category` enum and the `label()` match, then include in the `order` array in `help_text()`.
+`Movement`, `Items`, `Info`, `Communication`, `Admin`. Add new categories to the `Category` enum and the `label()` match, then include in the `order` array in `help_text()`.
+
+### Arguments
+
+`parse()` lowercases the arguments before your `parse` function sees them, except for `Communication` commands,
+which receive the player's text as typed. Any player text shown to other players must go through
+`escape_player_text()` (`src/color.rs`) so it cannot inject colour codes or control characters.
 
 ---
 

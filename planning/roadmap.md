@@ -8,14 +8,14 @@ The goal is a fully-formed, highly robust MUD with a real economy, online world 
 
 Core architecture that everything else builds on.
 
-- [x] World model: zones, rooms, exits, directions
+- [x] World model: hex zones of outdoor areas, buildings of rooms, gateways between them, 10 directions
 - [x] Gateway / game split — reboot without dropping connections
 - [x] Session state machine: login → character select → playing
 - [x] Account system with argon2id passwords
 - [x] Multiple characters per account
 - [x] Per-character permissions (player, remort, builder, monitor, dev, admin)
 - [x] Bootstrap admin: first character gets Admin automatically
-- [x] State save/restore: room positions and health persisted across reboots
+- [x] State save/restore: per-player files with backups, world save, 60 s autosave, crash-safe writes
 - [x] Command registry: prefix matching, priority-based disambiguation, aliases
 - [x] Admin commands: shutdown, reboot, reboot refresh
 - [x] Zone data files (JSON), schema binary
@@ -26,12 +26,12 @@ Core architecture that everything else builds on.
 
 Making the world feel real and characters worth playing.
 
-- [ ] Objects: items that exist in rooms and can be picked up
-- [ ] Inventory: players carry items, `get`/`drop`/`inventory` commands
-- [ ] Equipment: wear slots, `wear`/`remove`/`equipment` commands
+- [x] Objects: items that exist in rooms and can be picked up
+- [x] Inventory: players carry items, `get`/`drop`/`inventory` commands, stacks, containers
+- [x] Equipment: wear slots, `wield`/`wear`/`remove`/`equipment` commands
 - [ ] Character stats: strength, dexterity, constitution, etc.
 - [ ] Character advancement: experience points, levels
-- [ ] `sethome` command (home_room field already wired in CharacterFile)
+- [ ] `sethome` command (home_location field already wired in CharacterFile)
 - [ ] `who` command: list online players
 - [ ] `score` / `stats` command: display character info
 - [ ] Room descriptions: time-of-day variations, weather
@@ -43,7 +43,8 @@ Making the world feel real and characters worth playing.
 
 The danger that makes the world worth navigating.
 
-- [ ] Mob definitions in zone files
+- [x] Mob definitions in zone and building files (templates + spawn lists)
+- [x] Procedural creature generation when players arrive in an area (`world/mob_gen.rs`)
 - [ ] Mob spawning: respawn timers, max count per room
 - [ ] Basic combat loop: initiative, attack/defend rolls, damage
 - [ ] `kill` / `flee` commands
@@ -73,10 +74,10 @@ See `design/economy.md` for detailed design.
 
 Player-to-player interaction infrastructure.
 
-- [ ] `say` — room-local chat
-- [ ] `tell` — private message to a named player
-- [ ] `shout` / `yell` — zone-wide
-- [ ] `chat` / channels — global or group-based
+- [x] `say` — room-local chat (also `whisper`)
+- [x] `tell` — private message to a named player
+- [x] `yell` — reaches neighbouring outdoor areas (only the current room indoors)
+- [x] channels — `gossip`, `ooc`, `faction`
 - [ ] `emote` / `pose` — freeform action text
 - [ ] `group` — party system, shared XP
 - [ ] `friends` list
@@ -93,7 +94,7 @@ Letting the world grow without redeploying.
 - [ ] `zedit` — zone editor (new zones, zone flags, respawn rates)
 - [ ] `medit` — mob editor
 - [ ] `oedit` — object/item editor
-- [ ] `goto` — builder teleport
+- [x] `goto` / `teleport` — admin teleport
 - [ ] `stat room` / `stat mob` / `stat object` — inspect live world data
 - [ ] Changes saved to JSON zone files in real time (no reboot needed)
 - [ ] Version/diff tracking for zone edits

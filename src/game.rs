@@ -442,16 +442,13 @@ fn go_direction(dir: Direction, client_id: u32, state: &mut GameState) -> String
                     describe_location(client_id, state)
                 }
                 Some(ExitDestination::Fixture(fixture_ref)) => {
-                    let remembered = state.players.get_mut(&client_id).unwrap().last_area.take()
-                        .filter(|loc| loc.as_area_ref().is_some_and(|r| state.world.get_area(r).is_some()));
-                    let return_loc = remembered.unwrap_or_else(|| {
-                        PlayerLocation::area(fixture_ref.zone, fixture_ref.area_id)
-                    });
+                    // The exit names the gateway it leads through, so its area is where the
+                    // player steps out, even if they came in through a different gate.
+                    let area_ref = AreaRef { zone: fixture_ref.zone, area_id: fixture_ref.area_id };
                     let p = state.players.get_mut(&client_id).unwrap();
-                    p.core.location = return_loc;
-                    if let Some(area_ref) = return_loc.as_area_ref() {
-                        state.arrive_in_area(area_ref);
-                    }
+                    p.last_area = None;
+                    p.core.location = PlayerLocation::area(area_ref.zone, area_ref.area_id);
+                    state.arrive_in_area(area_ref);
                     describe_location(client_id, state)
                 }
                 None => "You can't go that way.\n".to_string(),
@@ -2532,6 +2529,16 @@ mod tests {
         state.players.get_mut(&CLIENT).unwrap().core.location = PlayerLocation::room(ROOM_ID);
         execute(Command::Go(Direction::South), CLIENT, &mut state);
         assert_eq!(state.players[&CLIENT].core.location, PlayerLocation::area(HexCoord::new(0, 0), 2));
+    }
+
+    #[test]
+    fn leaving_by_a_different_gate_steps_out_at_that_gate() {
+        let mut state = make_state();
+        state.players.get_mut(&CLIENT).unwrap().last_area = Some(start_loc());
+        state.players.get_mut(&CLIENT).unwrap().core.location = PlayerLocation::room(ROOM_ID);
+        execute(Command::Go(Direction::South), CLIENT, &mut state);
+        assert_eq!(state.players[&CLIENT].core.location, PlayerLocation::area(HexCoord::new(0, 0), 2));
+        assert_eq!(state.players[&CLIENT].last_area, None);
     }
 
     #[test]

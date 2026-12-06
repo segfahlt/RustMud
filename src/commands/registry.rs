@@ -36,7 +36,7 @@ pub struct CommandDef {
     // Do NOT use aliases as abbreviations — prefix matching + priority handles that.
     pub aliases:        &'static [&'static str],
     // Disruptive commands (shutdown, reboot) are never reached by abbreviation:
-    // a mistyped "sh" for "shout" must not take the server down.
+    // a stray abbreviation must not take the server down.
     pub full_word_only: bool,
     pub category:       Category,
     pub usage:          &'static str,
