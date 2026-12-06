@@ -127,9 +127,39 @@ pub fn verify_password(password: &str, hash: &str) -> bool {
 
 // --- Account I/O ---
 
-pub fn load_account(accounts_dir: &Path, id: &str) -> Option<AccountFile> {
+/// `Ok(None)` only when no account file exists. An unreadable or unparseable
+/// file is an error, so it is never mistaken for a free username.
+pub fn load_account(accounts_dir: &Path, id: &str) -> io::Result<Option<AccountFile>> {
     let path = accounts_dir.join(format!("{id}.json"));
-    serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
+    let text = match fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    serde_json::from_str(&text)
+        .map(Some)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+/// Creates a new account file, failing with `AlreadyExists` if the username was
+/// taken in the meantime. The file is written in full under a temp name and
+/// then hard-linked into place, which is atomic and never replaces an existing file.
+pub fn create_account(accounts_dir: &Path, account: &AccountFile) -> io::Result<()> {
+    fs::create_dir_all(accounts_dir)?;
+    let path = accounts_dir.join(format!("{}.json", account.username));
+    let tmp = accounts_dir.join(format!("{}.json.new-{}", account.username, std::process::id()));
+    let result = (|| {
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(serde_json::to_string_pretty(account)?.as_bytes())?;
+        f.sync_all()?;
+        fs::hard_link(&tmp, &path)
+    })();
+    let _ = fs::remove_file(&tmp);
+    result?;
+    if let Ok(d) = fs::File::open(accounts_dir) {
+        let _ = d.sync_all();
+    }
+    Ok(())
 }
 
 pub fn write_account(accounts_dir: &Path, account: &AccountFile) -> io::Result<()> {
@@ -303,10 +333,19 @@ pub fn load_all_player_saves(players_dir: &Path) -> (Vec<(String, CharacterSave)
     let mut saves = Vec::new();
     let mut unreadable = Vec::new();
     let Ok(entries) = fs::read_dir(players_dir) else { return (saves, unreadable) };
+    // A character can be down to only `<id>.json.bak` (its main file was
+    // quarantined and no save has happened since), so ids come from both.
+    let mut ids = std::collections::BTreeSet::new();
     for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("json") { continue; }
-        let Some(id) = path.file_stem().and_then(|s| s.to_str()) else { continue };
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let id = name.strip_suffix(".json").or_else(|| name.strip_suffix(".json.bak"));
+        if let Some(id) = id {
+            ids.insert(id.to_string());
+        }
+    }
+    for id in &ids {
+        let id = id.as_str();
         match load_player_with_fallback(players_dir, id) {
             Ok(PlayerLoad::Loaded(cs))                 => saves.push((id.to_string(), cs)),
             Ok(PlayerLoad::FromBackup { save, .. })    => saves.push((id.to_string(), save)),
@@ -742,6 +781,20 @@ mod tests {
     }
 
     #[test]
+    fn load_all_player_saves_includes_backup_only_characters() {
+        let dir = scratch_dir("player_all_bak_only");
+        write_player_save(&dir, "alice", &sample_player(1)).unwrap();
+        write_player_save(&dir, "alice", &sample_player(2)).unwrap();
+        quarantine_player_save(&dir, "alice").unwrap();
+        let (saves, bad) = load_all_player_saves(&dir);
+        assert_eq!(saves.len(), 1);
+        assert_eq!(saves[0].0, "alice");
+        assert_eq!(saves[0].1.location, PlayerLocation::room(1));
+        assert!(bad.is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn load_all_player_saves_missing_dir_is_empty() {
         let dir = scratch_dir("player_nodir").join("absent");
         let (saves, bad) = load_all_player_saves(&dir);
@@ -767,6 +820,46 @@ mod tests {
     fn migrated_world_save_omits_characters_key() {
         let json = serde_json::to_string(&WorldSave::default()).unwrap();
         assert!(!json.contains("characters"));
+    }
+
+    fn sample_account(name: &str, hash: &str) -> AccountFile {
+        AccountFile { username: name.to_string(), password_hash: hash.to_string(), characters: vec![] }
+    }
+
+    #[test]
+    fn load_account_missing_is_none() {
+        let dir = scratch_dir("acct_missing");
+        assert!(load_account(&dir, "nobody").unwrap().is_none());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn load_account_corrupt_is_error() {
+        let dir = scratch_dir("acct_corrupt");
+        fs::write(dir.join("bob.json"), "{ \"username\": ").unwrap();
+        assert_eq!(load_account(&dir, "bob").unwrap_err().kind(), io::ErrorKind::InvalidData);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn create_account_then_load() {
+        let dir = scratch_dir("acct_create");
+        create_account(&dir, &sample_account("bob", "h1")).unwrap();
+        assert_eq!(load_account(&dir, "bob").unwrap().unwrap().password_hash, "h1");
+        let leftovers: Vec<_> = fs::read_dir(&dir).unwrap().flatten()
+            .map(|e| e.file_name().into_string().unwrap()).collect();
+        assert_eq!(leftovers, vec!["bob.json".to_string()]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn create_account_never_overwrites_existing() {
+        let dir = scratch_dir("acct_race");
+        create_account(&dir, &sample_account("bob", "real")).unwrap();
+        let err = create_account(&dir, &sample_account("bob", "attacker")).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(load_account(&dir, "bob").unwrap().unwrap().password_hash, "real");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -180,6 +180,25 @@ impl GameState {
         self.players.insert(client_id, Player::new(core, character_id));
     }
 
+    pub fn client_for_character(&self, character_id: &str) -> Option<u32> {
+        self.players.iter()
+            .find(|(_, p)| p.character_id == character_id)
+            .map(|(&id, _)| id)
+    }
+
+    /// Moves a live player to a new connection, keeping their in-memory state.
+    /// Used when a character logs in again while already online, so the old
+    /// session is taken over instead of a second copy being loaded from disk.
+    pub fn transfer_player(&mut self, from: u32, to: u32) -> bool {
+        if from == to || self.players.contains_key(&to) {
+            return false;
+        }
+        let Some(mut p) = self.players.remove(&from) else { return false };
+        p.core.id = to;
+        self.players.insert(to, p);
+        true
+    }
+
     pub fn remove_player(&mut self, client_id: u32) {
         self.players.remove(&client_id);
     }
@@ -2417,6 +2436,39 @@ mod tests {
         assert!(snap.last_area.is_none());
         assert_eq!(snap.equipment.main_hand.as_ref().unwrap().template_id, "knife");
         assert!(snap.inventory.iter().any(|o| o.template_id == "baton"));
+    }
+
+    #[test]
+    fn client_for_character_finds_online_player() {
+        let state = make_state();
+        assert_eq!(state.client_for_character("tester"), Some(CLIENT));
+        assert_eq!(state.client_for_character("nobody"), None);
+    }
+
+    #[test]
+    fn transfer_player_keeps_live_state() {
+        let mut state = make_state();
+        state.players.get_mut(&CLIENT).unwrap().inventory.push(ObjectInstance::new("scrap"));
+        execute(Command::Go(Direction::North), CLIENT, &mut state);
+        let loc = state.players[&CLIENT].core.location;
+
+        assert!(state.transfer_player(CLIENT, 7));
+        assert!(!state.players.contains_key(&CLIENT));
+        let p = &state.players[&7];
+        assert_eq!(p.core.id, 7);
+        assert_eq!(p.core.location, loc);
+        assert_eq!(p.inventory[0].template_id, "scrap");
+        assert_eq!(state.client_for_character("tester"), Some(7));
+    }
+
+    #[test]
+    fn transfer_player_refuses_occupied_or_missing() {
+        let mut state = make_state();
+        state.add_player(5, "other", "Other", start_loc());
+        assert!(!state.transfer_player(CLIENT, 5));
+        assert!(!state.transfer_player(99, 6));
+        assert!(!state.transfer_player(CLIENT, CLIENT));
+        assert!(state.players.contains_key(&CLIENT));
     }
 
     #[test]

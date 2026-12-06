@@ -5,4 +5,5 @@ pub mod game;
 pub mod mob;
 pub mod persist;
 pub mod proto;
+pub mod telnet;
 pub mod world;

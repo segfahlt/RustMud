@@ -1,16 +1,31 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, UnixListener};
 use tokio::sync::mpsc;
+use tokio::task::{AbortHandle, JoinHandle};
+use tokio::net::tcp::OwnedReadHalf;
 
 use rustmud::color::colorize;
 use rustmud::proto::{GameMsg, GatewayMsg};
+use rustmud::telnet::LineDecoder;
 
 const TCP_ADDR:    &str = "0.0.0.0:4000";
 const SOCKET_PATH: &str = "/tmp/rustmud.sock";
+
+/// Messages queued per client. A client that lets this many pile up is not
+/// reading its socket; it is dropped rather than allowed to stall everyone.
+const CLIENT_QUEUE: usize = 256;
+/// A single write that takes longer than this means the client has stopped reading.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Input lines one client may have waiting for the game. Past this, that
+/// client's new input is dropped, so a flooder only ever throttles itself.
+const MAX_PENDING_INPUT_PER_CLIENT: usize = 64;
+/// Backstop across all clients, bounding memory if many connections flood at once.
+const MAX_PENDING_INPUT: usize = 4096;
 
 type ClientId = u32;
 type TcpWriter  = tokio::net::tcp::OwnedWriteHalf;
@@ -18,15 +33,134 @@ type UnixWriter = tokio::net::unix::OwnedWriteHalf;
 
 // Per-connection state the gateway retains across game reboots.
 struct ClientInfo {
-    writer:       TcpWriter,
+    out:          mpsc::Sender<String>,
+    pending:      Arc<AtomicUsize>,
+    busy:         BusyNotice,
+    writer_task:  JoinHandle<()>,
+    reader:       AbortHandle,
     character_id: Option<String>,  // set once the game authenticates the client
     // TODO: auto-detect via TTYPE/MTTS telnet negotiation; allow player override with `color on/off`
     color:        bool,
 }
 
+impl ClientInfo {
+    /// Queues text without waiting. Returns false if the client's queue is full
+    /// or its writer has died.
+    fn deliver(&self, text: &str) -> bool {
+        self.out.try_send(colorize(text, self.color)).is_ok()
+    }
+
+    /// Stops reading from the client. Queued output is still flushed by the
+    /// writer task, which then closes the socket once `out` is dropped.
+    fn close(self) -> JoinHandle<()> {
+        self.reader.abort();
+        self.writer_task
+    }
+
+    /// Closes the connection immediately, discarding anything still queued.
+    fn kill(self) {
+        self.reader.abort();
+        self.writer_task.abort();
+    }
+}
+
+/// The game connection. Writes go through a dedicated task so the central loop
+/// never blocks on the game: if it did, a burst of input could deadlock the
+/// gateway and the game, each waiting for the other to read.
+struct GameLink {
+    tx:            mpsc::UnboundedSender<GameLine>,
+    pending_input: Arc<AtomicUsize>,
+}
+
+/// A line for the game; input lines carry the sending client's backlog counter.
+type GameLine = (String, Option<Arc<AtomicUsize>>);
+
+#[derive(Debug, PartialEq, Eq)]
+enum InputRefused {
+    /// This client (or, as a backstop, everyone) has too much input queued.
+    Busy,
+    /// The game writer has stopped; the link is about to be replaced.
+    Closed,
+}
+
+impl GameLink {
+    fn connect(writer: UnixWriter) -> Self {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let pending_input = Arc::new(AtomicUsize::new(0));
+        tokio::spawn(game_writer(writer, rx, Arc::clone(&pending_input)));
+        GameLink { tx, pending_input }
+    }
+
+    /// Connect/disconnect messages are always queued: dropping one would
+    /// leave the game's session state wrong.
+    fn send_control(&self, msg: GameMsg) {
+        let _ = self.tx.send((to_line(&msg), None));
+    }
+
+    fn send_input(&self, client_id: ClientId, line: String, client_pending: &Arc<AtomicUsize>)
+        -> Result<(), InputRefused>
+    {
+        if self.tx.is_closed() {
+            return Err(InputRefused::Closed);
+        }
+        if client_pending.load(Ordering::Relaxed) >= MAX_PENDING_INPUT_PER_CLIENT
+            || self.pending_input.load(Ordering::Relaxed) >= MAX_PENDING_INPUT
+        {
+            return Err(InputRefused::Busy);
+        }
+        let text = to_line(&GameMsg::Input { client_id, line });
+        client_pending.fetch_add(1, Ordering::Relaxed);
+        self.pending_input.fetch_add(1, Ordering::Relaxed);
+        if self.tx.send((text, Some(Arc::clone(client_pending)))).is_err() {
+            client_pending.fetch_sub(1, Ordering::Relaxed);
+            self.pending_input.fetch_sub(1, Ordering::Relaxed);
+            return Err(InputRefused::Closed);
+        }
+        Ok(())
+    }
+}
+
+fn to_line(msg: &GameMsg) -> String {
+    let mut line = serde_json::to_string(msg).unwrap();
+    line.push('\n');
+    line
+}
+
+async fn game_writer(
+    mut writer: UnixWriter,
+    mut rx: mpsc::UnboundedReceiver<GameLine>,
+    pending_input: Arc<AtomicUsize>,
+) {
+    while let Some((line, client_pending)) = rx.recv().await {
+        if let Some(c) = client_pending {
+            c.fetch_sub(1, Ordering::Relaxed);
+            pending_input.fetch_sub(1, Ordering::Relaxed);
+        }
+        if writer.write_all(line.as_bytes()).await.is_err() {
+            return;
+        }
+    }
+}
+
+/// One "server busy" notice per burst of refused input. A notice per refused
+/// line would itself flood the client's output queue and get them dropped.
+#[derive(Debug, Default)]
+struct BusyNotice {
+    sent: bool,
+}
+
+impl BusyNotice {
+    /// Records whether the latest input was refused; true if a notice should go out now.
+    fn on_input(&mut self, refused: bool) -> bool {
+        let notify = refused && !self.sent;
+        self.sent = refused;
+        notify
+    }
+}
+
 // All events funnel to the central handler task via this channel.
 enum Event {
-    ClientConnected(ClientId, String, TcpWriter),   // id, peer addr, write half
+    ClientConnected(ClientId, String, OwnedReadHalf, TcpWriter),
     ClientInput(ClientId, String),
     ClientDropped(ClientId),
     GameConnected(UnixWriter),
@@ -42,6 +176,7 @@ async fn main() {
     let (tx, mut rx) = mpsc::channel::<Event>(512);
     let next_id = Arc::new(AtomicU32::new(1));
 
+    let reader_tx = tx.clone();
     let tx2 = tx.clone();
     let id_counter = Arc::clone(&next_id);
     tokio::spawn(async move { tcp_accept_loop(tx2, id_counter).await });
@@ -54,72 +189,89 @@ async fn main() {
 
     // Central state — only this task touches it, so no locking needed.
     let mut clients: HashMap<ClientId, ClientInfo> = HashMap::new();
-    let mut game: Option<UnixWriter> = None;
+    let mut game: Option<GameLink> = None;
 
     while let Some(event) = rx.recv().await {
         match event {
-            Event::ClientConnected(id, addr, writer) => {
+            Event::ClientConnected(id, addr, read_half, writer) => {
                 eprintln!("Client {id} connected from {addr}");
-                clients.insert(id, ClientInfo { writer, character_id: None, color: true });
-                match &mut game {
-                    Some(gw) => send_game(gw, GameMsg::Connect {
-                        client_id: id, addr, character_id: None,
-                    }).await,
-                    None => write_client(&mut clients, id,
-                        "[Game is starting up. Please wait...]\n\n").await,
+                let (out, out_rx) = mpsc::channel(CLIENT_QUEUE);
+                let writer_task = tokio::spawn(client_writer(id, writer, out_rx, reader_tx.clone()));
+                // The reader is started here, by this loop, rather than in the accept
+                // loop: its events queue behind this one, so its first input or an
+                // immediate hang-up can never be handled before the client is registered.
+                let reader = tokio::spawn(client_reader(id, read_half, reader_tx.clone())).abort_handle();
+                clients.insert(id, ClientInfo {
+                    out, pending: Arc::new(AtomicUsize::new(0)), busy: BusyNotice::default(),
+                    writer_task, reader, character_id: None, color: true,
+                });
+                match &game {
+                    Some(gw) => gw.send_control(GameMsg::Connect { client_id: id, addr, character_id: None }),
+                    None => write_client(&mut clients, &game, id,
+                        "[Game is starting up. Please wait...]\n\n"),
                 }
             }
 
             Event::ClientInput(id, line) => {
-                match &mut game {
-                    Some(gw) => send_game(gw, GameMsg::Input { client_id: id, line }).await,
-                    None     => write_client(&mut clients, id,
-                        "[Game is rebooting. Please wait...]\n").await,
+                let Some(info) = clients.get_mut(&id) else { continue };
+                let refused = match &game {
+                    Some(gw) => gw.send_input(id, line, &info.pending).err(),
+                    None     => Some(InputRefused::Closed),
+                };
+                let notify_busy = info.busy.on_input(refused == Some(InputRefused::Busy));
+                match refused {
+                    None => {}
+                    Some(InputRefused::Busy) => if notify_busy {
+                        write_client(&mut clients, &game, id, "[Server busy: input dropped.]\n");
+                    },
+                    Some(InputRefused::Closed) => write_client(&mut clients, &game, id,
+                        "[Game is rebooting. Please wait...]\n"),
                 }
             }
 
             Event::ClientDropped(id) => {
-                eprintln!("Client {id} dropped");
-                clients.remove(&id);
-                if let Some(gw) = &mut game {
-                    send_game(gw, GameMsg::Disconnect { client_id: id }).await;
+                if let Some(info) = clients.remove(&id) {
+                    eprintln!("Client {id} dropped");
+                    info.kill();
+                    if let Some(gw) = &game {
+                        gw.send_control(GameMsg::Disconnect { client_id: id });
+                    }
                 }
             }
 
             Event::GameConnected(writer) => {
                 eprintln!("Game connected.");
-                game = Some(writer);
+                game = Some(GameLink::connect(writer));
                 // Re-announce every connected client, including their character_id if known.
                 // The game uses character_id to restore state without prompting the player.
                 let ids: Vec<ClientId> = clients.keys().copied().collect();
                 for id in ids {
                     let character_id = clients[&id].character_id.clone();
-                    if let Some(gw) = &mut game {
-                        send_game(gw, GameMsg::Connect {
+                    if let Some(gw) = &game {
+                        gw.send_control(GameMsg::Connect {
                             client_id: id,
                             addr: "(reconnect)".to_string(),
                             character_id,
-                        }).await;
+                        });
                     }
                 }
             }
 
             Event::GameMsg(msg) => match msg {
                 GatewayMsg::Output { client_id, text } => {
-                    write_client(&mut clients, client_id, &text).await;
+                    write_client(&mut clients, &game, client_id, &text);
                 }
                 GatewayMsg::Broadcast { text } => {
                     let ids: Vec<ClientId> = clients.keys().copied().collect();
                     for id in ids {
-                        write_client(&mut clients, id, &text).await;
+                        write_client(&mut clients, &game, id, &text);
                     }
                 }
                 GatewayMsg::Disconnect { client_id } => {
-                    if let Some(info) = clients.get_mut(&client_id) {
-                        let _ = info.writer.shutdown().await;
+                    if let Some(info) = clients.remove(&client_id) {
+                        drop(info.close());
+                        eprintln!("Client {client_id} disconnected by game.");
                     }
-                    clients.remove(&client_id);
-                    eprintln!("Client {client_id} disconnected by game.");
                 }
                 GatewayMsg::Authenticated { client_id, character_id } => {
                     if let Some(info) = clients.get_mut(&client_id) {
@@ -129,25 +281,22 @@ async fn main() {
                 }
                 GatewayMsg::DisconnectAll { message } => {
                     eprintln!("Disconnecting all clients: {message}");
-                    let ids: Vec<ClientId> = clients.keys().copied().collect();
-                    for id in ids {
-                        write_client(&mut clients, id, &format!("\n{message}\n")).await;
-                        if let Some(info) = clients.get_mut(&id) {
-                            let _ = info.writer.shutdown().await;
-                        }
+                    for (_, info) in clients.drain() {
+                        info.deliver(&format!("\n{message}\n"));
+                        drop(info.close());
                     }
-                    clients.clear();
                 }
                 GatewayMsg::Shutdown => {
                     eprintln!("Shutdown requested by game. Goodbye.");
-                    let ids: Vec<ClientId> = clients.keys().copied().collect();
-                    for id in ids {
-                        write_client(&mut clients, id,
-                            "\nThe game is shutting down. Goodbye!\n").await;
-                        if let Some(info) = clients.get_mut(&id) {
-                            let _ = info.writer.shutdown().await;
-                        }
+                    let mut writers = Vec::new();
+                    for (_, info) in clients.drain() {
+                        info.deliver("\nThe game is shutting down. Goodbye!\n");
+                        writers.push(info.close());
                     }
+                    // Give queued goodbyes a moment to reach clients before exiting.
+                    let _ = tokio::time::timeout(Duration::from_secs(2), async {
+                        for w in writers { let _ = w.await; }
+                    }).await;
                     std::process::exit(0);
                 }
             },
@@ -157,8 +306,8 @@ async fn main() {
                 game = None;
                 let ids: Vec<ClientId> = clients.keys().copied().collect();
                 for id in ids {
-                    write_client(&mut clients, id,
-                        "\n[Game is rebooting. Please wait...]\n").await;
+                    write_client(&mut clients, &game, id,
+                        "\n[Game is rebooting. Please wait...]\n");
                 }
             }
         }
@@ -176,21 +325,56 @@ async fn tcp_accept_loop(tx: mpsc::Sender<Event>, next_id: Arc<AtomicU32>) {
             Ok((stream, addr)) => {
                 let id  = next_id.fetch_add(1, Ordering::Relaxed);
                 let (reader, writer) = stream.into_split();
-                let addr_str = addr.to_string();
-                let _ = tx.send(Event::ClientConnected(id, addr_str, writer)).await;
-
-                let tx2 = tx.clone();
-                tokio::spawn(async move {
-                    let mut lines = BufReader::new(reader).lines();
-                    while let Ok(Some(line)) = lines.next_line().await {
-                        if tx2.send(Event::ClientInput(id, line)).await.is_err() { break; }
-                    }
-                    let _ = tx2.send(Event::ClientDropped(id)).await;
-                });
+                let _ = tx.send(Event::ClientConnected(id, addr.to_string(), reader, writer)).await;
             }
             Err(e) => eprintln!("TCP accept error: {e}"),
         }
     }
+}
+
+async fn client_reader(id: ClientId, mut reader: OwnedReadHalf, tx: mpsc::Sender<Event>) {
+    let mut decoder = LineDecoder::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        match reader.read(&mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                for line in decoder.feed(&buf[..n]) {
+                    if tx.send(Event::ClientInput(id, line)).await.is_err() { return; }
+                }
+            }
+        }
+    }
+    if let Some(line) = decoder.finish() {
+        let _ = tx.send(Event::ClientInput(id, line)).await;
+    }
+    let _ = tx.send(Event::ClientDropped(id)).await;
+}
+
+/// Exits normally (and closes the socket) once the client is removed and `rx`
+/// drains. On a failed or stalled write it reports the client dropped, so the
+/// game learns the player is gone instead of keeping a ghost.
+async fn client_writer(
+    id:     ClientId,
+    mut writer: TcpWriter,
+    mut rx: mpsc::Receiver<String>,
+    events: mpsc::Sender<Event>,
+) {
+    while let Some(text) = rx.recv().await {
+        match tokio::time::timeout(WRITE_TIMEOUT, writer.write_all(text.as_bytes())).await {
+            Ok(Ok(())) => {}
+            Ok(Err(_)) => {
+                let _ = events.send(Event::ClientDropped(id)).await;
+                return;
+            }
+            Err(_) => {
+                eprintln!("Client {id}: write timed out; closing.");
+                let _ = events.send(Event::ClientDropped(id)).await;
+                return;
+            }
+        }
+    }
+    let _ = writer.shutdown().await;
 }
 
 // --- Unix socket accept loop (one game connection at a time) ---
@@ -222,15 +406,130 @@ async fn unix_accept_loop(tx: mpsc::Sender<Event>) {
 
 // --- Helpers ---
 
-async fn write_client(clients: &mut HashMap<ClientId, ClientInfo>, id: ClientId, text: &str) {
-    if let Some(info) = clients.get_mut(&id) {
-        let processed = colorize(text, info.color);
-        let _ = info.writer.write_all(processed.as_bytes()).await;
+/// Queues text for a client. A client whose queue is full is not reading and
+/// is dropped, so the gateway never blocks on one slow connection.
+fn write_client(
+    clients: &mut HashMap<ClientId, ClientInfo>,
+    game:    &Option<GameLink>,
+    id:      ClientId,
+    text:    &str,
+) {
+    let Some(info) = clients.get(&id) else { return };
+    if info.deliver(text) { return; }
+    eprintln!("Client {id} is not reading its output; dropping.");
+    if let Some(info) = clients.remove(&id) {
+        info.kill();
+    }
+    if let Some(gw) = game {
+        gw.send_control(GameMsg::Disconnect { client_id: id });
     }
 }
 
-async fn send_game(writer: &mut UnixWriter, msg: GameMsg) {
-    let mut line = serde_json::to_string(&msg).unwrap();
-    line.push('\n');
-    let _ = writer.write_all(line.as_bytes()).await;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn link_without_writer() -> (GameLink, mpsc::UnboundedReceiver<GameLine>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        (GameLink { tx, pending_input: Arc::new(AtomicUsize::new(0)) }, rx)
+    }
+
+    #[test]
+    fn input_is_queued_and_counted_per_client() {
+        let (link, mut rx) = link_without_writer();
+        let mine = Arc::new(AtomicUsize::new(0));
+        assert_eq!(link.send_input(1, "look".into(), &mine), Ok(()));
+        assert_eq!(mine.load(Ordering::Relaxed), 1);
+        assert_eq!(link.pending_input.load(Ordering::Relaxed), 1);
+        let (line, counter) = rx.try_recv().unwrap();
+        assert!(counter.is_some());
+        assert!(line.ends_with('\n') && line.contains("\"look\""));
+    }
+
+    #[test]
+    fn flooding_client_is_throttled_but_others_are_not() {
+        let (link, _rx) = link_without_writer();
+        let flooder = Arc::new(AtomicUsize::new(0));
+        let other   = Arc::new(AtomicUsize::new(0));
+        for _ in 0..MAX_PENDING_INPUT_PER_CLIENT {
+            assert_eq!(link.send_input(1, "spam".into(), &flooder), Ok(()));
+        }
+        assert_eq!(link.send_input(1, "spam".into(), &flooder), Err(InputRefused::Busy));
+        assert_eq!(link.send_input(2, "look".into(), &other), Ok(()));
+    }
+
+    #[test]
+    fn global_backstop_refuses_input() {
+        let (link, _rx) = link_without_writer();
+        link.pending_input.store(MAX_PENDING_INPUT, Ordering::Relaxed);
+        let c = Arc::new(AtomicUsize::new(0));
+        assert_eq!(link.send_input(1, "x".into(), &c), Err(InputRefused::Busy));
+        assert_eq!(c.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn dead_link_reports_closed_and_does_not_leak_counts() {
+        let (link, rx) = link_without_writer();
+        drop(rx);
+        let c = Arc::new(AtomicUsize::new(0));
+        assert_eq!(link.send_input(1, "x".into(), &c), Err(InputRefused::Closed));
+        assert_eq!(c.load(Ordering::Relaxed), 0);
+        assert_eq!(link.pending_input.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn control_messages_bypass_input_caps() {
+        let (link, mut rx) = link_without_writer();
+        link.pending_input.store(MAX_PENDING_INPUT, Ordering::Relaxed);
+        link.send_control(GameMsg::Disconnect { client_id: 1 });
+        let (line, counter) = rx.try_recv().unwrap();
+        assert!(counter.is_none());
+        assert!(line.contains("disconnect"));
+    }
+
+    #[test]
+    fn busy_notice_once_per_burst() {
+        let mut b = BusyNotice::default();
+        assert!(!b.on_input(false));
+        assert!(b.on_input(true));
+        assert!(!b.on_input(true));
+        assert!(!b.on_input(true));
+        assert!(!b.on_input(false));
+        assert!(b.on_input(true));
+    }
+
+    #[tokio::test]
+    async fn game_writer_writes_lines_and_releases_backlog() {
+        let (a, b) = tokio::net::UnixStream::pair().unwrap();
+        let (_ar, aw) = a.into_split();
+        let link = GameLink::connect(aw);
+        let c = Arc::new(AtomicUsize::new(0));
+        assert_eq!(link.send_input(3, "north".into(), &c), Ok(()));
+        let mut lines = BufReader::new(b).lines();
+        let got = tokio::time::timeout(Duration::from_secs(2), lines.next_line()).await.unwrap().unwrap().unwrap();
+        assert!(got.contains("\"north\""));
+        assert_eq!(c.load(Ordering::Relaxed), 0);
+        assert_eq!(link.pending_input.load(Ordering::Relaxed), 0);
+    }
+
+    #[tokio::test]
+    async fn client_writer_reports_drop_when_socket_fails() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let (server, _) = listener.accept().await.unwrap();
+        let (_sr, sw) = server.into_split();
+        drop(client);
+        let (out, out_rx) = mpsc::channel(4);
+        let (events_tx, mut events_rx) = mpsc::channel(4);
+        let task = tokio::spawn(client_writer(9, sw, out_rx, events_tx));
+        // Writes to a closed peer fail after the first RST; keep sending until one does.
+        for _ in 0..50 {
+            if out.send("x".repeat(65536)).await.is_err() { break; }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let ev = tokio::time::timeout(Duration::from_secs(5), events_rx.recv()).await.unwrap();
+        assert!(matches!(ev, Some(Event::ClientDropped(9))));
+        let _ = task.await;
+    }
 }

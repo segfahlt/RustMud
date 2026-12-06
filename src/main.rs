@@ -9,7 +9,7 @@ use rustmud::commands::{parse, Command};
 use rustmud::faction::Faction;
 use rustmud::game::{describe_location, execute, teleport, GameState};
 use rustmud::persist::{
-    backup_path, backup_world_save, character_name_taken, has_perm, hash_password, load_account,
+    backup_path, backup_world_save, character_name_taken, create_account, has_perm, hash_password, load_account,
     load_all_player_saves, load_character, load_player_with_fallback, load_world_save,
     migrate_character_saves, quarantine_player_save, retire_player_files, PlayerLoad, verify_password, write_account, write_character, write_player_save,
     write_world_save, AccountFile, CharacterFile, CharacterRef, Permission, WorldSave,
@@ -25,6 +25,7 @@ const CHARS_DIR:    &str = "data/characters";
 const SAVE_PATH:    &str = "data/save/state.json";
 const PLAYERS_DIR:  &str = "data/state/players";
 const AUTOSAVE_INTERVAL: Duration = Duration::from_secs(60);
+const MAX_PASSWORD_ATTEMPTS: u8 = 3;
 
 const INTRO_BANNER: &str = r#"
 {K}         .  *  .    .  *  .    .  *  .    .  *  .
@@ -71,13 +72,73 @@ enum Signal {
 
 enum SessionState {
     NeedUsername,
-    NeedPassword        { username: String },
+    NeedPassword        { username: String, failures: u8 },
+    /// A password hash or check is running off the game loop; input is ignored
+    /// until the `AuthDone` carrying this ticket arrives.
+    Authenticating { ticket: u64 },
     NeedNewPassword     { username: String },
     NeedPasswordConfirm { username: String, hash: String },
     CharacterSelect     { account_id: String },
     NeedCharName        { account_id: String },
     Playing             { account_id: String, character_id: String, permissions: HashSet<Permission> },
 }
+
+// Password hashing is deliberately slow (argon2), so it runs on a blocking
+// thread and reports back here instead of stalling every other player.
+struct AuthDone {
+    client_id: u32,
+    /// Matches the session's `Authenticating` ticket. Client ids are reused
+    /// (e.g. after a gateway restart), so the id alone could apply an old
+    /// result, such as a correct password, to a different connection.
+    ticket:    u64,
+    outcome:   AuthOutcome,
+}
+
+enum AuthOutcome {
+    Login     { account: AccountFile, ok: bool, failures: u8 },
+    Hashed    { username: String, hash: String },
+    Confirmed { username: String, hash: String, ok: bool },
+    /// The hashing job itself failed (panicked). The client is sent back to the
+    /// username prompt rather than left waiting forever.
+    Failed,
+}
+
+/// Where password jobs report back, plus a cap on how many run at once. Each
+/// argon2 run uses ~19 MiB, so unbounded parallelism from many connections
+/// could exhaust memory.
+#[derive(Clone)]
+struct AuthPool {
+    tx:          tokio::sync::mpsc::Sender<AuthDone>,
+    permits:     std::sync::Arc<tokio::sync::Semaphore>,
+    next_ticket: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl AuthPool {
+    fn new(tx: tokio::sync::mpsc::Sender<AuthDone>) -> Self {
+        let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).max(2);
+        AuthPool {
+            tx,
+            permits:     std::sync::Arc::new(tokio::sync::Semaphore::new(n)),
+            next_ticket: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1)),
+        }
+    }
+
+    /// Starts the job and returns the session state to wait in.
+    fn run(&self, client_id: u32, job: impl FnOnce() -> AuthOutcome + Send + 'static) -> SessionState {
+        let ticket = self.next_ticket.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let pool = self.clone();
+        tokio::spawn(async move {
+            let Ok(_permit) = pool.permits.acquire_owned().await else { return };
+            let outcome = tokio::task::spawn_blocking(job).await.unwrap_or_else(|e| {
+                eprintln!("Password job for client {client_id} failed: {e}");
+                AuthOutcome::Failed
+            });
+            let _ = pool.tx.send(AuthDone { client_id, ticket, outcome }).await;
+        });
+        SessionState::Authenticating { ticket }
+    }
+}
+
 
 // ---------------------------------------------------------------------------
 // Entry point
@@ -149,6 +210,8 @@ async fn main() {
     autosave.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
     let (signal_tx, mut signal_rx) = tokio::sync::mpsc::channel::<Signal>(4);
+    let (auth_done_tx, mut auth_rx) = tokio::sync::mpsc::channel::<AuthDone>(64);
+    let auth_tx = AuthPool::new(auth_done_tx);
 
     'outer: loop {
         let stream = tokio::select! {
@@ -213,6 +276,10 @@ async fn main() {
                     }
                 }
 
+                Some(done) = auth_rx.recv() => {
+                    on_auth_done(done, &mut state, &mut sessions, &mut writer).await;
+                }
+
                 result = lines.next_line() => {
                     match result {
                         Ok(Some(line)) => {
@@ -220,7 +287,7 @@ async fn main() {
                                 Ok(m)  => m,
                                 Err(e) => { eprintln!("Bad message: {e}"); continue; }
                             };
-                            handle_msg(msg, &mut state, &mut sessions, &mut writer, &signal_tx).await;
+                            handle_msg(msg, &mut state, &mut sessions, &mut writer, &signal_tx, &auth_tx).await;
                         }
                         _ => break,
                     }
@@ -254,10 +321,11 @@ async fn handle_msg(
     sessions:  &mut HashMap<u32, SessionState>,
     writer:    &mut tokio::net::unix::OwnedWriteHalf,
     signal_tx: &tokio::sync::mpsc::Sender<Signal>,
+    auth_tx:   &AuthPool,
 ) {
     match msg {
         GameMsg::Connect { client_id, character_id: Some(cid), .. } => {
-            match restore_character(client_id, &cid, state, writer, false).await {
+            match restore_character(client_id, &cid, state, sessions, writer, false).await {
                 Ok(s)  => { sessions.insert(client_id, s); }
                 Err(msg) => {
                     send(writer, GatewayMsg::Output { client_id, text: msg }).await;
@@ -276,7 +344,7 @@ async fn handle_msg(
             if let Some(current) = sessions.remove(&client_id) {
                 let next = dispatch(
                     client_id, line.trim().to_string(),
-                    current, state, writer, signal_tx,
+                    current, state, sessions, writer, signal_tx, auth_tx,
                 ).await;
                 if let Some(s) = next {
                     sessions.insert(client_id, s);
@@ -302,22 +370,26 @@ async fn dispatch(
     input:      String,
     current:    SessionState,
     state:      &mut GameState,
+    sessions:   &mut HashMap<u32, SessionState>,
     writer:     &mut tokio::net::unix::OwnedWriteHalf,
     signal_tx:  &tokio::sync::mpsc::Sender<Signal>,
+    auth_tx:    &AuthPool,
 ) -> Option<SessionState> {
     match current {
         SessionState::NeedUsername =>
             on_username(client_id, input, writer).await,
-        SessionState::NeedPassword { username } =>
-            on_password(client_id, input, username, state, writer).await,
+        SessionState::NeedPassword { username, failures } =>
+            on_password(client_id, input, username, failures, writer, auth_tx).await,
+        SessionState::Authenticating { ticket } =>
+            Some(SessionState::Authenticating { ticket }),
         SessionState::NeedNewPassword { username } =>
-            on_new_password(client_id, input, username, writer).await,
+            on_new_password(client_id, input, username, writer, auth_tx).await,
         SessionState::NeedPasswordConfirm { username, hash } =>
-            on_confirm_password(client_id, input, username, hash, state, writer).await,
+            on_confirm_password(client_id, input, username, hash, auth_tx),
         SessionState::CharacterSelect { account_id } =>
-            on_char_select(client_id, input, account_id, state, writer).await,
+            on_char_select(client_id, input, account_id, state, sessions, writer).await,
         SessionState::NeedCharName { account_id } =>
-            on_char_name(client_id, input, account_id, state, writer).await,
+            on_char_name(client_id, input, account_id, state, sessions, writer).await,
         SessionState::Playing { account_id, character_id, permissions } =>
             on_command(client_id, input, account_id, character_id, permissions, state, writer, signal_tx).await,
     }
@@ -326,6 +398,9 @@ async fn dispatch(
 // ---------------------------------------------------------------------------
 // Individual state handlers
 // ---------------------------------------------------------------------------
+
+const ACCOUNT_UNREADABLE: &str =
+    "That account can't be loaded right now. Please contact an admin.\nUsername: ";
 
 async fn on_username(
     client_id: u32,
@@ -340,15 +415,23 @@ async fn on_username(
         return Some(SessionState::NeedUsername);
     }
     let id = input.to_lowercase();
-    if load_account(Path::new(ACCOUNTS_DIR), &id).is_some() {
-        send(writer, GatewayMsg::Output { client_id, text: "Password: ".to_string() }).await;
-        Some(SessionState::NeedPassword { username: id })
-    } else {
-        send(writer, GatewayMsg::Output {
-            client_id,
-            text: format!("Creating new account '{input}'.\nChoose a password (min 8 chars): "),
-        }).await;
-        Some(SessionState::NeedNewPassword { username: id })
+    match load_account(Path::new(ACCOUNTS_DIR), &id) {
+        Ok(Some(_)) => {
+            send(writer, GatewayMsg::Output { client_id, text: "Password: ".to_string() }).await;
+            Some(SessionState::NeedPassword { username: id, failures: 0 })
+        }
+        Ok(None) => {
+            send(writer, GatewayMsg::Output {
+                client_id,
+                text: format!("Creating new account '{input}'.\nChoose a password (min 8 chars): "),
+            }).await;
+            Some(SessionState::NeedNewPassword { username: id })
+        }
+        Err(e) => {
+            eprintln!("Could not load account '{id}': {e}");
+            send(writer, GatewayMsg::Output { client_id, text: ACCOUNT_UNREADABLE.to_string() }).await;
+            Some(SessionState::NeedUsername)
+        }
     }
 }
 
@@ -356,21 +439,26 @@ async fn on_password(
     client_id: u32,
     input:     String,
     username:  String,
-    state:     &mut GameState,
+    failures:  u8,
     writer:    &mut tokio::net::unix::OwnedWriteHalf,
+    auth_tx:   &AuthPool,
 ) -> Option<SessionState> {
-    let account = load_account(Path::new(ACCOUNTS_DIR), &username)?;
-    if verify_password(&input, &account.password_hash) {
-        let text = char_select_screen(&account, state);
-        send(writer, GatewayMsg::Output { client_id, text }).await;
-        Some(SessionState::CharacterSelect { account_id: username })
-    } else {
-        send(writer, GatewayMsg::Output {
-            client_id,
-            text: "Wrong password. Try again: ".to_string(),
-        }).await;
-        Some(SessionState::NeedPassword { username })
-    }
+    let account = match load_account(Path::new(ACCOUNTS_DIR), &username) {
+        Ok(Some(a)) => a,
+        Ok(None) => {
+            send(writer, GatewayMsg::Output { client_id, text: "Username: ".to_string() }).await;
+            return Some(SessionState::NeedUsername);
+        }
+        Err(e) => {
+            eprintln!("Could not load account '{username}': {e}");
+            send(writer, GatewayMsg::Output { client_id, text: ACCOUNT_UNREADABLE.to_string() }).await;
+            return Some(SessionState::NeedUsername);
+        }
+    };
+    Some(auth_tx.run(client_id, move || {
+        let ok = verify_password(&input, &account.password_hash);
+        AuthOutcome::Login { account, ok, failures }
+    }))
 }
 
 async fn on_new_password(
@@ -378,6 +466,7 @@ async fn on_new_password(
     input:     String,
     username:  String,
     writer:    &mut tokio::net::unix::OwnedWriteHalf,
+    auth_tx:   &AuthPool,
 ) -> Option<SessionState> {
     if input.len() < 8 {
         send(writer, GatewayMsg::Output {
@@ -386,36 +475,114 @@ async fn on_new_password(
         }).await;
         return Some(SessionState::NeedNewPassword { username });
     }
-    let hash = hash_password(&input);
-    send(writer, GatewayMsg::Output { client_id, text: "Confirm password: ".to_string() }).await;
-    Some(SessionState::NeedPasswordConfirm { username, hash })
+    Some(auth_tx.run(client_id, move || {
+        let hash = hash_password(&input);
+        AuthOutcome::Hashed { username, hash }
+    }))
 }
 
-async fn on_confirm_password(
+fn on_confirm_password(
     client_id: u32,
     input:     String,
     username:  String,
     hash:      String,
-    state:     &mut GameState,
-    writer:    &mut tokio::net::unix::OwnedWriteHalf,
+    auth_tx:   &AuthPool,
 ) -> Option<SessionState> {
-    if !verify_password(&input, &hash) {
-        send(writer, GatewayMsg::Output {
-            client_id,
-            text: "Passwords don't match. Choose a password: ".to_string(),
-        }).await;
-        return Some(SessionState::NeedNewPassword { username });
+    Some(auth_tx.run(client_id, move || {
+        let ok = verify_password(&input, &hash);
+        AuthOutcome::Confirmed { username, hash, ok }
+    }))
+}
+
+/// Applies a finished password hash/check. Ignored if the client has gone or
+/// is no longer waiting on it (e.g. it disconnected while the check ran).
+async fn on_auth_done(
+    done:     AuthDone,
+    state:    &mut GameState,
+    sessions: &mut HashMap<u32, SessionState>,
+    writer:   &mut tokio::net::unix::OwnedWriteHalf,
+) {
+    let client_id = done.client_id;
+    if !matches!(sessions.get(&client_id), Some(SessionState::Authenticating { ticket }) if *ticket == done.ticket) {
+        return;
     }
-    let account = AccountFile {
-        username:      username.clone(),
-        password_hash: hash,
-        characters:    vec![],
+    let next = match done.outcome {
+        AuthOutcome::Failed => {
+            send(writer, GatewayMsg::Output {
+                client_id,
+                text: "Something went wrong checking that password. Please try again.\nUsername: ".to_string(),
+            }).await;
+            Some(SessionState::NeedUsername)
+        }
+        AuthOutcome::Login { account, ok: true, .. } => {
+            let text = char_select_screen(&account, state);
+            send(writer, GatewayMsg::Output { client_id, text }).await;
+            Some(SessionState::CharacterSelect { account_id: account.username })
+        }
+        AuthOutcome::Login { account, ok: false, failures } => {
+            let failures = failures + 1;
+            eprintln!("Failed login for '{}' from client {client_id} ({failures}/{MAX_PASSWORD_ATTEMPTS})",
+                account.username);
+            if failures >= MAX_PASSWORD_ATTEMPTS {
+                send(writer, GatewayMsg::Output {
+                    client_id,
+                    text: "Too many failed attempts. Goodbye.\n".to_string(),
+                }).await;
+                send(writer, GatewayMsg::Disconnect { client_id }).await;
+                None
+            } else {
+                send(writer, GatewayMsg::Output {
+                    client_id,
+                    text: "Wrong password. Try again: ".to_string(),
+                }).await;
+                Some(SessionState::NeedPassword { username: account.username, failures })
+            }
+        }
+        AuthOutcome::Hashed { username, hash } => {
+            send(writer, GatewayMsg::Output { client_id, text: "Confirm password: ".to_string() }).await;
+            Some(SessionState::NeedPasswordConfirm { username, hash })
+        }
+        AuthOutcome::Confirmed { username, ok: false, .. } => {
+            send(writer, GatewayMsg::Output {
+                client_id,
+                text: "Passwords don't match. Choose a password: ".to_string(),
+            }).await;
+            Some(SessionState::NeedNewPassword { username })
+        }
+        AuthOutcome::Confirmed { username, hash, ok: true } => {
+            let account = AccountFile {
+                username:      username.clone(),
+                password_hash: hash,
+                characters:    vec![],
+            };
+            match create_account(Path::new(ACCOUNTS_DIR), &account) {
+                Ok(()) => {
+                    let text = char_select_screen(&account, state);
+                    send(writer, GatewayMsg::Output { client_id, text }).await;
+                    Some(SessionState::CharacterSelect { account_id: username })
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    send(writer, GatewayMsg::Output {
+                        client_id,
+                        text: "Sorry, that username was just taken. Username: ".to_string(),
+                    }).await;
+                    Some(SessionState::NeedUsername)
+                }
+                Err(e) => {
+                    eprintln!("Could not create account '{username}': {e}");
+                    send(writer, GatewayMsg::Output {
+                        client_id,
+                        text: "Could not create the account. Please try again later.\nUsername: ".to_string(),
+                    }).await;
+                    Some(SessionState::NeedUsername)
+                }
+            }
+        }
     };
-    write_account(Path::new(ACCOUNTS_DIR), &account)
-        .unwrap_or_else(|e| eprintln!("Could not write account: {e}"));
-    let text = char_select_screen(&account, state);
-    send(writer, GatewayMsg::Output { client_id, text }).await;
-    Some(SessionState::CharacterSelect { account_id: username })
+    match next {
+        Some(s) => { sessions.insert(client_id, s); }
+        None    => { sessions.remove(&client_id); }
+    }
 }
 
 async fn on_char_select(
@@ -423,9 +590,19 @@ async fn on_char_select(
     input:      String,
     account_id: String,
     state:      &mut GameState,
+    sessions:   &mut HashMap<u32, SessionState>,
     writer:     &mut tokio::net::unix::OwnedWriteHalf,
 ) -> Option<SessionState> {
-    let account = load_account(Path::new(ACCOUNTS_DIR), &account_id)?;
+    let account = match load_account(Path::new(ACCOUNTS_DIR), &account_id) {
+        Ok(Some(a)) => a,
+        other => {
+            if let Err(e) = other {
+                eprintln!("Could not load account '{account_id}': {e}");
+            }
+            send(writer, GatewayMsg::Output { client_id, text: ACCOUNT_UNREADABLE.to_string() }).await;
+            return Some(SessionState::NeedUsername);
+        }
+    };
     let lower = input.to_lowercase();
 
     if lower == "n" {
@@ -439,7 +616,7 @@ async fn on_char_select(
     if let Ok(num) = lower.parse::<usize>() {
         if num >= 1 && num <= account.characters.len() {
             let char_ref = account.characters[num - 1].clone();
-            match restore_character(client_id, &char_ref.id, state, writer, false).await {
+            match restore_character(client_id, &char_ref.id, state, sessions, writer, false).await {
                 Ok(s) => {
                     send(writer, GatewayMsg::Authenticated {
                         client_id,
@@ -466,6 +643,7 @@ async fn on_char_name(
     input:      String,
     account_id: String,
     state:      &mut GameState,
+    sessions:   &mut HashMap<u32, SessionState>,
     writer:     &mut tokio::net::unix::OwnedWriteHalf,
 ) -> Option<SessionState> {
     if !is_valid_char_name(&input) {
@@ -509,10 +687,14 @@ async fn on_char_name(
         faction:       Faction::default(),
     }).unwrap_or_else(|e| eprintln!("Could not write character: {e}"));
 
-    if let Some(mut account) = load_account(Path::new(ACCOUNTS_DIR), &account_id) {
-        account.characters.push(CharacterRef { id: char_id.clone(), name: input.clone() });
-        write_account(Path::new(ACCOUNTS_DIR), &account)
-            .unwrap_or_else(|e| eprintln!("Could not update account: {e}"));
+    match load_account(Path::new(ACCOUNTS_DIR), &account_id) {
+        Ok(Some(mut account)) => {
+            account.characters.push(CharacterRef { id: char_id.clone(), name: input.clone() });
+            write_account(Path::new(ACCOUNTS_DIR), &account)
+                .unwrap_or_else(|e| eprintln!("Could not update account: {e}"));
+        }
+        Ok(None) => eprintln!("Account '{account_id}' vanished while creating character '{char_id}'"),
+        Err(e)   => eprintln!("Could not update account '{account_id}': {e}"),
     }
 
     let welcome_suffix = if is_first_character {
@@ -525,7 +707,7 @@ async fn on_char_name(
         text: format!("Welcome to RustMud, {input}!{welcome_suffix} Type 'help' for commands.\n\n"),
     }).await;
 
-    match restore_character(client_id, &char_id, state, writer, true).await {
+    match restore_character(client_id, &char_id, state, sessions, writer, true).await {
         Ok(s) => {
             send(writer, GatewayMsg::Authenticated { client_id, character_id: char_id }).await;
             Some(s)
@@ -645,12 +827,47 @@ async fn restore_character(
     client_id:    u32,
     character_id: &str,
     state:        &mut GameState,
+    sessions:     &mut HashMap<u32, SessionState>,
     writer:       &mut tokio::net::unix::OwnedWriteHalf,
     is_new:       bool,
 ) -> Result<SessionState, String> {
     let char_file    = load_character(Path::new(CHARS_DIR), character_id);
     let display_name = char_file.as_ref().map(|f| f.name.as_str()).unwrap_or(character_id);
     let account_id   = char_file.as_ref().map(|f| f.account_id.clone()).unwrap_or_default();
+    let permissions  = char_file.as_ref()
+        .map(|f| f.permissions.clone())
+        .unwrap_or_else(|| [Permission::Player].into());
+
+    // Already online on another connection: take that session over. Loading a
+    // second copy from disk would let the two copies duplicate items.
+    let online_elsewhere = if is_new {
+        None
+    } else {
+        state.client_for_character(character_id).filter(|&old| old != client_id)
+    };
+    if let Some(old) = online_elsewhere {
+        if !state.transfer_player(old, client_id) {
+            eprintln!("Could not take over {character_id} from client {old} for client {client_id}");
+            return Err("That character is already online and could not be taken over. Try again shortly.\n".to_string());
+        }
+        sessions.remove(&old);
+        if let Some(p) = state.players.get_mut(&client_id) {
+            p.is_admin = has_perm(&permissions, Permission::Admin);
+            p.faction  = char_file.as_ref().map(|f| f.faction).unwrap_or_default();
+        }
+        send(writer, GatewayMsg::Output {
+            client_id: old,
+            text: "\nYour character has been logged in from another connection. Goodbye.\n".to_string(),
+        }).await;
+        send(writer, GatewayMsg::Disconnect { client_id: old }).await;
+        eprintln!("Character {character_id} taken over by client {client_id} from client {old}");
+        let loc_desc = describe_location(client_id, state);
+        let text = format!(
+            "Reconnected, {display_name}. Your other connection has been closed.\n\n{loc_desc}\n{{c}}>{{/}} "
+        );
+        send(writer, GatewayMsg::Output { client_id, text }).await;
+        return Ok(SessionState::Playing { account_id, character_id: character_id.to_string(), permissions });
+    }
 
     // A new character never inherits a player file left over from a deleted
     // character of the same name. For existing characters, refuse rather than
@@ -694,9 +911,6 @@ async fn restore_character(
     };
 
     state.add_player(client_id, character_id, display_name, location);
-    let permissions = char_file.as_ref()
-        .map(|f| f.permissions.clone())
-        .unwrap_or_else(|| [Permission::Player].into());
 
     if let Some(p) = state.players.get_mut(&client_id) {
         p.core.health     = health;
