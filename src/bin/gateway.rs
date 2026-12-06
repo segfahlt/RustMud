@@ -132,13 +132,23 @@ async fn game_writer(
     pending_input: Arc<AtomicUsize>,
 ) {
     while let Some((line, client_pending)) = rx.recv().await {
-        if let Some(c) = client_pending {
-            c.fetch_sub(1, Ordering::Relaxed);
-            pending_input.fetch_sub(1, Ordering::Relaxed);
-        }
+        release_slot(client_pending, &pending_input);
         if writer.write_all(line.as_bytes()).await.is_err() {
-            return;
+            break;
         }
+    }
+    // Client counters outlive this link. Lines that will never be sent must
+    // give their slots back, or the client stays "busy" after the game returns.
+    rx.close();
+    while let Ok((_, client_pending)) = rx.try_recv() {
+        release_slot(client_pending, &pending_input);
+    }
+}
+
+fn release_slot(client_pending: Option<Arc<AtomicUsize>>, pending_input: &AtomicUsize) {
+    if let Some(c) = client_pending {
+        c.fetch_sub(1, Ordering::Relaxed);
+        pending_input.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -432,6 +442,24 @@ mod tests {
     fn link_without_writer() -> (GameLink, mpsc::UnboundedReceiver<GameLine>) {
         let (tx, rx) = mpsc::unbounded_channel();
         (GameLink { tx, pending_input: Arc::new(AtomicUsize::new(0)) }, rx)
+    }
+
+    #[tokio::test]
+    async fn dead_game_writer_releases_queued_input_slots() {
+        let (ours, theirs) = tokio::net::UnixStream::pair().unwrap();
+        drop(theirs);
+        let (_, writer) = ours.into_split();
+        let (tx, rx) = mpsc::unbounded_channel();
+        let link = GameLink { tx, pending_input: Arc::new(AtomicUsize::new(0)) };
+        let mine = Arc::new(AtomicUsize::new(0));
+        for i in 0..MAX_PENDING_INPUT_PER_CLIENT {
+            link.send_input(1, format!("look {i}"), &mine).unwrap();
+        }
+        assert_eq!(link.send_input(1, "look".into(), &mine), Err(InputRefused::Busy));
+        game_writer(writer, rx, Arc::clone(&link.pending_input)).await;
+        assert_eq!(mine.load(Ordering::Relaxed), 0);
+        assert_eq!(link.pending_input.load(Ordering::Relaxed), 0);
+        assert_eq!(link.send_input(1, "look".into(), &mine), Err(InputRefused::Closed));
     }
 
     #[test]

@@ -128,11 +128,13 @@ impl AuthPool {
         let ticket = self.next_ticket.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let pool = self.clone();
         tokio::spawn(async move {
-            let Ok(_permit) = pool.permits.acquire_owned().await else { return };
+            let Ok(permit) = pool.permits.acquire_owned().await else { return };
             let outcome = tokio::task::spawn_blocking(job).await.unwrap_or_else(|e| {
                 eprintln!("Password job for client {client_id} failed: {e}");
                 AuthOutcome::Failed
             });
+            // The send can wait while the game reconnects; don't hold a hashing slot meanwhile.
+            drop(permit);
             let _ = pool.tx.send(AuthDone { client_id, ticket, outcome }).await;
         });
         SessionState::Authenticating { ticket }

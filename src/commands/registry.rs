@@ -27,18 +27,21 @@ impl Category {
 // --- CommandDef ---
 
 pub struct CommandDef {
-    pub name:        &'static str,
+    pub name:           &'static str,
     // Lower number = higher priority. Resolves which command wins when
     // multiple command names share a prefix (e.g. "l" with Look=1, Learn=2 → Look wins).
-    pub priority:    u32,
+    pub priority:       u32,
     // Aliases are for shortcuts that cannot be expressed as name prefixes:
     // special characters ("?"), or full alternative words ("exit", "move").
     // Do NOT use aliases as abbreviations — prefix matching + priority handles that.
-    pub aliases:     &'static [&'static str],
-    pub category:    Category,
-    pub usage:       &'static str,
-    pub description: &'static str,
-    pub parse:       fn(&str) -> Result<Command, ParseError>,
+    pub aliases:        &'static [&'static str],
+    // Disruptive commands (shutdown, reboot) are never reached by abbreviation:
+    // a mistyped "sh" for "shout" must not take the server down.
+    pub full_word_only: bool,
+    pub category:       Category,
+    pub usage:          &'static str,
+    pub description:    &'static str,
+    pub parse:          fn(&str) -> Result<Command, ParseError>,
 }
 
 // --- Registry ---
@@ -49,266 +52,266 @@ impl Registry {
     pub fn build() -> Self {
         Registry(vec![
             CommandDef {
-                name: "look", priority: 10, aliases: &[],
+                name: "look", priority: 10, aliases: &[], full_word_only: false,
                 category: Category::Info,
                 usage: "look [direction | at <thing>]",
                 description: "Look around, peek in a direction, or look at something.",
                 parse: parse_look,
             },
             CommandDef {
-                name: "examine", priority: 10, aliases: &[],
+                name: "examine", priority: 10, aliases: &[], full_word_only: false,
                 category: Category::Items,
                 usage: "examine <thing>",
                 description: "Examine something closely.",
                 parse: parse_examine,
             },
             CommandDef {
-                name: "get", priority: 15, aliases: &["take"],
+                name: "get", priority: 15, aliases: &["take"], full_word_only: false,
                 category: Category::Items,
                 usage: "get <thing>",
                 description: "Pick up an object from the room.",
                 parse: parse_get,
             },
             CommandDef {
-                name: "drop", priority: 15, aliases: &[],
+                name: "drop", priority: 15, aliases: &[], full_word_only: false,
                 category: Category::Items,
                 usage: "drop <thing>",
                 description: "Drop something from your inventory.",
                 parse: parse_drop,
             },
             CommandDef {
-                name: "read", priority: 15, aliases: &[],
+                name: "read", priority: 15, aliases: &[], full_word_only: false,
                 category: Category::Items,
                 usage: "read <thing>",
                 description: "Read a note, book, or data item.",
                 parse: parse_read,
             },
             CommandDef {
-                name: "eat", priority: 15, aliases: &[],
+                name: "eat", priority: 15, aliases: &[], full_word_only: false,
                 category: Category::Items,
                 usage: "eat <food>",
                 description: "Eat a food item.",
                 parse: parse_eat,
             },
             CommandDef {
-                name: "drink", priority: 20, aliases: &[],
+                name: "drink", priority: 20, aliases: &[], full_word_only: false,
                 category: Category::Items,
                 usage: "drink <liquid>",
                 description: "Drink something.",
                 parse: parse_drink,
             },
             CommandDef {
-                name: "use", priority: 15, aliases: &[],
+                name: "use", priority: 15, aliases: &[], full_word_only: false,
                 category: Category::Items,
                 usage: "use <item>",
                 description: "Use a consumable item.",
                 parse: parse_use_item,
             },
             CommandDef {
-                name: "put", priority: 15, aliases: &[],
+                name: "put", priority: 15, aliases: &[], full_word_only: false,
                 category: Category::Items,
                 usage: "put <item> in <container>",
                 description: "Put an item into a container.",
                 parse: parse_put_in,
             },
             CommandDef {
-                name: "getfrom", priority: 99, aliases: &[],
+                name: "getfrom", priority: 99, aliases: &[], full_word_only: false,
                 category: Category::Items,
                 usage: "get <item> from <container>",
                 description: "Take an item from a container.",
                 parse: parse_get_from,
             },
             CommandDef {
-                name: "wield", priority: 15, aliases: &[],
+                name: "wield", priority: 15, aliases: &[], full_word_only: false,
                 category: Category::Items,
                 usage: "wield <weapon>",
                 description: "Wield a weapon in your main hand.",
                 parse: parse_wield,
             },
             CommandDef {
-                name: "wear", priority: 15, aliases: &[],
+                name: "wear", priority: 15, aliases: &[], full_word_only: false,
                 category: Category::Items,
                 usage: "wear <armor>",
                 description: "Put on a piece of armor.",
                 parse: parse_wear,
             },
             CommandDef {
-                name: "remove", priority: 15, aliases: &["unwield", "unequip"],
+                name: "remove", priority: 16, aliases: &["unwield", "unequip"], full_word_only: false,
                 category: Category::Items,
                 usage: "remove <item>",
                 description: "Remove a worn or wielded item.",
                 parse: parse_remove,
             },
             CommandDef {
-                name: "equipment", priority: 10, aliases: &["eq"],
+                name: "equipment", priority: 10, aliases: &["eq"], full_word_only: false,
                 category: Category::Items,
                 usage: "equipment",
                 description: "Show what you have equipped.",
                 parse: |_| Ok(Command::Equipment),
             },
             CommandDef {
-                name: "inventory", priority: 10, aliases: &["i", "inv"],
+                name: "inventory", priority: 10, aliases: &["i", "inv"], full_word_only: false,
                 category: Category::Items,
                 usage: "inventory",
                 description: "List what you are carrying.",
                 parse: |_| Ok(Command::Inventory),
             },
             CommandDef {
-                name: "wmap", priority: 10, aliases: &["worldmap"],
+                name: "wmap", priority: 10, aliases: &["worldmap"], full_word_only: false,
                 category: Category::Info,
                 usage: "wmap",
                 description: "Display the world geological survey map.",
                 parse: |_| Ok(Command::WorldMap),
             },
             CommandDef {
-                name: "say", priority: 15, aliases: &[],
+                name: "say", priority: 15, aliases: &[], full_word_only: false,
                 category: Category::Communication,
                 usage: "say <message>",
                 description: "Say something to everyone in your location.",
                 parse: parse_say,
             },
             CommandDef {
-                name: "yell", priority: 15, aliases: &["shout"],
+                name: "yell", priority: 15, aliases: &["shout"], full_word_only: false,
                 category: Category::Communication,
                 usage: "yell <message>",
                 description: "Yell something — carries to adjacent areas as well.",
                 parse: parse_yell,
             },
             CommandDef {
-                name: "whisper", priority: 15, aliases: &[],
+                name: "whisper", priority: 15, aliases: &[], full_word_only: false,
                 category: Category::Communication,
                 usage: "whisper <player> <message>",
                 description: "Privately say something to a player in your location.",
                 parse: parse_whisper,
             },
             CommandDef {
-                name: "tell", priority: 15, aliases: &[],
+                name: "tell", priority: 15, aliases: &[], full_word_only: false,
                 category: Category::Communication,
                 usage: "tell <player> <message>",
                 description: "Privately message a player anywhere on the planet (comm implant).",
                 parse: parse_tell,
             },
             CommandDef {
-                name: "gossip", priority: 15, aliases: &[],
+                name: "gossip", priority: 15, aliases: &[], full_word_only: false,
                 category: Category::Communication,
                 usage: "gossip <message>",
                 description: "Chat with every player online, regardless of location.",
                 parse: parse_gossip,
             },
             CommandDef {
-                name: "ooc", priority: 15, aliases: &[],
+                name: "ooc", priority: 9, aliases: &[], full_word_only: false,
                 category: Category::Communication,
                 usage: "ooc <message>",
                 description: "Out-of-character chat with every player online.",
                 parse: parse_ooc,
             },
             CommandDef {
-                name: "faction", priority: 15, aliases: &[],
+                name: "faction", priority: 15, aliases: &[], full_word_only: false,
                 category: Category::Communication,
                 usage: "faction <message>",
                 description: "Chat with every online player who shares your faction.",
                 parse: parse_faction_chat,
             },
             CommandDef {
-                name: "go", priority: 10, aliases: &["move"],
+                name: "go", priority: 10, aliases: &["move"], full_word_only: false,
                 category: Category::Movement,
                 usage: "go <direction>",
                 description: "Move in a direction.",
                 parse: parse_go,
             },
             CommandDef {
-                name: "enter", priority: 10, aliases: &[],
+                name: "enter", priority: 10, aliases: &[], full_word_only: false,
                 category: Category::Movement,
                 usage: "enter <direction>",
                 description: "Enter a building fixture when a regular exit also exists.",
                 parse: parse_enter,
             },
             CommandDef {
-                name: "north", priority: 5, aliases: &[],
+                name: "north", priority: 5, aliases: &[], full_word_only: false,
                 category: Category::Movement,
                 usage: "north",
                 description: "Move north.",
                 parse: |_| Ok(Command::Go(Direction::North)),
             },
             CommandDef {
-                name: "south", priority: 5, aliases: &[],
+                name: "south", priority: 5, aliases: &[], full_word_only: false,
                 category: Category::Movement,
                 usage: "south",
                 description: "Move south.",
                 parse: |_| Ok(Command::Go(Direction::South)),
             },
             CommandDef {
-                name: "east", priority: 5, aliases: &[],
+                name: "east", priority: 5, aliases: &[], full_word_only: false,
                 category: Category::Movement,
                 usage: "east",
                 description: "Move east.",
                 parse: |_| Ok(Command::Go(Direction::East)),
             },
             CommandDef {
-                name: "west", priority: 5, aliases: &[],
+                name: "west", priority: 5, aliases: &[], full_word_only: false,
                 category: Category::Movement,
                 usage: "west",
                 description: "Move west.",
                 parse: |_| Ok(Command::Go(Direction::West)),
             },
             CommandDef {
-                name: "up", priority: 5, aliases: &[],
+                name: "up", priority: 5, aliases: &[], full_word_only: false,
                 category: Category::Movement,
                 usage: "up",
                 description: "Move up.",
                 parse: |_| Ok(Command::Go(Direction::Up)),
             },
             CommandDef {
-                name: "down", priority: 5, aliases: &[],
+                name: "down", priority: 5, aliases: &[], full_word_only: false,
                 category: Category::Movement,
                 usage: "down",
                 description: "Move down.",
                 parse: |_| Ok(Command::Go(Direction::Down)),
             },
             CommandDef {
-                name: "northeast", priority: 6, aliases: &["ne"],
+                name: "northeast", priority: 6, aliases: &["ne"], full_word_only: false,
                 category: Category::Movement,
                 usage: "northeast",
                 description: "Move northeast.",
                 parse: |_| Ok(Command::Go(Direction::NorthEast)),
             },
             CommandDef {
-                name: "northwest", priority: 6, aliases: &["nw"],
+                name: "northwest", priority: 6, aliases: &["nw"], full_word_only: false,
                 category: Category::Movement,
                 usage: "northwest",
                 description: "Move northwest.",
                 parse: |_| Ok(Command::Go(Direction::NorthWest)),
             },
             CommandDef {
-                name: "southeast", priority: 6, aliases: &["se"],
+                name: "southeast", priority: 6, aliases: &["se"], full_word_only: false,
                 category: Category::Movement,
                 usage: "southeast",
                 description: "Move southeast.",
                 parse: |_| Ok(Command::Go(Direction::SouthEast)),
             },
             CommandDef {
-                name: "southwest", priority: 6, aliases: &["sw"],
+                name: "southwest", priority: 6, aliases: &["sw"], full_word_only: false,
                 category: Category::Movement,
                 usage: "southwest",
                 description: "Move southwest.",
                 parse: |_| Ok(Command::Go(Direction::SouthWest)),
             },
             CommandDef {
-                name: "help", priority: 10, aliases: &["?"],
+                name: "help", priority: 10, aliases: &["?"], full_word_only: false,
                 category: Category::Info,
                 usage: "help [command]",
                 description: "Show available commands, or help for a specific command.",
                 parse: parse_help,
             },
             CommandDef {
-                name: "ohelp", priority: 10, aliases: &[],
+                name: "ohelp", priority: 10, aliases: &[], full_word_only: false,
                 category: Category::Info,
                 usage: "ohelp | ohelp -list | ohelp <name> | ohelp -desc <text>",
                 description: "Object reference: browse and search the object registry.",
                 parse: parse_ohelp,
             },
             CommandDef {
-                name: "ofind", priority: 10, aliases: &[],
+                name: "ofind", priority: 10, aliases: &[], full_word_only: false,
                 category: Category::Admin,
                 usage: "ofind <template_id>",
                 description: "Find all instances of an object by exact template ID. [Admin|Builder]",
@@ -320,7 +323,7 @@ impl Registry {
                 },
             },
             CommandDef {
-                name: "mobgen", priority: 10, aliases: &[],
+                name: "mobgen", priority: 10, aliases: &[], full_word_only: false,
                 category: Category::Admin,
                 usage: "mobgen | mobgen <q> <r> <area_id>",
                 description: "Dry-run mob generation at current or specified area. [Admin|Builder]",
@@ -341,28 +344,28 @@ impl Registry {
                 },
             },
             CommandDef {
-                name: "quit", priority: 10, aliases: &["exit"],
+                name: "quit", priority: 10, aliases: &["exit"], full_word_only: false,
                 category: Category::Info,
                 usage: "quit",
                 description: "Quit the game.",
                 parse: |_| Ok(Command::Quit),
             },
             CommandDef {
-                name: "shutdown", priority: 20, aliases: &[],
+                name: "shutdown", priority: 20, aliases: &[], full_word_only: true,
                 category: Category::Admin,
                 usage: "shutdown",
                 description: "Shut down the game and gateway. [Admin]",
                 parse: |_| Ok(Command::Shutdown),
             },
             CommandDef {
-                name: "reboot", priority: 20, aliases: &[],
+                name: "reboot", priority: 20, aliases: &[], full_word_only: true,
                 category: Category::Admin,
                 usage: "reboot [refresh]",
                 description: "Restart the game. 'reboot refresh' resets all players to home. [Admin|Dev]",
                 parse: parse_reboot,
             },
             CommandDef {
-                name: "teleport", priority: 20, aliases: &["goto"],
+                name: "teleport", priority: 20, aliases: &["goto"], full_word_only: false,
                 category: Category::Admin,
                 usage: "teleport <room_id>  |  teleport <q> <r> <area_id>",
                 description: "Teleport to a room or outdoor area. [Admin]",
@@ -385,7 +388,7 @@ impl Registry {
         }
 
         let mut matches: Vec<&CommandDef> = self.0.iter()
-            .filter(|d| d.name.starts_with(verb))
+            .filter(|d| !d.full_word_only && d.name.starts_with(verb))
             .collect();
 
         match matches.len() {
@@ -724,10 +727,44 @@ mod tests {
     // Helper to build a minimal CommandDef for registry tests.
     fn def(name: &'static str, priority: u32) -> CommandDef {
         CommandDef {
-            name, priority, aliases: &[],
+            name, priority, aliases: &[], full_word_only: false,
             category: Category::Info,
             usage: "", description: "",
             parse: |_| Ok(Command::Quit),
+        }
+    }
+
+    // Every prefix of every command name must resolve to exactly one command.
+    // A same-priority tie is a configuration error (see AGENTS.md); this catches
+    // it when a new command is added rather than when a player types it.
+    #[test]
+    fn no_prefix_is_ambiguous() {
+        let r = reg();
+        let mut ambiguous = Vec::new();
+        for d in r.all() {
+            for end in 1..=d.name.len() {
+                let prefix = &d.name[..end];
+                if let Err(ParseError::AmbiguousCommand(_)) = r.find(prefix) {
+                    ambiguous.push(prefix.to_string());
+                }
+            }
+        }
+        ambiguous.sort();
+        ambiguous.dedup();
+        assert!(ambiguous.is_empty(), "ambiguous prefixes: {ambiguous:?}");
+    }
+
+    #[test]
+    fn full_word_only_commands_need_the_full_word() {
+        let r = reg();
+        for name in ["shutdown", "reboot"] {
+            assert_eq!(r.find(name).unwrap().name, name);
+            for end in 1..name.len() {
+                let prefix = &name[..end];
+                if let Ok(d) = r.find(prefix) {
+                    assert_ne!(d.name, name, "'{prefix}' must not resolve to {name}");
+                }
+            }
         }
     }
 

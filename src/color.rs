@@ -7,6 +7,7 @@
 ///   Style:   {*} bold   {/} reset all
 ///
 /// Unknown tags (e.g. {foo}) are emitted literally so prose braces don't get eaten.
+/// `{{` is a literal `{`, which is how `escape_player_text` neutralises tags.
 ///
 /// TODO: derive `color` per-client from TTYPE/MTTS telnet negotiation.
 pub fn colorize(text: &str, color: bool) -> String {
@@ -15,6 +16,11 @@ pub fn colorize(text: &str, color: bool) -> String {
     while let Some(open) = rest.find('{') {
         out.push_str(&rest[..open]);
         rest = &rest[open + 1..];
+        if let Some(after) = rest.strip_prefix('{') {
+            out.push('{');
+            rest = after;
+            continue;
+        }
         match rest.find('}') {
             Some(close) => {
                 let tag = &rest[..close];
@@ -31,6 +37,21 @@ pub fn colorize(text: &str, color: bool) -> String {
         }
     }
     out.push_str(rest);
+    out
+}
+
+/// Makes player-written text safe to embed in output that goes through
+/// `colorize`: color tags are escaped so they show literally, and control
+/// characters (including ESC, which starts raw ANSI sequences) are removed.
+pub fn escape_player_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '{' => out.push_str("{{"),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
     out
 }
 
@@ -112,6 +133,29 @@ mod tests {
     fn multiple_tags() {
         let result = colorize("{g}Go {r}stop{/}", true);
         assert_eq!(result, "\x1b[32mGo \x1b[31mstop\x1b[0m");
+    }
+
+    #[test]
+    fn double_brace_is_literal() {
+        assert_eq!(colorize("a {{ b", true), "a { b");
+        assert_eq!(colorize("{{r}red", true), "{r}red");
+        assert_eq!(colorize("{{r}red", false), "{r}red");
+    }
+
+    #[test]
+    fn escaped_player_text_shows_tags_literally() {
+        let shown = colorize(&format!("{{y}}{}{{/}}", escape_player_text("hi {r}red{/} {k}")), true);
+        assert_eq!(shown, "\x1b[33mhi {r}red{/} {k}\x1b[0m");
+    }
+
+    #[test]
+    fn escape_strips_control_characters() {
+        assert_eq!(escape_player_text("a\x1b[5mb\x07c\u{9b}d"), "a[5mbcd");
+    }
+
+    #[test]
+    fn escape_keeps_ordinary_text() {
+        assert_eq!(escape_player_text("Hello, Bob! héllo"), "Hello, Bob! héllo");
     }
 
     #[test]

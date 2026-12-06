@@ -44,7 +44,10 @@ impl LineDecoder {
                 State::Data => match b {
                     IAC   => self.state = State::Iac,
                     b'\n' => out.push(self.take_line()),
-                    b'\r' | 0 => {}
+                    b'\t' => self.push(b' '),
+                    0x08 | 0x7F => self.erase(),
+                    // Other control bytes (ESC starts raw ANSI sequences) never reach the game.
+                    0..=0x1F => {}
                     _     => self.push(b),
                 },
                 State::Iac => {
@@ -72,6 +75,15 @@ impl LineDecoder {
         }
     }
 
+    /// Clients in character mode send BS/DEL instead of editing the line locally.
+    fn erase(&mut self) {
+        while let Some(b) = self.line.pop() {
+            if b & 0xC0 != 0x80 {
+                break;
+            }
+        }
+    }
+
     fn push(&mut self, b: u8) {
         if self.line.len() < MAX_LINE {
             self.line.push(b);
@@ -88,6 +100,25 @@ impl LineDecoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn backspace_and_delete_erase_the_previous_character() {
+        let mut d = LineDecoder::new();
+        assert_eq!(d.feed(b"get knifee\x7f\n"), vec!["get knife"]);
+        assert_eq!(d.feed(b"lookk\x08\n"), vec!["look"]);
+    }
+
+    #[test]
+    fn erase_removes_a_whole_multibyte_character() {
+        let mut d = LineDecoder::new();
+        assert_eq!(d.feed("say café\x7f\x7fe\n".as_bytes()), vec!["say cae"]);
+    }
+
+    #[test]
+    fn erase_on_empty_line_does_nothing() {
+        let mut d = LineDecoder::new();
+        assert_eq!(d.feed(b"\x7f\x08look\n"), vec!["look"]);
+    }
 
     #[test]
     fn splits_lines_and_strips_cr() {
@@ -164,6 +195,12 @@ mod tests {
         d.feed(b"look\nquit");
         assert_eq!(d.finish().as_deref(), Some("quit"));
         assert_eq!(d.finish(), None);
+    }
+
+    #[test]
+    fn control_bytes_are_dropped_and_tab_becomes_space() {
+        let mut d = LineDecoder::new();
+        assert_eq!(d.feed(b"say\thi\x1b[31mred\x07\n"), vec!["say hi[31mred"]);
     }
 
     #[test]

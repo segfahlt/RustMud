@@ -9,6 +9,7 @@ use crate::world::object::{Bulk, EquipSlot, Material, ObjectCategory, ObjectFlag
 use crate::world::AreaRef;
 use crate::mob::{MobCore, MonsterInstance, Player};
 use crate::world::MonsterTemplate;
+use crate::color::escape_player_text;
 use crate::persist::{CharacterSave, WorldSave};
 use crate::world::{Area, Direction, ExitDestination, HexCoord, ObjectInstance, PlayerLocation, World};
 use crate::world::mob_gen;
@@ -1003,6 +1004,7 @@ pub fn teleport(loc: PlayerLocation, client_id: u32, state: &mut GameState) -> S
 // --- communication commands ---
 
 fn cmd_say(text: &str, client_id: u32, state: &mut GameState) -> String {
+    let text = &escape_player_text(text);
     let Some(actor) = state.players.get(&client_id) else { return String::new(); };
     let name = actor.core.name.clone();
     let loc  = actor.core.location;
@@ -1015,6 +1017,7 @@ fn cmd_say(text: &str, client_id: u32, state: &mut GameState) -> String {
 }
 
 fn cmd_yell(text: &str, client_id: u32, state: &mut GameState) -> String {
+    let text = &escape_player_text(text);
     let Some(actor) = state.players.get(&client_id) else { return String::new(); };
     let name = actor.core.name.clone();
     let loc  = actor.core.location;
@@ -1029,6 +1032,8 @@ fn cmd_yell(text: &str, client_id: u32, state: &mut GameState) -> String {
 }
 
 fn cmd_whisper(target: &str, text: &str, client_id: u32, state: &mut GameState) -> String {
+    let text = &escape_player_text(text);
+    let target = &escape_player_text(target);
     let Some(actor) = state.players.get(&client_id) else { return String::new(); };
     let name = actor.core.name.clone();
     let loc  = actor.core.location;
@@ -1051,6 +1056,8 @@ fn cmd_whisper(target: &str, text: &str, client_id: u32, state: &mut GameState) 
 }
 
 fn cmd_tell(target: &str, text: &str, client_id: u32, state: &mut GameState) -> String {
+    let text = &escape_player_text(text);
+    let target = &escape_player_text(target);
     let Some(actor) = state.players.get(&client_id) else { return String::new(); };
     let name = actor.core.name.clone();
 
@@ -1068,6 +1075,7 @@ fn cmd_tell(target: &str, text: &str, client_id: u32, state: &mut GameState) -> 
 }
 
 fn cmd_gossip(text: &str, client_id: u32, state: &mut GameState) -> String {
+    let text = &escape_player_text(text);
     let Some(actor) = state.players.get(&client_id) else { return String::new(); };
     let name = actor.core.name.clone();
 
@@ -1080,6 +1088,7 @@ fn cmd_gossip(text: &str, client_id: u32, state: &mut GameState) -> String {
 }
 
 fn cmd_ooc(text: &str, client_id: u32, state: &mut GameState) -> String {
+    let text = &escape_player_text(text);
     let Some(actor) = state.players.get(&client_id) else { return String::new(); };
     let name = actor.core.name.clone();
 
@@ -1092,6 +1101,7 @@ fn cmd_ooc(text: &str, client_id: u32, state: &mut GameState) -> String {
 }
 
 fn cmd_faction_chat(text: &str, client_id: u32, state: &mut GameState) -> String {
+    let text = &escape_player_text(text);
     let Some(actor) = state.players.get(&client_id) else { return String::new(); };
     let name    = actor.core.name.clone();
     let faction = actor.faction;
@@ -1602,6 +1612,26 @@ mod tests {
         assert!(out.contains("You say"));
         let outbox = state.take_outbox();
         assert_eq!(outbox, vec![(1, "{y}Tester says, \"hello\"{/}\n".to_string())]);
+    }
+
+    #[test]
+    fn say_escapes_color_tags_and_control_chars_for_listeners() {
+        let mut state = make_state();
+        state.add_player(1, "tester2", "Tester2", start_loc());
+        execute(Command::Say("Hi {k}hidden{/} \x1b[5m".to_string()), CLIENT, &mut state);
+        let outbox = state.take_outbox();
+        assert_eq!(outbox, vec![(1, "{y}Tester says, \"Hi {{k}hidden{{/} [5m\"{/}\n".to_string())]);
+        let shown = crate::color::colorize(&outbox[0].1, false);
+        assert_eq!(shown, "Tester says, \"Hi {k}hidden{/} [5m\"\n");
+    }
+
+    #[test]
+    fn gossip_escapes_color_tags() {
+        let mut state = make_state();
+        state.add_player(1, "tester2", "Tester2", start_loc());
+        execute(Command::Gossip("{R}LOUD".to_string()), CLIENT, &mut state);
+        let (_, msg) = &state.take_outbox()[0];
+        assert!(msg.contains("{{R}LOUD"), "got: {msg}");
     }
 
     #[test]

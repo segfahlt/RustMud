@@ -247,9 +247,10 @@ pub fn write_player_save(players_dir: &Path, id: &str, save: &CharacterSave) -> 
     let previous = previous.filter(|text| serde_json::from_str::<CharacterSave>(text).is_ok());
     write_atomic(&path, &new_text)?;
     if let Some(text) = previous {
-        write_atomic(&backup_path(&path), &text).map_err(|e| {
-            io::Error::new(e.kind(), format!("saved, but could not update backup: {e}"))
-        })?;
+        // The record itself is safe on disk, so this is not a failed save.
+        if let Err(e) = write_atomic(&backup_path(&path), &text) {
+            eprintln!("Saved {id}, but could not update its backup: {e}");
+        }
     }
     Ok(())
 }
@@ -265,7 +266,8 @@ pub enum PlayerLoad {
     FromBackup { save: CharacterSave, main_error: Option<io::Error> },
 }
 
-/// Errors only when the main record is damaged and no readable backup exists.
+/// `New` only when neither file exists. Any record that exists but cannot be
+/// read is an error, so a damaged character is never silently restarted.
 pub fn load_player_with_fallback(players_dir: &Path, id: &str) -> io::Result<PlayerLoad> {
     let main_error = match load_player_save(players_dir, id) {
         Ok(Some(cs)) => return Ok(PlayerLoad::Loaded(cs)),
@@ -273,12 +275,19 @@ pub fn load_player_with_fallback(players_dir: &Path, id: &str) -> io::Result<Pla
         Err(e)       => Some(e),
     };
     let backup = backup_path(&player_path(players_dir, id));
-    let parsed = fs::read_to_string(&backup).ok()
-        .and_then(|text| serde_json::from_str::<CharacterSave>(&text).ok());
-    match (parsed, main_error) {
-        (Some(save), main_error) => Ok(PlayerLoad::FromBackup { save, main_error }),
-        (None, None)             => Ok(PlayerLoad::New),
-        (None, Some(e))          => Err(e),
+    let backup_result = match fs::read_to_string(&backup) {
+        Ok(text) => serde_json::from_str::<CharacterSave>(&text)
+            .map(Some)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData,
+                format!("backup {}: {e}", backup.display()))),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    };
+    match (backup_result, main_error) {
+        (Ok(Some(save)), main_error) => Ok(PlayerLoad::FromBackup { save, main_error }),
+        (Ok(None), None)             => Ok(PlayerLoad::New),
+        (_, Some(e))                 => Err(e),
+        (Err(e), None)               => Err(e),
     }
 }
 
@@ -734,6 +743,17 @@ mod tests {
         fs::write(dir.join("alice.json"), "{ truncated").unwrap();
         fs::write(dir.join("alice.json.bak"), "also bad").unwrap();
         assert!(load_player_with_fallback(&dir, "alice").is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn fallback_load_errors_when_main_missing_and_backup_damaged() {
+        let dir = scratch_dir("fallback_bak_damaged");
+        fs::write(dir.join("alice.json.bak"), "{ truncated").unwrap();
+        assert!(load_player_with_fallback(&dir, "alice").is_err());
+        let (saves, bad) = load_all_player_saves(&dir);
+        assert!(saves.is_empty());
+        assert_eq!(bad, vec!["alice".to_string()]);
         fs::remove_dir_all(&dir).unwrap();
     }
 

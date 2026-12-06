@@ -101,18 +101,22 @@ fn registry() -> &'static Registry {
 // then delegates argument parsing to the matched CommandDef.
 
 pub fn parse(input: &str) -> Result<Command, ParseError> {
-    let lowered = input.trim().to_lowercase();
-
-    if lowered.is_empty() {
+    let input = input.trim();
+    if input.is_empty() {
         return Err(ParseError::Empty);
     }
 
-    let mut parts = lowered.splitn(2, ' ');
-    let verb = parts.next().unwrap_or("");
-    let rest = parts.next().unwrap_or("").trim();
+    let (verb, rest) = input.split_once(char::is_whitespace).unwrap_or((input, ""));
+    let rest = rest.trim();
 
-    let def = registry().find(verb)?;
-    (def.parse)(rest)
+    let def = registry().find(&verb.to_lowercase())?;
+    // Chat keeps the player's own capitalisation; everything else matches
+    // against lowercase names and directions.
+    if def.category == Category::Communication {
+        (def.parse)(rest)
+    } else {
+        (def.parse)(&rest.to_lowercase())
+    }
 }
 
 // --- help_text ---
@@ -316,6 +320,33 @@ mod tests {
             Ok(Command::Tell { .. })
         ));
     }
+    #[test]
+    fn chat_keeps_original_case() {
+        assert!(matches!(parse("say Hello BOB"), Ok(Command::Say(t)) if t == "Hello BOB"));
+        assert!(matches!(parse("GOSSIP Hi All"), Ok(Command::Gossip(t)) if t == "Hi All"));
+        assert!(matches!(
+            parse("tell Bob Meet At The Gate"),
+            Ok(Command::Tell { target, text }) if target == "Bob" && text == "Meet At The Gate"
+        ));
+    }
+    #[test]
+    fn non_chat_arguments_are_lowercased() {
+        assert!(matches!(parse("GET Knife"), Ok(Command::Get(t)) if t == "knife"));
+        assert!(matches!(parse("Look North"), Ok(Command::Look(Some(Direction::North)))));
+    }
+    #[test]
+    fn tab_separates_verb_from_arguments() {
+        assert!(matches!(parse("say\thello"), Ok(Command::Say(t)) if t == "hello"));
+    }
+    #[test] fn parse_shutdown_full_word()   { assert!(matches!(parse("shutdown"), Ok(Command::Shutdown))); }
+    #[test] fn parse_shutdown_uppercase()   { assert!(matches!(parse("SHUTDOWN"), Ok(Command::Shutdown))); }
+    #[test] fn parse_sh_is_not_shutdown()   { assert!(!matches!(parse("sh hi"),    Ok(Command::Shutdown))); }
+    #[test] fn parse_shut_is_not_shutdown() { assert!(!matches!(parse("shut"),     Ok(Command::Shutdown))); }
+    #[test] fn parse_reb_is_not_reboot()    { assert!(!matches!(parse("reb"),      Ok(Command::Reboot))); }
+    #[test] fn parse_reboot_full_word()     { assert!(matches!(parse("reboot"),    Ok(Command::Reboot))); }
+    #[test] fn parse_r_is_read()            { assert!(matches!(parse("r sign"),    Ok(Command::Read(_)))); }
+    #[test] fn parse_rem_is_remove()        { assert!(matches!(parse("rem vest"),  Ok(Command::Remove(_)))); }
+    #[test] fn parse_o_is_ooc()             { assert!(matches!(parse("o brb"),     Ok(Command::Ooc(_)))); }
     #[test] fn parse_tell_no_target()  { assert!(matches!(parse("tell"),     Err(ParseError::MissingTarget(_)))); }
     #[test] fn parse_tell_no_message() { assert!(matches!(parse("tell Bob"), Err(ParseError::MissingTarget(_)))); }
 
