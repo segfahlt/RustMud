@@ -71,6 +71,43 @@ pub struct ItemPrompt {
     /// For `sets: name`: the name with `{}` where the answer goes.
     #[serde(default)]
     pub name_format: Option<String>,
+    /// When present the player picks one of these instead of writing freely.
+    #[serde(default)]
+    pub choices:     Vec<Choice>,
+    /// The item property that records the chosen id, for systems that act on it.
+    #[serde(default)]
+    pub property:    Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Choice {
+    pub id:    String,
+    pub label: String,
+}
+
+impl ItemPrompt {
+    /// A choice by its number in the list, or by a name only it starts with.
+    fn choose(&self, input: &str) -> Option<&Choice> {
+        if let Some(n) = pick_number(input, self.choices.len()) {
+            return Some(&self.choices[n]);
+        }
+        let lower = input.to_lowercase();
+        if lower.is_empty() {
+            return None;
+        }
+        let matches: Vec<&Choice> = self.choices.iter()
+            .filter(|c| c.id.starts_with(&lower) || c.label.to_lowercase().starts_with(&lower))
+            .collect();
+        match matches[..] {
+            [one] => Some(one),
+            _     => self.choices.iter().find(|c| c.id == lower || c.label.to_lowercase() == lower),
+        }
+    }
+
+    /// How an answer reads: the label for a choice, the text itself otherwise.
+    fn answer_text<'a>(&'a self, answer: &'a str) -> &'a str {
+        self.choices.iter().find(|c| c.id == answer).map_or(answer, |c| c.label.as_str())
+    }
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Default, PartialEq)]
@@ -152,6 +189,19 @@ impl CreationConfig {
                 errors.push(format!("personal item '{}': quantity 0", i.id));
             }
             if let Some(p) = &i.prompt {
+                if p.property.is_some() && p.choices.is_empty() {
+                    errors.push(format!("personal item '{}': a property needs a list of choices", i.id));
+                }
+                let mut seen = HashSet::new();
+                for choice in &p.choices {
+                    if !seen.insert(choice.id.as_str()) {
+                        errors.push(format!("personal item '{}': choice '{}' is listed twice", i.id, choice.id));
+                    }
+                    // Typed answers are lowercased before they are matched against ids.
+                    if choice.id != choice.id.to_lowercase() {
+                        errors.push(format!("personal item '{}': choice id '{}' must be lowercase", i.id, choice.id));
+                    }
+                }
                 let has_slot = p.name_format.as_deref().is_some_and(|f| f.contains("{}"));
                 if p.sets == PromptSets::Name && !has_slot {
                     errors.push(format!("personal item '{}': a name prompt needs a name_format with {{}}", i.id));
@@ -211,11 +261,21 @@ impl Draft {
         }
     }
 
+    /// Whether the player is writing a free-text answer, where words such as
+    /// 'cancel' and 'quit' are part of the answer rather than commands. A
+    /// question with a list of choices is not free text.
+    pub fn is_writing(&self, cfg: &CreationConfig) -> bool {
+        let Step::Describe(i) = self.step else { return false };
+        let has_choices = self.picks.get(i)
+            .and_then(|p| cfg.personal_items.get(p.item))
+            .and_then(|item| item.prompt.as_ref())
+            .is_some_and(|p| !p.choices.is_empty());
+        !has_choices
+    }
+
     pub fn input(&mut self, input: &str, cfg: &CreationConfig, registry: &ObjectRegistry) -> Outcome {
         let input = input.trim();
-        // While answering a question the player may be writing freely, so
-        // 'cancel' there is part of their answer, not a command.
-        if input.eq_ignore_ascii_case("cancel") && !matches!(self.step, Step::Describe(_)) {
+        if input.eq_ignore_ascii_case("cancel") && !self.is_writing(cfg) {
             return Outcome::Cancel;
         }
         let note = match self.step.clone() {
@@ -322,6 +382,14 @@ impl Draft {
         let printable: String = input.chars().filter(|c| !c.is_control()).collect();
         let input = printable.trim();
         let item = &cfg.personal_items[self.picks[index].item];
+        if let Some(prompt) = item.prompt.as_ref().filter(|p| !p.choices.is_empty()) {
+            let Some(choice) = prompt.choose(input) else {
+                return format!("{{R}}Choose a number from 1 to {}.{{/}}\n\n", prompt.choices.len());
+            };
+            self.picks[index].answer = Some(choice.id.clone());
+            self.step = self.next_question(index + 1, cfg);
+            return String::new();
+        }
         let limit = match item.prompt.as_ref().map(|p| p.sets) {
             Some(PromptSets::Name) => MAX_NAME,
             _                      => MAX_DESCRIPTION,
@@ -360,7 +428,10 @@ impl Draft {
         for p in &self.picks {
             let item = &cfg.personal_items[p.item];
             match &p.answer {
-                Some(a) => out.push_str(&format!("  {{W}}{}{{/}} — {}\n", item.label, escape_player_text(a))),
+                Some(a) => {
+                    let text = item.prompt.as_ref().map_or(a.as_str(), |p| p.answer_text(a));
+                    out.push_str(&format!("  {{W}}{}{{/}} — {}\n", item.label, escape_player_text(text)));
+                }
                 None    => out.push_str(&format!("  {{W}}{}{{/}}\n", item.label)),
             }
         }
@@ -424,6 +495,18 @@ fn item_menu(cfg: &CreationConfig, picks: &[Pick]) -> String {
 fn describe_prompt(cfg: &CreationConfig, pick: &Pick) -> String {
     let item = &cfg.personal_items[pick.item];
     let question = item.prompt.as_ref().map_or("", |p| p.question.as_str());
+    if let Some(prompt) = item.prompt.as_ref().filter(|p| !p.choices.is_empty()) {
+        let mut out = format!("{{W}}{}{{/}}: {{Y}}{}{{/}}\n", item.label, question);
+        let entries: Vec<String> = prompt.choices.iter().enumerate()
+            .map(|(i, c)| format!("{{Y}}{:>2}.{{/}} {:<30}", i + 1, c.label))
+            .collect();
+        let half = entries.len().div_ceil(2);
+        for row in 0..half {
+            out.push_str(&format!("  {}{}\n", entries[row], entries.get(row + half).map_or("", String::as_str)));
+        }
+        out.push_str("Type a {G}number{/}, or {G}back{/} to change your items: ");
+        return out;
+    }
     format!("{{W}}{}{{/}}: {{Y}}{}{{/}}\n(Or {{G}}skip{{/}} to leave it plain, or {{G}}back{{/}} to change your items.) ",
         item.label, question)
 }
@@ -483,7 +566,12 @@ pub fn build_locker(draft: &Draft, character_id: &str, cfg: &CreationConfig, reg
         let item = &cfg.personal_items[pick.item];
         let mut objs = instances(registry, &item.template_id, item.quantity);
         if let (Some(answer), Some(prompt)) = (&pick.answer, &item.prompt) {
-            let answer = escape_player_text(answer);
+            if let Some(key) = &prompt.property {
+                for obj in &mut objs {
+                    obj.properties.insert(key.clone(), answer.clone());
+                }
+            }
+            let answer = escape_player_text(prompt.answer_text(answer));
             for obj in &mut objs {
                 match prompt.sets {
                     PromptSets::Name => {
@@ -549,7 +637,12 @@ mod tests {
                  "template_id":"photo","prompt":{"question":"Describe it:"}},
                 {"id":"book","group":"Personal","label":"Paper book","blurb":"Paper.","template_id":"book",
                  "prompt":{"question":"Title?","sets":"name","name_format":"a paper copy of '{}'"}},
-                {"id":"charm","group":"Personal","label":"Lucky charm","blurb":"A rock.","template_id":"charm"}
+                {"id":"charm","group":"Personal","label":"Lucky charm","blurb":"A rock.","template_id":"charm"},
+                {"id":"chip","group":"Technology","label":"Knowledge chip","blurb":"A field.","template_id":"chip",
+                 "prompt":{"question":"Which field?","sets":"name","name_format":"a knowledge chip ({})",
+                           "property":"field","choices":[{"id":"medicine","label":"Medicine"},
+                                                         {"id":"biology","label":"Biology"},
+                                                         {"id":"botany","label":"Botany"}]}}
             ]
         }"#).unwrap()
     }
@@ -656,6 +749,67 @@ mod tests {
         assert_eq!(run(&mut d.clone(), &["yes"]), "FINISH");
         run(&mut d, &["restart"]);
         assert_eq!(d, Draft::new("Ann"));
+    }
+
+    #[test]
+    fn a_field_is_chosen_from_the_list_by_number_or_name() {
+        for (answer, field) in [("2", "biology"), ("Med", "medicine"), ("botany", "botany")] {
+            let mut d = Draft::new("Ann");
+            run(&mut d, &["1", "3 4", answer]);
+            assert_eq!(d.picks[1].answer.as_deref(), Some(field), "{answer}");
+            assert_eq!(d.step, Step::Confirm);
+        }
+    }
+
+    #[test]
+    fn a_field_must_be_one_of_the_choices() {
+        let mut d = Draft::new("Ann");
+        for bad in ["4", "b", "astrology", "skip", ""] {
+            let out = run(&mut d, &["1", "3 4", bad]);
+            assert!(out.contains("Choose a number from 1 to 3"), "{bad}: {out}");
+            assert_eq!(d.step, Step::Describe(1), "{bad}");
+            d = Draft::new("Ann");
+        }
+    }
+
+    #[test]
+    fn cancel_works_on_a_list_of_choices_but_not_in_free_text() {
+        let cfg = config();
+        let mut d = Draft::new("Ann");
+        run(&mut d, &["1", "3 4"]);
+        assert!(!d.is_writing(&cfg), "the field list takes a number, not free text");
+        assert_eq!(run(&mut d, &["cancel"]), "CANCEL");
+        let mut d = Draft::new("Ann");
+        run(&mut d, &["1", "1 3"]);
+        assert!(d.is_writing(&cfg), "the photograph is described freely");
+        assert_ne!(run(&mut d, &["cancel"]), "CANCEL", "'cancel' is part of the description");
+    }
+
+    #[test]
+    fn the_chosen_field_is_stored_on_the_chip_and_named() {
+        let (cfg, mut reg) = (config(), registry());
+        reg.insert("chip".into(), template("chip", false));
+        let mut d = Draft::new("Ann");
+        let out = run(&mut d, &["1", "3 4", "1"]);
+        assert!(out.contains("Knowledge chip{/} — Medicine"), "the summary shows the label: {out}");
+        let locker = build_locker(&d, "ann", &cfg, &reg);
+        let chip = locker.iter().find(|o| o.template_id == "chip").unwrap();
+        assert_eq!(chip.properties.get("field").map(String::as_str), Some("medicine"));
+        assert_eq!(chip.custom_name.as_deref(), Some("a knowledge chip (Medicine)"));
+    }
+
+    #[test]
+    fn choice_ids_must_be_lowercase() {
+        let mut cfg = config();
+        cfg.personal_items[3].prompt.as_mut().unwrap().choices[0].id = "Medicine".into();
+        assert!(cfg.validate(&registry()).iter().any(|e| e.contains("choice id 'Medicine' must be lowercase")));
+    }
+
+    #[test]
+    fn a_property_without_choices_is_refused() {
+        let mut cfg = config();
+        cfg.personal_items[1].prompt.as_mut().unwrap().property = Some("title".into());
+        assert!(cfg.validate(&registry()).iter().any(|e| e.contains("a property needs a list of choices")));
     }
 
     #[test]
@@ -770,7 +924,7 @@ mod tests {
         let plain = crate::color::colorize(&d.screen(&cfg, &reg), false);
         let rows: Vec<&str> = plain.lines().filter(|l| l.contains(". ")).collect();
         assert_eq!(rows[0], "    1. Family photograph               3. Lucky charm                   ");
-        assert_eq!(rows[1].trim_end(), "  * 2. Paper book", "a chosen item is starred");
+        assert_eq!(rows[1].trim_end(), "  * 2. Paper book                      4. Knowledge chip", "a chosen item is starred");
     }
 
     #[test]

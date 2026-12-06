@@ -19,6 +19,23 @@ pub enum Direction {
     SouthWest,
 }
 
+impl Direction {
+    pub fn opposite(self) -> Direction {
+        match self {
+            Direction::North     => Direction::South,
+            Direction::South     => Direction::North,
+            Direction::East      => Direction::West,
+            Direction::West      => Direction::East,
+            Direction::Up        => Direction::Down,
+            Direction::Down      => Direction::Up,
+            Direction::NorthEast => Direction::SouthWest,
+            Direction::NorthWest => Direction::SouthEast,
+            Direction::SouthEast => Direction::NorthWest,
+            Direction::SouthWest => Direction::NorthEast,
+        }
+    }
+}
+
 impl fmt::Display for Direction {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {

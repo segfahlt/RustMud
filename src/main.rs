@@ -14,7 +14,7 @@ use rustmud::faction::Faction;
 use rustmud::game::{area_info, describe_location, execute, teleport, GameState};
 use rustmud::login_guard::{LoginGuard, Verdict};
 use rustmud::persist::{
-    backup_path, backup_world_save, character_name_taken, create_account, has_perm, hash_password, load_account,
+    backup_path, backup_world_save, character_belongs_to, character_name_taken, delete_character, remove_bound_from_saves, create_account, has_perm, hash_password, load_account,
     load_all_player_saves, load_character, load_player_with_fallback, load_world_save,
     migrate_character_saves, quarantine_player_save, retire_player_files, PlayerLoad, verify_password, write_account, write_character, write_player_save,
     write_world_save, AccountFile, CharacterFile, CharacterRef, Permission, WorldSave,
@@ -23,7 +23,7 @@ use rustmud::proto::{GameMsg, GatewayMsg};
 use rustmud::world::loader::{flush_room_id_sequence, load_world};
 use rustmud::world::mob_gen;
 use rustmud::world::{restore_floor, AreaRef, HexCoord, PlayerLocation, World};
-use rustmud::creation::{CreationConfig, Draft, Outcome, Step};
+use rustmud::creation::{CreationConfig, Draft, Outcome};
 
 const SOCKET_PATH:  &str = "/tmp/rustmud.sock";
 const ACCOUNTS_DIR: &str = "data/accounts";
@@ -87,6 +87,8 @@ enum SessionState {
     NeedNewPassword     { username: String },
     NeedPasswordConfirm { username: String, hash: String },
     CharacterSelect     { account_id: String },
+    DeleteWhich         { account_id: String },
+    DeleteConfirm       { account_id: String, character: CharacterRef },
     /// `draft` is kept when the chosen name was taken during creation, so only
     /// the name has to be chosen again.
     NeedCharName        { account_id: String, draft: Option<Box<Draft>> },
@@ -359,6 +361,8 @@ async fn main() {
                     for (area, stage) in state.tick() {
                         eprintln!("Area {},{}:{} is now {stage:?}.", area.zone.q, area.zone.r, area.area_id);
                     }
+                    // The hour changes and creatures move without any player acting.
+                    send_gmcp(&mut state, &mut writer).await;
                 }
 
                 Some(signal) = signal_rx.recv() => {
@@ -388,6 +392,7 @@ async fn main() {
                 Some(done) = auth_rx.recv() => {
                     on_auth_done(done, &mut state, &mut sessions, &mut writer, &auth_tx).await;
                     auth_tx.forget_gone(&sessions);
+                    send_gmcp(&mut state, &mut writer).await;
                 }
 
                 result = lines.next_line() => {
@@ -410,6 +415,9 @@ async fn main() {
         state.players.clear();
         state.more.clear();
         state.reported_windows.clear();
+        state.gmcp_views.clear();
+        state.gmcp_clients.clear();
+        state.gmcp_out.clear();
         sessions.clear();
         auth_tx.cancel_all();
         auth_tx.ips.lock().unwrap().clear();
@@ -474,6 +482,15 @@ async fn handle_msg(
         GameMsg::WindowSize { client_id, width, height } => {
             state.reported_windows.insert(client_id, (width, height));
         }
+        GameMsg::GmcpReady { client_id } => {
+            state.gmcp_clients.insert(client_id);
+            state.gmcp_views.remove(&client_id);
+        }
+        GameMsg::Gmcp { client_id, message, data } => {
+            if matches!(sessions.get(&client_id), Some(SessionState::Playing { .. })) {
+                state.gmcp_request(client_id, &message, &data);
+            }
+        }
         GameMsg::Disconnect { client_id } => {
             eprintln!("Client {client_id} disconnected");
             match sessions.remove(&client_id) {
@@ -482,11 +499,13 @@ async fn handle_msg(
                 _ => {}
             }
             state.remove_player(client_id);
+            state.gmcp_clients.remove(&client_id);
         }
     }
     auth_tx.forget_gone(sessions);
     state.reported_windows.retain(|id, _| sessions.contains_key(id));
     state.more.retain(|id, _| sessions.contains_key(id));
+    send_gmcp(state, writer).await;
 }
 
 // ---------------------------------------------------------------------------
@@ -503,7 +522,7 @@ async fn dispatch(
     signal_tx:  &tokio::sync::mpsc::Sender<Signal>,
     auth_tx:    &AuthPool,
 ) -> Option<SessionState> {
-    if quits_before_playing(&current, &input) {
+    if quits_before_playing(&current, &input, &state.creation) {
         if let SessionState::Authenticating { ticket } = current {
             auth_tx.cancel(ticket);
         }
@@ -524,6 +543,10 @@ async fn dispatch(
             on_confirm_password(client_id, input, username, hash, auth_tx),
         SessionState::CharacterSelect { account_id } =>
             on_char_select(client_id, input, account_id, state, sessions, writer).await,
+        SessionState::DeleteWhich { account_id } =>
+            on_delete_which(client_id, input, account_id, state, writer).await,
+        SessionState::DeleteConfirm { account_id, character } =>
+            on_delete_confirm(client_id, input, account_id, character, state, writer).await,
         SessionState::NeedCharName { account_id, draft } =>
             on_char_name(client_id, input, account_id, draft, state, writer).await,
         SessionState::Creating { account_id, draft } =>
@@ -807,9 +830,31 @@ async fn on_char_select(
         return Some(SessionState::NeedCharName { account_id, draft: None });
     }
 
+    if lower == "d" {
+        if account.characters.is_empty() {
+            let text = format!("You have no characters to delete.\n{}", char_select_screen(&account, state));
+            send(writer, GatewayMsg::Output { client_id, text }).await;
+            return Some(SessionState::CharacterSelect { account_id });
+        }
+        send(writer, GatewayMsg::Output {
+            client_id,
+            text: "Delete which character? Type its number, or press Enter to go back: ".to_string(),
+        }).await;
+        return Some(SessionState::DeleteWhich { account_id });
+    }
+    if let Some(rest) = lower.strip_prefix("d ") {
+        return on_delete_which(client_id, rest.trim().to_string(), account_id, state, writer).await;
+    }
+
     if let Ok(num) = lower.parse::<usize>() {
         if num >= 1 && num <= account.characters.len() {
             let char_ref = account.characters[num - 1].clone();
+            if !character_belongs_to(Path::new(CHARS_DIR), &char_ref.id, &account_id) {
+                eprintln!("Account '{account_id}' lists '{}', whose character file is missing or not theirs", char_ref.id);
+                let text = format!("That character is not available.\n{}", char_select_screen(&account, state));
+                send(writer, GatewayMsg::Output { client_id, text }).await;
+                return Some(SessionState::CharacterSelect { account_id });
+            }
             match restore_character(client_id, &char_ref.id, state, sessions, writer, false).await {
                 Ok(s) => {
                     send(writer, GatewayMsg::Authenticated {
@@ -830,6 +875,110 @@ async fn on_char_select(
     let text = format!("Invalid choice.\n\n{}", char_select_screen(&account, state));
     send(writer, GatewayMsg::Output { client_id, text }).await;
     Some(SessionState::CharacterSelect { account_id })
+}
+
+/// The character a number on the character list stands for.
+fn character_by_number<'a>(account: &'a AccountFile, input: &str) -> Option<&'a CharacterRef> {
+    let n = input.trim().parse::<usize>().ok()?;
+    account.characters.get(n.checked_sub(1)?)
+}
+
+/// Back to the character list with a note, or to the login if the account is unreadable.
+async fn back_to_select(
+    client_id:  u32,
+    note:       &str,
+    account_id: String,
+    state:      &GameState,
+    writer:     &mut tokio::net::unix::OwnedWriteHalf,
+) -> Option<SessionState> {
+    match load_account(Path::new(ACCOUNTS_DIR), &account_id) {
+        Ok(Some(account)) => {
+            let text = format!("{note}{}", char_select_screen(&account, state));
+            send(writer, GatewayMsg::Output { client_id, text }).await;
+            Some(SessionState::CharacterSelect { account_id })
+        }
+        _ => {
+            send(writer, GatewayMsg::Output { client_id, text: ACCOUNT_UNREADABLE.to_string() }).await;
+            Some(SessionState::NeedUsername)
+        }
+    }
+}
+
+async fn on_delete_which(
+    client_id:  u32,
+    input:      String,
+    account_id: String,
+    state:      &GameState,
+    writer:     &mut tokio::net::unix::OwnedWriteHalf,
+) -> Option<SessionState> {
+    let account = load_account(Path::new(ACCOUNTS_DIR), &account_id).ok().flatten();
+    let Some(character) = account.as_ref().and_then(|a| character_by_number(a, &input)).cloned() else {
+        let note = if input.trim().is_empty() { "" } else { "Invalid choice.\n" };
+        return back_to_select(client_id, note, account_id, state, writer).await;
+    };
+    send(writer, GatewayMsg::Output {
+        client_id,
+        text: format!(
+            "{{R}}Delete {name} permanently?{{/}}\n\
+             {name}, everything they carry and every item bound to them will be destroyed.\n\
+             {{R}}This cannot be undone.{{/}} The name {name} will become available to other players.\n\
+             Type {{W}}{name}{{/}} to confirm, or anything else to keep them: ",
+            name = character.name,
+        ),
+    }).await;
+    Some(SessionState::DeleteConfirm { account_id, character })
+}
+
+async fn on_delete_confirm(
+    client_id:  u32,
+    input:      String,
+    account_id: String,
+    character:  CharacterRef,
+    state:      &mut GameState,
+    writer:     &mut tokio::net::unix::OwnedWriteHalf,
+) -> Option<SessionState> {
+    if let Some(note) = delete_refusal(&input, &character, state) {
+        return back_to_select(client_id, &note, account_id, state, writer).await;
+    }
+    let deleted = delete_character(
+        Path::new(ACCOUNTS_DIR), Path::new(CHARS_DIR), Path::new(PLAYERS_DIR), &account_id, &character.id,
+    );
+    if let Err(e) = deleted {
+        eprintln!("Could not delete character '{}': {e}", character.id);
+        let note = if e.kind() == std::io::ErrorKind::PermissionDenied {
+            "That character is not available.\n"
+        } else {
+            "The character could not be deleted. Please contact an admin.\n"
+        };
+        return back_to_select(client_id, note, account_id, state, writer).await;
+    }
+    let destroyed = purge_bound(&character.id, state);
+    eprintln!("Character '{}' deleted by account '{account_id}'; {destroyed} bound item(s) destroyed", character.id);
+    let note = format!("{} has been deleted.\n", character.name);
+    back_to_select(client_id, &note, account_id, state, writer).await
+}
+
+/// Why a confirmed delete must not go ahead, if it must not.
+fn delete_refusal(input: &str, character: &CharacterRef, state: &GameState) -> Option<String> {
+    if input.trim().to_lowercase() != character.name.to_lowercase() {
+        return Some("Not deleted.\n".to_string());
+    }
+    // Deleting the files under a live session would let its next save bring them back.
+    if state.client_for_character(&character.id).is_some() {
+        return Some(format!("{} is logged in on another connection. Quit that session first.\n", character.name));
+    }
+    None
+}
+
+/// Destroys every item bound to `owner`, online and in saved characters. Run on
+/// delete, and again when a new character takes the id: a new character owns
+/// nothing yet, so this also catches items a crash or a failed write left behind.
+fn purge_bound(owner: &str, state: &mut GameState) -> usize {
+    let purge = remove_bound_from_saves(Path::new(PLAYERS_DIR), owner);
+    for file in &purge.failed {
+        eprintln!("Could not check {file} for items bound to '{owner}'");
+    }
+    state.remove_bound(owner) + purge.removed
 }
 
 async fn on_char_name(
@@ -920,6 +1069,10 @@ async fn finish_character(
             eprintln!("Moved leftover player file for new character '{char_id}' to {}", p.display());
         },
         Err(e) => eprintln!("Could not move leftover player files for '{char_id}': {e}"),
+    }
+    let leftover = purge_bound(&char_id, state);
+    if leftover > 0 {
+        eprintln!("Destroyed {leftover} leftover item(s) bound to an earlier '{char_id}'");
     }
 
     write_character(Path::new(CHARS_DIR), &CharacterFile {
@@ -1203,7 +1356,11 @@ fn char_select_screen(account: &AccountFile, state: &GameState) -> String {
             out.push_str(&format!("  {}. {} — {}\n", i + 1, cr.name, location_name));
         }
     }
-    out.push_str("\n  N. New character\n\nChoose: ");
+    out.push_str("\n  N. New character\n");
+    if !account.characters.is_empty() {
+        out.push_str("  D. Delete a character\n");
+    }
+    out.push_str("\nChoose: ");
     out
 }
 
@@ -1499,8 +1656,8 @@ fn home_loc_for(character_id: &str) -> PlayerLocation {
 /// a password (8 characters minimum). It is left alone while playing (the
 /// game's own `quit` runs) and while the player writes about an item, where
 /// it may be part of what they wrote.
-fn quits_before_playing(current: &SessionState, input: &str) -> bool {
-    let writing = matches!(current, SessionState::Creating { draft, .. } if matches!(draft.step, Step::Describe(_)));
+fn quits_before_playing(current: &SessionState, input: &str, cfg: &CreationConfig) -> bool {
+    let writing = matches!(current, SessionState::Creating { draft, .. } if draft.is_writing(cfg));
     input.trim().eq_ignore_ascii_case("quit") && !writing && !matches!(current, SessionState::Playing { .. })
 }
 
@@ -1536,6 +1693,13 @@ async fn send(writer: &mut tokio::net::unix::OwnedWriteHalf, msg: GatewayMsg) {
     let _ = writer.write_all(line.as_bytes()).await;
 }
 
+/// Sends every GMCP message due; the gateway drops those a client did not ask for.
+async fn send_gmcp(state: &mut GameState, writer: &mut tokio::net::unix::OwnedWriteHalf) {
+    for (client_id, message, data) in state.take_gmcp() {
+        send(writer, GatewayMsg::Gmcp { client_id, message, data }).await;
+    }
+}
+
 /// Delivers any messages a command queued for players other than the actor
 /// (comms channels, room broadcasts) and clears the queue.
 async fn send_outbox(state: &mut GameState, writer: &mut tokio::net::unix::OwnedWriteHalf) {
@@ -1547,6 +1711,7 @@ async fn send_outbox(state: &mut GameState, writer: &mut tokio::net::unix::Owned
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustmud::creation::Step;
 
     #[test]
     fn quit_leaves_from_any_login_prompt() {
@@ -1556,8 +1721,8 @@ mod tests {
             SessionState::CharacterSelect { account_id: "a".into() },
             SessionState::Creating { account_id: "a".into(), draft: Box::new(Draft::new("Ann")) },
         ] {
-            assert!(quits_before_playing(&state, " QUIT "));
-            assert!(!quits_before_playing(&state, "quitter"));
+            assert!(quits_before_playing(&state, " QUIT ", &CreationConfig::default()));
+            assert!(!quits_before_playing(&state, "quitter", &CreationConfig::default()));
         }
     }
 
@@ -1566,7 +1731,29 @@ mod tests {
         let mut draft = Draft::new("Ann");
         draft.step = Step::Describe(0);
         let writing = SessionState::Creating { account_id: "a".into(), draft: Box::new(draft) };
-        assert!(!quits_before_playing(&writing, "quit"));
+        assert!(!quits_before_playing(&writing, "quit", &CreationConfig::default()));
+    }
+
+    fn account_with(names: &[&str]) -> AccountFile {
+        let mut a: AccountFile = serde_json::from_str(r#"{"username":"a","password_hash":"x"}"#).unwrap();
+        a.characters = names.iter().map(|n| CharacterRef { id: n.to_lowercase(), name: n.to_string() }).collect();
+        a
+    }
+
+    #[test]
+    fn delete_picks_the_character_by_its_list_number() {
+        let account = account_with(&["Ann", "Bo"]);
+        assert_eq!(character_by_number(&account, " 2 ").map(|c| c.id.as_str()), Some("bo"));
+        for bad in ["0", "3", "", "x", "-1"] {
+            assert!(character_by_number(&account, bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn delete_is_offered_only_when_there_is_a_character() {
+        let state = state_with_player();
+        assert!(char_select_screen(&account_with(&["Ann"]), &state).contains("D. Delete a character"));
+        assert!(!char_select_screen(&account_with(&[]), &state).contains("Delete"));
     }
 
     #[test]
@@ -1590,7 +1777,7 @@ mod tests {
         let playing = SessionState::Playing {
             account_id: "a".into(), character_id: "c".into(), permissions: HashSet::new(),
         };
-        assert!(!quits_before_playing(&playing, "quit"));
+        assert!(!quits_before_playing(&playing, "quit", &CreationConfig::default()));
     }
 
     fn state_with_player() -> GameState {
@@ -1601,6 +1788,25 @@ mod tests {
         let mut state = GameState::new(world);
         state.add_player(1, "p", "P", PlayerLocation::area(HexCoord::new(0, 0), 1));
         state
+    }
+
+    fn cora() -> CharacterRef {
+        CharacterRef { id: "c".into(), name: "Åsa".into() }
+    }
+
+    #[test]
+    fn a_delete_needs_the_exact_name() {
+        let state = state_with_player();
+        assert_eq!(delete_refusal("Asa", &cora(), &state).as_deref(), Some("Not deleted.\n"));
+        assert_eq!(delete_refusal(" åSA ", &cora(), &state), None, "case is ignored, letters beyond ASCII too");
+    }
+
+    #[test]
+    fn a_character_logged_in_elsewhere_is_not_deleted() {
+        let mut state = state_with_player();
+        state.add_player(2, "c", "Åsa", PlayerLocation::area(HexCoord::new(0, 0), 1));
+        let note = delete_refusal("Åsa", &cora(), &state).unwrap();
+        assert!(note.contains("Åsa is logged in on another connection"), "{note}");
     }
 
     #[test]

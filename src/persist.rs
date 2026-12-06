@@ -196,6 +196,12 @@ pub fn write_character(chars_dir: &Path, character: &CharacterFile) -> io::Resul
     write_atomic(&path, &serde_json::to_string_pretty(character)?)
 }
 
+/// Whether the character file says it belongs to this account. An account's list
+/// is only a pointer; the character file is the owner of record.
+pub fn character_belongs_to(chars_dir: &Path, id: &str, account_id: &str) -> bool {
+    load_character(chars_dir, id).is_some_and(|c| c.account_id == account_id)
+}
+
 pub fn character_name_taken(chars_dir: &Path, id: &str) -> bool {
     chars_dir.join(format!("{id}.json")).exists()
 }
@@ -357,6 +363,80 @@ pub fn retire_player_files(players_dir: &Path, id: &str) -> io::Result<Vec<std::
         }
     }
     Ok(moved)
+}
+
+/// Deletes a character for good: drops it from its account, then removes its
+/// files. The account is updated first, so a failure can never leave it listing
+/// a name that someone else may then take. The character file goes last, so if
+/// a removal fails the name stays taken rather than half-free.
+pub fn delete_character(accounts_dir: &Path, chars_dir: &Path, players_dir: &Path, account_id: &str, id: &str)
+    -> io::Result<()>
+{
+    let mut account = load_account(accounts_dir, account_id)?
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no account '{account_id}'")))?;
+    if !account.characters.iter().any(|c| c.id == id) {
+        return Err(io::Error::new(io::ErrorKind::NotFound, format!("'{id}' is not on account '{account_id}'")));
+    }
+    if !character_belongs_to(chars_dir, id, account_id) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied,
+            format!("'{id}' is listed on account '{account_id}' but its character file is missing or not theirs")));
+    }
+    account.characters.retain(|c| c.id != id);
+    write_account(accounts_dir, &account)?;
+    let player = player_path(players_dir, id);
+    for path in [backup_path(&player), player, chars_dir.join(format!("{id}.json"))] {
+        match fs::remove_file(&path) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// What `remove_bound_from_saves` did: items removed from the players' records
+/// (backups are cleaned too but not counted twice), and every file it could
+/// not read or rewrite.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct BoundPurge {
+    pub removed: usize,
+    pub failed:  Vec<String>,
+}
+
+/// Removes items bound to `owner` from every saved character, so a bound item
+/// left in someone else's bag does not outlive its owner. Each record and each
+/// backup is cleaned on its own content, so a backup stays the previous version.
+/// A file that doesn't parse is left untouched for the load path to quarantine,
+/// and one failure never stops the rest.
+pub fn remove_bound_from_saves(players_dir: &Path, owner: &str) -> BoundPurge {
+    use crate::world::object::remove_bound;
+    let mut purge = BoundPurge::default();
+    let Ok(entries) = fs::read_dir(players_dir) else { return purge };
+    let mut paths: Vec<_> = entries.flatten().map(|e| e.path())
+        .filter(|p| p.to_str().is_some_and(|s| s.ends_with(".json") || s.ends_with(".json.bak")))
+        .collect();
+    paths.sort();
+    for path in paths {
+        let parsed = fs::read_to_string(&path).ok()
+            .and_then(|text| serde_json::from_str::<CharacterSave>(&text).ok());
+        let Some(mut save) = parsed else {
+            purge.failed.push(path.display().to_string());
+            continue;
+        };
+        let removed = remove_bound(&mut save.inventory, owner)
+            + remove_bound(&mut save.locker, owner)
+            + save.equipment.remove_bound(owner);
+        if removed == 0 {
+            continue;
+        }
+        let written = serde_json::to_string_pretty(&save).map_err(io::Error::from)
+            .and_then(|text| write_atomic(&path, &text));
+        match written {
+            Err(_) => purge.failed.push(path.display().to_string()),
+            Ok(()) if path.extension().is_some_and(|e| e == "json") => purge.removed += removed,
+            Ok(()) => {}
+        }
+    }
+    purge
 }
 
 pub fn load_all_player_saves(players_dir: &Path) -> (Vec<(String, CharacterSave)>, Vec<String>) {
@@ -623,6 +703,113 @@ mod tests {
         assert_eq!(back.profession.as_deref(), Some("medical"));
         let old: CharacterFile = serde_json::from_str(r#"{"id":"bo","account_id":"a","name":"Bo"}"#).unwrap();
         assert!(old.profession.is_none());
+    }
+
+    struct DeleteDirs { root: std::path::PathBuf, accounts: std::path::PathBuf, chars: std::path::PathBuf,
+                        players: std::path::PathBuf }
+
+    /// Account "acct" owning character "ann", with a saved player file and its backup.
+    fn delete_dirs(name: &str) -> DeleteDirs {
+        let root = scratch_dir(name);
+        let d = DeleteDirs { accounts: root.join("a"), chars: root.join("c"), players: root.join("p"), root };
+        for dir in [&d.accounts, &d.chars, &d.players] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        let mut account: AccountFile = serde_json::from_str(r#"{"username":"acct","password_hash":"x"}"#).unwrap();
+        account.characters = vec![CharacterRef { id: "ann".into(), name: "Ann".into() }];
+        write_account(&d.accounts, &account).unwrap();
+        fs::write(d.chars.join("ann.json"), r#"{"id":"ann","account_id":"acct","name":"Ann"}"#).unwrap();
+        write_player_save(&d.players, "ann", &sample_player(1)).unwrap();
+        write_player_save(&d.players, "ann", &sample_player(2)).unwrap();
+        d
+    }
+
+    fn delete(d: &DeleteDirs, account: &str) -> io::Result<()> {
+        delete_character(&d.accounts, &d.chars, &d.players, account, "ann")
+    }
+
+    #[test]
+    fn deleting_a_character_removes_every_file_and_frees_the_name() {
+        let d = delete_dirs("delete");
+        assert!(d.players.join("ann.json.bak").exists());
+        delete(&d, "acct").unwrap();
+        assert!(load_account(&d.accounts, "acct").unwrap().unwrap().characters.is_empty());
+        for f in [d.chars.join("ann.json"), d.players.join("ann.json"), d.players.join("ann.json.bak")] {
+            assert!(!f.exists(), "{}", f.display());
+        }
+        assert!(!character_name_taken(&d.chars, "ann"));
+        fs::remove_dir_all(&d.root).unwrap();
+    }
+
+    #[test]
+    fn only_the_owning_account_can_delete_a_character() {
+        let d = delete_dirs("delete_owner");
+        let other: AccountFile = serde_json::from_str(r#"{"username":"other","password_hash":"x"}"#).unwrap();
+        write_account(&d.accounts, &other).unwrap();
+        assert!(delete(&d, "other").is_err());
+        assert!(d.chars.join("ann.json").exists(), "nothing removed");
+        fs::remove_dir_all(&d.root).unwrap();
+    }
+
+    #[test]
+    fn a_stale_list_entry_cannot_delete_another_accounts_character() {
+        let d = delete_dirs("delete_stale");
+        fs::write(d.chars.join("ann.json"), r#"{"id":"ann","account_id":"other","name":"Ann"}"#).unwrap();
+        let err = delete(&d, "acct").unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert!(d.chars.join("ann.json").exists() && d.players.join("ann.json").exists(),
+            "the other account's character is untouched");
+        assert_eq!(load_account(&d.accounts, "acct").unwrap().unwrap().characters.len(), 1, "the list is left as it was");
+        fs::remove_dir_all(&d.root).unwrap();
+    }
+
+    #[test]
+    fn an_account_that_cannot_be_written_leaves_the_character_alone() {
+        let d = delete_dirs("delete_unwritable");
+        // A directory where the temporary account file would go makes the write fail.
+        fs::create_dir_all(d.accounts.join("acct.json.tmp")).unwrap();
+        assert!(delete(&d, "acct").is_err());
+        assert!(d.chars.join("ann.json").exists() && d.players.join("ann.json").exists(),
+            "the files stay when the account was not updated");
+        fs::remove_dir_all(&d.root).unwrap();
+    }
+
+    #[test]
+    fn bound_items_are_removed_from_every_save_and_its_backup() {
+        let d = delete_dirs("delete_bound");
+        let bound = |owner: &str| { let mut o = make_obj("charm"); o.bound_to = Some(owner.into()); o };
+        let mut bag = make_obj("bag");
+        bag.contents = vec![bound("ann"), make_obj("pebble")];
+        let mut save = sample_player(1);
+        save.inventory = vec![bag, bound("ann"), bound("bob")];
+        save.locker = vec![bound("ann")];
+        save.equipment.body = Some(bound("ann"));
+        write_player_save(&d.players, "bob", &save).unwrap();
+        save.health = 12;
+        write_player_save(&d.players, "bob", &save).unwrap();
+        fs::write(d.players.join("carol.json"), "{ damaged").unwrap();
+        let purge = remove_bound_from_saves(&d.players, "ann");
+        assert_eq!(purge.removed, 4, "the backup's copies are not counted again");
+        assert_eq!(purge.failed, vec![d.players.join("carol.json").display().to_string()]);
+        assert_eq!(fs::read_to_string(d.players.join("carol.json")).unwrap(), "{ damaged", "a damaged file is left alone");
+        for (file, health) in [("bob.json", 12), ("bob.json.bak", 40)] {
+            let kept: CharacterSave = serde_json::from_str(&fs::read_to_string(d.players.join(file)).unwrap()).unwrap();
+            assert_eq!(kept.health, health, "{file}: the backup stays the previous version");
+            assert_eq!(kept.inventory.len(), 2, "{file}: the bag and Bob's own bound item stay");
+            assert_eq!(kept.inventory[0].contents.len(), 1, "{file}: the bag keeps its pebble");
+            assert!(kept.locker.is_empty() && kept.equipment.body.is_none(), "{file}");
+        }
+        assert_eq!(remove_bound_from_saves(&d.players, "ann").removed, 0, "nothing left");
+        fs::remove_dir_all(&d.root).unwrap();
+    }
+
+    #[test]
+    fn a_character_belongs_to_the_account_its_file_names() {
+        let d = delete_dirs("belongs");
+        assert!(character_belongs_to(&d.chars, "ann", "acct"));
+        assert!(!character_belongs_to(&d.chars, "ann", "other"));
+        assert!(!character_belongs_to(&d.chars, "bob", "acct"), "no file, no ownership");
+        fs::remove_dir_all(&d.root).unwrap();
     }
 
     #[test]

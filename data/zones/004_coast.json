@@ -7,7 +7,7 @@
     {
       "id": 1,
       "name": "Coastal Scrubland — Edge",
-      "description": "The terrain just outside Firstfall's East Gate — low alien vegetation with textures that don't match anything in Earth botany, growing in the narrow band where impact debris meets native coastal soil. The colors shift subtly with the light. Something in the undergrowth moves with more coordination than individual animals should show. Firstfall's East Gate is to the west. The coast lies further east.",
+      "description": "Just outside Firstfall's East Gate, low alien vegetation grows in the narrow band where impact debris meets native coastal soil. Its textures match nothing in Earth botany. The colors shift subtly with the light. Something in the undergrowth moves with more coordination than individual animals should show. Firstfall's East Gate is to the west. The coast lies further east.",
       "fixtures": [
         {
           "id": "east_gate",
@@ -17,7 +17,7 @@
             "default": "Firstfall's East Gate is visible to the west, set into the perimeter wall."
           },
           "look": "A reinforced door in the settlement perimeter wall. A duty log is mounted beside the exterior frame.",
-          "examine": "The duty log shows who came through and when. Recent entries are sparse. The last outbound runner is logged two days ago — no return entry.",
+          "examine": "The duty log shows who came through and when. Recent entries are sparse. The last outbound runner is logged two days ago, with no return entry.",
           "permanence": "permanent",
           "connects_to_room": 37,
           "direction": "west"

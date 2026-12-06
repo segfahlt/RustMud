@@ -230,10 +230,27 @@ impl World {
             for (dir, dest) in &room.exits {
                 match dest {
                     ExitDestination::Room { room_id: target_id } => {
-                        if self.get_room(*target_id).is_none() {
+                        let Some(target) = self.get_room(*target_id) else {
                             errors.push(format!(
                                 "Room {} exit {:?}: points to missing room {}",
                                 room_id, dir, target_id
+                            ));
+                            continue;
+                        };
+                        // A way back by any other direction walks players in circles.
+                        // No way back at all is allowed: a deliberate one-way drop.
+                        let leads_back = |d: &Direction| matches!(target.exits.get(d),
+                            Some(ExitDestination::Room { room_id: back }) if back == room_id);
+                        let mut back_dirs: Vec<String> = target.exits.keys()
+                            .filter(|d| leads_back(d))
+                            .map(|d| d.to_string())
+                            .collect();
+                        if !back_dirs.is_empty() && !leads_back(&dir.opposite()) {
+                            back_dirs.sort();
+                            errors.push(format!(
+                                "Room {} '{}' leads {} to room {} '{}', which leads back {} instead of {}",
+                                room_id, room.name, dir, target_id, target.name,
+                                back_dirs.join("/"), dir.opposite()
                             ));
                         }
                     }
@@ -272,6 +289,14 @@ impl World {
             .filter(|t| t.is_personal() && t.is_container())
             .map(|t| t.id.as_str())
             .collect();
+        let mut lidless: Vec<&str> = self.object_registry.values()
+            .filter(|t| t.is_closeable() && !t.is_container())
+            .map(|t| t.id.as_str())
+            .collect();
+        lidless.sort();
+        for id in lidless {
+            errors.push(format!("Template '{id}' is CLOSEABLE but not a container (it has no capacity)"));
+        }
         if personal.len() > 1 {
             personal.sort();
             errors.push(format!("Only one personal container template is supported; found {}", personal.join(", ")));
@@ -393,6 +418,61 @@ mod tests {
         }
         let errors = world.validate();
         assert!(errors.iter().any(|e| e.contains("footlocker, locker")), "{errors:?}");
+    }
+
+    #[test]
+    fn validate_refuses_closeable_non_containers() {
+        let mut world = make_world();
+        let t: ObjectTemplate = serde_json::from_str(r#"{"id":"rock","names":["rock"],"short":"","room_look":"",
+            "description":"","category":"tool","flags":["CLOSEABLE"]}"#).unwrap();
+        world.object_registry.insert("rock".into(), t);
+        assert!(world.validate().iter().any(|e| e.contains("'rock' is CLOSEABLE but not a container")));
+    }
+
+    fn room(id: u32, name: &str, exits: &[(Direction, u32)]) -> Room {
+        Room {
+            id,
+            name:                name.to_string(),
+            description:         String::new(),
+            breadcrumb_zone:     String::new(),
+            breadcrumb_building: String::new(),
+            exits:               exits.iter().map(|&(d, r)| (d, ExitDestination::Room { room_id: r })).collect(),
+            objects:             vec![],
+            mob_spawns:          vec![],
+        }
+    }
+
+    fn exit_errors(world: &World) -> Vec<String> {
+        world.validate().into_iter().filter(|e| e.contains("leads back")).collect()
+    }
+
+    #[test]
+    fn validate_refuses_an_exit_that_comes_back_another_way() {
+        let mut world = make_world();
+        world.add_room(room(1, "Bay", &[(Direction::East, 2)]));
+        world.add_room(room(2, "Corridor", &[(Direction::North, 1)]));
+        let errors = exit_errors(&world);
+        assert!(errors.contains(&"Room 1 'Bay' leads east to room 2 'Corridor', which leads back north instead of west".to_string()),
+            "{errors:?}");
+        assert_eq!(errors.len(), 2, "both ends are reported: {errors:?}");
+    }
+
+    #[test]
+    fn validate_accepts_matching_pairs_and_one_way_drops() {
+        let mut world = make_world();
+        world.add_room(room(1, "Bay", &[(Direction::East, 2), (Direction::Down, 3)]));
+        world.add_room(room(2, "Corridor", &[(Direction::West, 1)]));
+        world.add_room(room(3, "Pit", &[]));
+        assert!(exit_errors(&world).is_empty(), "{:?}", exit_errors(&world));
+    }
+
+    #[test]
+    fn every_direction_has_its_opposite() {
+        for d in ["north", "south", "east", "west", "up", "down", "northeast", "northwest", "southeast", "southwest"] {
+            let dir: Direction = d.parse().unwrap();
+            assert_eq!(dir.opposite().opposite(), dir);
+            assert_ne!(dir.opposite(), dir);
+        }
     }
 
     #[test]

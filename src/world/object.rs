@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -127,6 +127,7 @@ pub enum ObjectFlag {
     Hidden,           // not visible in room_look without searching
     Quest,            // marks a key story item
     Personal,         // a fixture container whose contents belong to each character separately
+    Closeable,        // a container that opens and closes; it starts closed
 }
 
 // ---------------------------------------------------------------------------
@@ -325,6 +326,10 @@ impl ObjectTemplate {
             || matches!(self.category, ObjectCategory::Quest)
     }
 
+    pub fn is_closeable(&self) -> bool {
+        self.flags.contains(&ObjectFlag::Closeable)
+    }
+
     pub fn is_personal(&self) -> bool {
         self.flags.contains(&ObjectFlag::Personal)
     }
@@ -362,9 +367,25 @@ pub struct ObjectInstance {
     /// Set when a Bonded item is first picked up. Only this character_id may use or carry it.
     #[serde(default)]
     pub bound_to:    Option<String>,
+    /// Facts about this one item that later systems read, such as the
+    /// `field` of a knowledge chip chosen at character creation.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub properties:  BTreeMap<String, String>,
 }
 
 fn default_quantity() -> u32 { 1 }
+
+/// Removes every item bound to `owner` from `objects`, including items inside
+/// containers at any depth. Returns how many were removed.
+pub fn remove_bound(objects: &mut Vec<ObjectInstance>, owner: &str) -> usize {
+    let before = objects.len();
+    objects.retain(|o| o.bound_to.as_deref() != Some(owner));
+    let mut removed = before - objects.len();
+    for obj in objects.iter_mut() {
+        removed += remove_bound(&mut obj.contents, owner);
+    }
+    removed
+}
 
 impl ObjectInstance {
     pub fn new(template_id: impl Into<String>) -> Self {
@@ -378,6 +399,7 @@ impl ObjectInstance {
             quantity:    1,
             contents:    vec![],
             bound_to:    None,
+            properties:  BTreeMap::new(),
         }
     }
 

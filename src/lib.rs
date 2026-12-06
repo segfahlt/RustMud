@@ -4,6 +4,7 @@ pub mod commands;
 pub mod creation;
 pub mod faction;
 pub mod game;
+pub mod gmcp;
 pub mod login_guard;
 pub mod mob;
 pub mod pager;

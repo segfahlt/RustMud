@@ -18,8 +18,23 @@ const DONT: u8 = 254;
 pub const NAWS: u8 = 31;
 /// Sent by the gateway on connect: asks the client to report its window size.
 pub const DO_NAWS: [u8; 3] = [IAC, DO, NAWS];
+/// Generic MUD Communication Protocol: JSON messages beside the text, read by
+/// client mappers and status panes.
+pub const GMCP: u8 = 201;
+/// Sent by the gateway on connect: offers GMCP; a client that wants it answers DO.
+pub const WILL_GMCP: [u8; 3] = [IAC, WILL, GMCP];
 /// A subnegotiation longer than this is not one we read; its bytes are dropped.
 const MAX_SUB: usize = 64;
+/// GMCP messages from clients are short (hello, supported packages); longer ones are dropped.
+const MAX_GMCP_SUB: usize = 4096;
+
+/// What a client said about GMCP, in the order it said it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GmcpIn {
+    /// The client agreed to (true) or refused or ended (false) GMCP.
+    Enabled(bool),
+    Message { name: String, data: String },
+}
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -34,9 +49,13 @@ enum State {
 #[derive(Debug, Default)]
 pub struct LineDecoder {
     state:  State,
+    verb:   u8,
     line:   Vec<u8>,
     sub:    Vec<u8>,
+    /// Set when a subnegotiation outgrew its limit, so its truncated bytes are not read.
+    sub_overflow: bool,
     window: Option<(u16, u16)>,
+    gmcp:   Vec<GmcpIn>,
 }
 
 impl LineDecoder {
@@ -60,12 +79,21 @@ impl LineDecoder {
                 },
                 State::Iac => {
                     self.state = match b {
-                        WILL | WONT | DO | DONT => State::Option,
-                        SB  => { self.sub.clear(); State::Sub }
+                        WILL | WONT | DO | DONT => { self.verb = b; State::Option }
+                        SB  => { self.sub.clear(); self.sub_overflow = false; State::Sub }
                         _   => State::Data,
                     };
                 }
-                State::Option => self.state = State::Data,
+                State::Option => {
+                    if b == GMCP {
+                        match self.verb {
+                            DO   => self.gmcp.push(GmcpIn::Enabled(true)),
+                            DONT => self.gmcp.push(GmcpIn::Enabled(false)),
+                            _    => {}
+                        }
+                    }
+                    self.state = State::Data;
+                }
                 State::Sub    => if b == IAC { self.state = State::SubIac } else { self.push_sub(b) },
                 State::SubIac => match b {
                     SE  => { self.end_sub(); self.state = State::Data }
@@ -82,15 +110,32 @@ impl LineDecoder {
         self.window.take()
     }
 
+    /// GMCP events since the last call.
+    pub fn take_gmcp(&mut self) -> Vec<GmcpIn> {
+        std::mem::take(&mut self.gmcp)
+    }
+
     fn push_sub(&mut self, b: u8) {
-        if self.sub.len() < MAX_SUB {
+        let limit = if self.sub.first() == Some(&GMCP) { MAX_GMCP_SUB } else { MAX_SUB };
+        if self.sub.len() < limit {
             self.sub.push(b);
+        } else {
+            self.sub_overflow = true;
         }
     }
 
     fn end_sub(&mut self) {
         if let [NAWS, w1, w2, h1, h2] = self.sub[..] {
             self.window = Some((u16::from_be_bytes([w1, w2]), u16::from_be_bytes([h1, h2])));
+        }
+        if let [GMCP, payload @ ..] = &self.sub[..]
+            && !self.sub_overflow
+        {
+            let text = String::from_utf8_lossy(payload);
+            let (name, data) = text.split_once(' ').unwrap_or((&text, ""));
+            if !name.is_empty() {
+                self.gmcp.push(GmcpIn::Message { name: name.to_string(), data: data.trim().to_string() });
+            }
         }
         self.sub.clear();
     }
@@ -127,9 +172,223 @@ impl LineDecoder {
     }
 }
 
+/// Frames one GMCP message for the wire: `IAC SB GMCP <name> <data> IAC SE`,
+/// with no space when there is no data. No IAC escaping is needed: byte 255
+/// never occurs in UTF-8 text.
+pub fn gmcp_frame(name: &str, data: &str) -> Vec<u8> {
+    let gap: &[u8] = if data.is_empty() { b"" } else { b" " };
+    [&[IAC, SB, GMCP][..], name.as_bytes(), gap, data.as_bytes(), &[IAC, SE][..]].concat()
+}
+
+/// What the gateway does with a GMCP message from a client.
+#[derive(Debug, PartialEq, Eq)]
+pub enum GmcpRoute {
+    /// Negotiation the gateway keeps for itself (`Core.Supports.*`, `Core.KeepAlive`).
+    Gateway,
+    /// `Core.Hello`: identifies the client; logged.
+    Hello,
+    /// `Core.Ping`: answered straight away.
+    Ping,
+    /// Everything else is a request for the game.
+    Game,
+}
+
+pub fn gmcp_route(name: &str) -> GmcpRoute {
+    let name = name.to_ascii_lowercase();
+    match name.as_str() {
+        "core.hello" => GmcpRoute::Hello,
+        "core.ping"  => GmcpRoute::Ping,
+        n if n.starts_with("core.") => GmcpRoute::Gateway,
+        _            => GmcpRoute::Game,
+    }
+}
+
+/// The GMCP packages a client asked for (`Core.Supports.*`). Each entry is a
+/// lowercase package name such as "room" or "char.vitals"; supporting a package
+/// covers its messages ("room" covers "Room.Info").
+#[derive(Debug, Default, Clone)]
+pub struct GmcpSupport {
+    pub enabled: bool,
+    packages:    std::collections::BTreeSet<String>,
+}
+
+/// A client listing more packages than this is not a real client.
+const MAX_GMCP_PACKAGES: usize = 64;
+
+impl GmcpSupport {
+    /// Applies one client event. Returns true when the client may now receive
+    /// messages it could not before, so the game should send current state again.
+    pub fn apply(&mut self, event: &GmcpIn) -> bool {
+        match event {
+            GmcpIn::Enabled(on) => {
+                let gained = *on && !self.enabled;
+                self.enabled = *on;
+                if !on {
+                    self.packages.clear();
+                }
+                gained && !self.packages.is_empty()
+            }
+            GmcpIn::Message { name, data } => {
+                let action = name.to_ascii_lowercase();
+                let action = action.as_str();
+                if !matches!(action, "core.supports.set" | "core.supports.add" | "core.supports.remove") {
+                    return false;
+                }
+                let Ok(list) = serde_json::from_str::<Vec<String>>(data) else { return false };
+                let had = self.packages.clone();
+                if action == "core.supports.set" {
+                    self.packages.clear();
+                }
+                for entry in list.iter().take(MAX_GMCP_PACKAGES) {
+                    let package = entry.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
+                    if package.is_empty() {
+                        continue;
+                    }
+                    if action == "core.supports.remove" {
+                        self.packages.remove(&package);
+                    } else if self.packages.len() < MAX_GMCP_PACKAGES {
+                        self.packages.insert(package);
+                    }
+                }
+                self.enabled && self.packages.iter().any(|p| !had.contains(p))
+            }
+        }
+    }
+
+    /// Whether the client asked for anything beyond the always-on `Core`.
+    pub fn is_active(&self) -> bool {
+        self.enabled && !self.packages.is_empty()
+    }
+
+    /// Whether a message such as "Room.Info" may go to this client.
+    pub fn allows(&self, message: &str) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        let message = message.to_ascii_lowercase();
+        if message.starts_with("core.") {
+            return true;
+        }
+        let mut prefix = message.as_str();
+        loop {
+            if self.packages.contains(prefix) {
+                return true;
+            }
+            match prefix.rfind('.') {
+                Some(i) => prefix = &prefix[..i],
+                None    => return false,
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn gmcp_sub(text: &str) -> Vec<u8> {
+        [&[IAC, SB, GMCP][..], text.as_bytes(), &[IAC, SE][..]].concat()
+    }
+
+    #[test]
+    fn reads_gmcp_agreement_and_messages() {
+        let mut d = LineDecoder::new();
+        let mut input = vec![IAC, DO, GMCP];
+        input.extend(gmcp_sub(r#"Core.Hello {"client":"smudgy","version":"0.5.8"}"#));
+        input.extend(gmcp_sub(r#"Core.Supports.Set ["Char 1","Room 1"]"#));
+        input.extend(b"look\n");
+        assert_eq!(d.feed(&input), vec!["look"], "GMCP never reaches the game as text");
+        assert_eq!(d.take_gmcp(), vec![
+            GmcpIn::Enabled(true),
+            GmcpIn::Message { name: "Core.Hello".into(), data: r#"{"client":"smudgy","version":"0.5.8"}"#.into() },
+            GmcpIn::Message { name: "Core.Supports.Set".into(), data: r#"["Char 1","Room 1"]"#.into() },
+        ]);
+        assert!(d.take_gmcp().is_empty(), "reported once");
+    }
+
+    #[test]
+    fn a_refusal_and_other_options_are_told_apart() {
+        let mut d = LineDecoder::new();
+        d.feed(&[IAC, DONT, GMCP, IAC, DO, NAWS, IAC, WILL, GMCP]);
+        assert_eq!(d.take_gmcp(), vec![GmcpIn::Enabled(false)]);
+    }
+
+    #[test]
+    fn an_oversized_gmcp_message_is_dropped_whole() {
+        let mut d = LineDecoder::new();
+        let big = format!("Core.Supports.Set [\"{}\"]", "x".repeat(MAX_GMCP_SUB));
+        d.feed(&gmcp_sub(&big));
+        assert!(d.take_gmcp().is_empty());
+        d.feed(&gmcp_sub("Core.Ping"));
+        assert_eq!(d.take_gmcp(), vec![GmcpIn::Message { name: "Core.Ping".into(), data: String::new() }]);
+    }
+
+    #[test]
+    fn gmcp_frame_wraps_name_and_data() {
+        assert_eq!(gmcp_frame("Room.WrongDir", "\"north\""), gmcp_sub("Room.WrongDir \"north\""));
+        assert_eq!(gmcp_frame("Core.Ping", ""), gmcp_sub("Core.Ping"), "no trailing space without data");
+    }
+
+    #[test]
+    fn support_is_active_only_with_packages_beyond_core() {
+        let mut g = GmcpSupport::default();
+        g.apply(&GmcpIn::Enabled(true));
+        assert!(!g.is_active());
+        g.apply(&GmcpIn::Message { name: "Core.Supports.Set".into(), data: r#"["Room 1"]"#.into() });
+        assert!(g.is_active());
+        g.apply(&GmcpIn::Enabled(false));
+        assert!(!g.is_active());
+    }
+
+    #[test]
+    fn client_messages_are_routed_by_name() {
+        assert_eq!(gmcp_route("Core.Supports.Set"), GmcpRoute::Gateway);
+        assert_eq!(gmcp_route("core.keepalive"), GmcpRoute::Gateway);
+        assert_eq!(gmcp_route("Core.Hello"), GmcpRoute::Hello);
+        assert_eq!(gmcp_route("CORE.PING"), GmcpRoute::Ping);
+        assert_eq!(gmcp_route("Char.Items.Inv"), GmcpRoute::Game);
+        assert_eq!(gmcp_route("External.Discord.Hello"), GmcpRoute::Game);
+    }
+
+    fn msg(name: &str, data: &str) -> GmcpIn {
+        GmcpIn::Message { name: name.into(), data: data.into() }
+    }
+
+    #[test]
+    fn supported_packages_decide_what_is_sent() {
+        let mut s = GmcpSupport::default();
+        assert!(!s.allows("Room.Info"), "nothing before GMCP is agreed");
+        assert!(!s.apply(&GmcpIn::Enabled(true)), "no packages yet, nothing to resend");
+        assert!(s.allows("Core.Goodbye"), "Core is always allowed");
+        assert!(!s.allows("Room.Info"));
+        assert!(s.apply(&msg("Core.Supports.Set", r#"["Char 1","Room 1"]"#)), "Room is new: resend");
+        assert!(s.allows("Room.Info") && s.allows("room.wrongdir") && s.allows("Char.Vitals"));
+        assert!(!s.allows("Comm.Channel"));
+        assert!(!s.apply(&msg("Core.Supports.Add", r#"["Room 1"]"#)), "nothing new");
+        s.apply(&msg("Core.Supports.Remove", r#"["Room"]"#));
+        assert!(!s.allows("Room.Info"));
+        s.apply(&msg("Core.Supports.Set", r#"["Room.Info 1"]"#));
+        assert!(s.allows("Room.Info") && !s.allows("Room.WrongDir") && !s.allows("Char.Vitals"), "Set replaces");
+        s.apply(&GmcpIn::Enabled(false));
+        assert!(!s.allows("Room.Info") && !s.allows("Core.Goodbye"));
+    }
+
+    #[test]
+    fn supports_before_agreement_take_effect_when_agreed() {
+        let mut s = GmcpSupport::default();
+        assert!(!s.apply(&msg("Core.Supports.Set", r#"["Room 1"]"#)), "not enabled yet");
+        assert!(s.apply(&GmcpIn::Enabled(true)));
+        assert!(s.allows("Room.Info"));
+    }
+
+    #[test]
+    fn malformed_supports_are_ignored() {
+        let mut s = GmcpSupport::default();
+        s.apply(&GmcpIn::Enabled(true));
+        assert!(!s.apply(&msg("Core.Supports.Set", "not json")));
+        assert!(!s.apply(&msg("Core.Supports.Set", r#"{"Room":1}"#)));
+        assert!(!s.allows("Room.Info"));
+    }
 
     #[test]
     fn reads_window_size_from_naws() {

@@ -95,6 +95,8 @@ Flags modify how the object interacts with game systems. A template may set base
 | `STACKABLE` | Multiple instances of this template merge in inventory (ammo, rations, ore) |
 | `CONSUMABLE` | Has uses_remaining; destroyed when uses reach 0 |
 | `CONTAINER` | Can hold other objects |
+| `CLOSEABLE` | A container that opens and closes; it starts closed, and its contents can't be seen, taken or added to until it is opened. Containers without it are always open. |
+| `PERSONAL` | A fixture container whose contents belong to each character separately (the cargo locker). Its open/closed state is per character too. |
 | `TWO_HANDED` | Occupies both `wielded` and `held` equipment slots |
 | `LIGHT_SOURCE` | Emits light (future: affects dark room visibility) |
 | `HIDDEN` | Does not appear in room look — requires examine/search to find |

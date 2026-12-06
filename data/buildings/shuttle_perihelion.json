@@ -9,7 +9,7 @@
       "names": ["manifest", "transit manifest", "perihelion manifest"],
       "short": "a transit manifest",
       "room_look": "A folded transit manifest lies on the floor.",
-      "description": "A printed form from the Perihelion — passenger manifest, cargo declaration, customs disclosure. Your name is in here somewhere, among six hundred and forty. The date at the top predates landing by six months. It already feels like another century.",
+      "description": "A printed form from the Perihelion, combining the passenger manifest, cargo declaration and customs disclosure. It lists six hundred and forty names. The date at the top predates landing by six months. It already feels like another century.",
       "read": "PERIHELION TRANSIT AUTHORITY — PASSENGER MANIFEST\nVoyage: PER-2219-09 | Departure: Earth Transit Hub 7 | Arrival: Kepler-442b (Firstfall)\nPassengers: 640 | Cargo tonnage: 2,847 | Transit duration: 6.2 years (shipboard: 4.1 months cryo)\n\nYou find your name in column three, row 28. Occupation listed: [REDACTED BY CORPORATE ORDER 7-7-A]. Declared cargo: personal effects, 18kg. Special notes: none.\n\nBelow the passenger section, in smaller print: 'The Corporate Authority assumes no liability for psychological adjustment difficulties arising from extended transit or planetary acclimation. Colonists are advised to report cognitive anomalies to the Medical Officer within 30 days of arrival. Failure to report may affect employment status.'\n\nSomeone has circled 'cognitive anomalies' in pencil and written next to it: 'they mean the dreams.'",
       "category": "data",
       "weight": "tiny", "bulk": "tiny", "material": "paper",
@@ -26,7 +26,7 @@
       "weight": "heavy",
       "bulk": "huge",
       "material": "metal",
-      "flags": ["PERSONAL", "CORPORATE_ISSUE"],
+      "flags": ["PERSONAL", "CLOSEABLE", "CORPORATE_ISSUE"],
       "value": 0,
       "capacity": 40
     },
@@ -1119,7 +1119,7 @@
     {
       "id": 1,
       "name": "Cryo-Bay",
-      "description": "Row upon row of cryo-pods line the walls, most still sealed. A few stand open — the early risers from this transit. The air smells of glycerol and recycled oxygen, clinical and cold. Emergency lighting casts everything pale blue. Your muscles ache in ways you don't have words for yet.",
+      "description": "Row upon row of cryo-pods line the walls, most still sealed. A few stand open, left by the early risers from this transit. The air smells of glycerol and recycled oxygen, clinical and cold. Emergency lighting casts everything pale blue.",
       "exits": {
         "east": { "type": "room", "room_id": 2 }
       }
@@ -1140,16 +1140,16 @@
     {
       "id": 3,
       "name": "Shuttle Corridor",
-      "description": "A narrow passage with scuff marks on the deck from every boot that came before yours. A hand-printed sign reads: PERSONAL WEAPONS MUST BE DECLARED TO CORPORATE SECURITY UPON ARRIVAL. Someone has added beneath it in red marker: GOOD LUCK WITH THAT. Daylight — alien, the wrong color — bleeds in from the hatch below to the south. Storage space extends north.",
+      "description": "A narrow passage with scuff marks on the deck from years of boots. A hand-printed sign reads: PERSONAL WEAPONS MUST BE DECLARED TO CORPORATE SECURITY UPON ARRIVAL. Someone has added beneath it in red marker: GOOD LUCK WITH THAT. Daylight of the wrong color bleeds in from the hatch below to the south. A pressure door to the west opens into cargo storage.",
       "exits": {
-        "north": { "type": "room", "room_id": 2 },
+        "west": { "type": "room", "room_id": 2 },
         "south": { "type": "room", "room_id": 4 }
       }
     },
     {
       "id": 4,
       "name": "Disembarkation Ramp",
-      "description": "The ramp angles down from the shuttle hatch to the dock below. Through the open hatch, you see it for the first time — a sky the wrong shade of violet, lit from an angle that doesn't match any sunrise you grew up with. And there, low on the horizon, a darkness ringed with white fire. The briefings didn't prepare you for the scale of it. It watches. The ship's pressurized interior is back through the hatch to the north.",
+      "description": "The ramp angles down from the shuttle hatch to the dock below. Through the open hatch hangs a sky the wrong shade of violet, lit from an angle that matches no known stellar survey. Low on the horizon sits a darkness ringed with white fire, its scale hard to take in. The ship's pressurized interior is back through the hatch to the north.",
       "exits": {
         "north": { "type": "room", "room_id": 3 },
         "south": { "type": "room", "room_id": 5 }

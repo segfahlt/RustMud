@@ -45,6 +45,23 @@ impl Equipment {
         }
     }
 
+    /// Removes every equipped item bound to `owner`, and any bound item inside one.
+    pub fn remove_bound(&mut self, owner: &str) -> usize {
+        let mut removed = 0;
+        for slot in EquipSlot::all() {
+            let held = self.slot_mut(slot);
+            match held {
+                Some(obj) if obj.bound_to.as_deref() == Some(owner) => {
+                    *held = None;
+                    removed += 1;
+                }
+                Some(obj) => removed += crate::world::object::remove_bound(&mut obj.contents, owner),
+                None      => {}
+            }
+        }
+        removed
+    }
+
     /// Returns the slot containing the first item whose name matches `input`.
     pub fn find_equipped(&self, input: &str, registry: &ObjectRegistry) -> Option<EquipSlot> {
         for slot in EquipSlot::all() {
@@ -75,6 +92,9 @@ pub struct Player {
     pub preferred_page_width:  Option<u16>,
     /// Contents of the character's own locker; see `ObjectTemplate::is_personal`.
     pub locker:       Vec<ObjectInstance>,
+    /// Each player opens their own locker, so this lives on the player, not on
+    /// the shared fixture. Not saved: the locker is closed again at login.
+    pub locker_open:  bool,
     /// Profession id from data/world/creation.json; None for characters made before professions.
     pub profession:   Option<String>,
 }
@@ -92,6 +112,7 @@ impl Player {
             preferred_page_length: None,
             preferred_page_width:  None,
             locker:       vec![],
+            locker_open:  false,
             profession:   None,
         }
     }

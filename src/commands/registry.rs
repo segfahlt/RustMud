@@ -156,7 +156,7 @@ impl Registry {
                 name: "close", priority: 20, aliases: &[], full_word_only: false,
                 category: Category::Items,
                 usage: "close <container>",
-                description: "Close a container.",
+                description: "Close a container that has a lid.",
                 parse: |rest| target(rest, "Close what?", Command::Close),
             },
             CommandDef {

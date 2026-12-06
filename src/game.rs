@@ -36,6 +36,12 @@ pub struct GameState {
     /// Output still waiting behind a --More-- prompt, by client id.
     pub more: HashMap<u32, String>,
     pub creation: CreationConfig,
+    /// GMCP messages (client, message, JSON data) waiting to go out, such as `Room.WrongDir`.
+    pub gmcp_out: crate::gmcp::Out,
+    /// What each client was last sent over GMCP, so only changes go out.
+    pub gmcp_views: HashMap<u32, crate::gmcp::View>,
+    /// Clients whose connection asked for GMCP; nothing is built for the rest.
+    pub gmcp_clients: std::collections::HashSet<u32>,
 }
 
 impl GameState {
@@ -51,9 +57,128 @@ impl GameState {
             reported_windows: HashMap::new(),
             more: HashMap::new(),
             creation: CreationConfig::default(),
+            gmcp_out: Vec::new(),
+            gmcp_views: HashMap::new(),
+            gmcp_clients: std::collections::HashSet::new(),
         };
         state.spawn_initial_mobs();
         state
+    }
+
+    /// Destroys every item bound to a deleted character: on floors and in fixtures
+    /// everywhere, and anything online players carry, at any depth in containers.
+    pub fn remove_bound(&mut self, owner: &str) -> usize {
+        use crate::world::object::remove_bound;
+        let mut removed = 0;
+        for room in self.world.rooms.values_mut() {
+            removed += remove_bound(&mut room.objects, owner);
+        }
+        for zone in self.world.zones_mut() {
+            for area in zone.areas_mut() {
+                removed += remove_bound(&mut area.objects, owner);
+            }
+        }
+        for player in self.players.values_mut() {
+            removed += remove_bound(&mut player.inventory, owner)
+                + remove_bound(&mut player.locker, owner)
+                + player.equipment.remove_bound(owner);
+        }
+        removed
+    }
+
+    /// Every GMCP message due: each player's changes since they were last sent
+    /// (moves, logins, teleports, items, vitals alike), then anything queued.
+    pub fn take_gmcp(&mut self) -> crate::gmcp::Out {
+        let mut out = Vec::new();
+        let mut views = std::mem::take(&mut self.gmcp_views);
+        let mut ids: Vec<u32> = self.players.keys().copied().filter(|id| self.gmcp_clients.contains(id)).collect();
+        ids.sort();
+        for id in ids {
+            crate::gmcp::update(self, id, views.entry(id).or_default(), &mut out);
+        }
+        views.retain(|id, _| self.players.contains_key(id) && self.gmcp_clients.contains(id));
+        self.gmcp_views = views;
+        out.extend(self.gmcp_out.drain(..).filter(|(id, _, _)| self.gmcp_clients.contains(id)));
+        out
+    }
+
+    /// Answers a GMCP request from a client, such as `Char.Items.Inv`.
+    pub fn gmcp_request(&mut self, client_id: u32, message: &str, data: &str) {
+        let mut out = Vec::new();
+        let mut view = self.gmcp_views.remove(&client_id).unwrap_or_default();
+        crate::gmcp::request(self, client_id, message, data, &mut view, &mut out);
+        if self.players.contains_key(&client_id) {
+            self.gmcp_views.insert(client_id, view);
+        }
+        self.gmcp_out.append(&mut out);
+    }
+
+    /// Queues one chat line for a listener's GMCP chat window.
+    fn chat_gmcp(&mut self, to: u32, channel: &str, talker: &str, line: &str) {
+        if !self.gmcp_clients.contains(&to) {
+            return;
+        }
+        crate::gmcp::chat(&mut self.gmcp_out, to, channel, talker, line);
+    }
+
+    /// `Room.Info` in the shape client mappers read (IRE / Aardwolf style):
+    /// `num` identifies the place, `exits` maps each direction to the `num` it leads to.
+    pub fn room_info(&self, loc: PlayerLocation) -> Option<serde_json::Value> {
+        let mut exits = serde_json::Map::new();
+        let (name, zone, terrain, desc) = match loc {
+            PlayerLocation::Room { room_id } => {
+                let room = self.world.get_room(room_id)?;
+                for (dir, dest) in &room.exits {
+                    let to = match dest {
+                        ExitDestination::Room { room_id } => PlayerLocation::room(*room_id),
+                        ExitDestination::Fixture(f) => PlayerLocation::area(f.zone, f.area_id),
+                    };
+                    exits.insert(dir.to_string(), gmcp_place_id(to));
+                }
+                (room.name.clone(), room.breadcrumb_zone.clone(), Some("inside"), room.description.clone())
+            }
+            PlayerLocation::Area { zone_q, zone_r, area_id } => {
+                let area_ref = AreaRef { zone: HexCoord::new(zone_q, zone_r), area_id };
+                let area = self.world.get_area(area_ref)?;
+                for (dir, dest) in &area.exits {
+                    exits.insert(dir.to_string(), gmcp_place_id(PlayerLocation::area(dest.zone, dest.area_id)));
+                }
+                // Area exits win over gateways, as they do when walking. Only directions a
+                // gateway names are listed (one with no direction accepts any, which a map
+                // cannot draw), and each leads wherever walking that way really goes.
+                for obj in &area.objects {
+                    let Some(tmpl) = self.world.object_registry.get(&obj.template_id) else { continue };
+                    let Some(dir) = tmpl.direction.as_deref().and_then(|d| d.parse::<Direction>().ok()) else { continue };
+                    if area.exits.contains_key(&dir) || !is_valid_direction(dir, true) {
+                        continue;
+                    }
+                    if let Some(room_id) = self.world.find_gateway(area_ref, dir) {
+                        exits.insert(dir.to_string(), gmcp_place_id(PlayerLocation::room(room_id)));
+                    }
+                }
+                let zone = self.world.get_zone_name(area_ref.zone).unwrap_or_default().to_string();
+                let mut desc = area.description.clone();
+                if let Some(line) = crate::world::evolution::stage_line(area.evolution.stage) {
+                    desc.push(' ');
+                    desc.push_str(line);
+                }
+                (area.name.clone(), zone, None, desc)
+            }
+        };
+        // `zone` is what Smudgy reads, `area` what IRE and Mudlet read; `desc` is an
+        // extension for clients and scripts that store descriptions on the map.
+        let mut info = serde_json::json!({
+            "num":   gmcp_place_id(loc),
+            "name":  crate::color::colorize(&name, false),
+            "zone":  zone,
+            "area":  zone,
+            "desc":  crate::color::colorize(&desc, false),
+            "exits": exits,
+        });
+        if let Some(terrain) = terrain {
+            info["terrain"] = terrain.into();
+        }
+        Some(info)
     }
 
     pub fn tick(&mut self) -> Vec<(AreaRef, crate::world::EvolutionStage)> {
@@ -536,6 +661,21 @@ fn look_direction(dir: Direction, client_id: u32, state: &GameState) -> String {
     }
 }
 
+/// A place's GMCP id: a room by its number, an outdoor area as "area:<q>:<r>:<id>"
+/// so the two can never collide.
+fn gmcp_place_id(loc: PlayerLocation) -> serde_json::Value {
+    match loc {
+        PlayerLocation::Room { room_id } => room_id.into(),
+        PlayerLocation::Area { zone_q, zone_r, area_id } => format!("area:{zone_q}:{zone_r}:{area_id}").into(),
+    }
+}
+
+/// Refuses a move, and tells a GMCP mapper so it does not draw a step that never happened.
+fn wrong_way(dir: Direction, client_id: u32, state: &mut GameState) -> String {
+    state.gmcp_out.push((client_id, "Room.WrongDir".to_string(), format!("\"{dir}\"")));
+    "You can't go that way.\n".to_string()
+}
+
 fn go_direction(dir: Direction, client_id: u32, state: &mut GameState) -> String {
     let loc = match state.players.get(&client_id) {
         Some(p) => p.core.location,
@@ -545,7 +685,7 @@ fn go_direction(dir: Direction, client_id: u32, state: &mut GameState) -> String
     match loc {
         PlayerLocation::Area { zone_q, zone_r, area_id } => {
             if !is_valid_direction(dir, true) {
-                return "You can't go that way.\n".to_string();
+                return wrong_way(dir, client_id, state);
             }
             let area_ref = AreaRef { zone: HexCoord::new(zone_q, zone_r), area_id };
 
@@ -569,7 +709,7 @@ fn go_direction(dir: Direction, client_id: u32, state: &mut GameState) -> String
                 return describe_location(client_id, state);
             }
 
-            "You can't go that way.\n".to_string()
+            wrong_way(dir, client_id, state)
         }
         PlayerLocation::Room { room_id } => {
             let dest = state.world
@@ -591,7 +731,7 @@ fn go_direction(dir: Direction, client_id: u32, state: &mut GameState) -> String
                     state.arrive_in_area(area_ref);
                     describe_location(client_id, state)
                 }
-                None => "You can't go that way.\n".to_string(),
+                None => wrong_way(dir, client_id, state),
             }
         }
     }
@@ -653,14 +793,14 @@ fn cmd_examine(target: &str, client_id: u32, state: &GameState) -> String {
     if let Some(obj) = objects.iter().find(|o| {
         registry.get(&o.template_id).map(|t| t.matches_name(target)).unwrap_or(false)
     }) {
-        return format!("{}\n", obj.description(registry));
+        return format!("{}\n{}", obj.description(registry), open_line(obj, client_id, state));
     }
 
     if let Some(p) = state.players.get(&client_id) {
         if let Some(obj) = p.inventory.iter().find(|o| {
             registry.get(&o.template_id).map(|t| t.matches_name(target)).unwrap_or(false)
         }) {
-            return format!("{}\n", obj.description(registry));
+            return format!("{}\n{}", obj.description(registry), open_line(obj, client_id, state));
         }
     }
 
@@ -861,6 +1001,10 @@ fn cmd_get(target: &str, client_id: u32, state: &mut GameState) -> String {
                 }
 
                 obj.quantity = taking;
+                if remaining > 0 {
+                    // Ids name one stack each; clients key their item lists on them.
+                    obj.id = uuid::Uuid::new_v4().to_string();
+                }
                 let player = state.players.get_mut(&client_id).unwrap();
                 add_stacked(&mut player.inventory, obj, &state.world.object_registry);
                 if taking == 1 {
@@ -942,6 +1086,9 @@ fn cmd_drop(target: &str, client_id: u32, state: &mut GameState) -> String {
                 }
 
                 obj.quantity = dropping;
+                if remaining > 0 {
+                    obj.id = uuid::Uuid::new_v4().to_string();
+                }
                 let target = merge_target(location_objects(loc, &state.world), &obj, &state.world.object_registry);
                 let floor = match loc {
                     PlayerLocation::Area { zone_q, zone_r, area_id } => state.world
@@ -1001,7 +1148,7 @@ enum ContainerAt {
     Locker,
 }
 
-fn location_objects(loc: PlayerLocation, world: &World) -> &[ObjectInstance] {
+pub(crate) fn location_objects(loc: PlayerLocation, world: &World) -> &[ObjectInstance] {
     match loc {
         PlayerLocation::Area { zone_q, zone_r, area_id } => world
             .get_area(AreaRef { zone: HexCoord::new(zone_q, zone_r), area_id })
@@ -1071,8 +1218,12 @@ fn add_stacked(objects: &mut Vec<ObjectInstance>, obj: ObjectInstance, registry:
 }
 
 fn container_holds(item: &str, container: &str, client_id: u32, state: &GameState) -> bool {
-    let Ok((at, _)) = find_container(container, client_id, state) else { return false };
+    let Ok((at, tmpl)) = find_container(container, client_id, state) else { return false };
     let Some(player) = state.players.get(&client_id) else { return false };
+    // A closed container answers "closed" whatever is asked for, or the reply would reveal its contents.
+    if !is_open(player, at, &tmpl) {
+        return true;
+    }
     let registry = &state.world.object_registry;
     contents(player, at).iter().any(|o| registry.get(&o.template_id).is_some_and(|t| t.matches_name(item)))
 }
@@ -1088,6 +1239,25 @@ fn contents_mut(player: &mut Player, at: ContainerAt) -> &mut Vec<ObjectInstance
     match at {
         ContainerAt::Carried(idx) => &mut player.inventory[idx].contents,
         ContainerAt::Locker       => &mut player.locker,
+    }
+}
+
+const OPEN: &str = "open";
+
+fn is_open(player: &Player, at: ContainerAt, tmpl: &ObjectTemplate) -> bool {
+    if !tmpl.is_closeable() {
+        return true;
+    }
+    match at {
+        ContainerAt::Carried(idx) => player.inventory[idx].state.as_deref() == Some(OPEN),
+        ContainerAt::Locker       => player.locker_open,
+    }
+}
+
+fn set_open(player: &mut Player, at: ContainerAt, open: bool) {
+    match at {
+        ContainerAt::Carried(idx) => player.inventory[idx].state = open.then(|| OPEN.to_string()),
+        ContainerAt::Locker       => player.locker_open = open,
     }
 }
 
@@ -1116,6 +1286,9 @@ fn cmd_put_in(item: &str, container: &str, client_id: u32, state: &mut GameState
     };
 
     let label = container_label(at, &con_tmpl);
+    if !is_open(player, at, &con_tmpl) {
+        return format!("{} is closed.\n", capitalize(&label));
+    }
     let held = contents(player, at);
     if held.len() >= con_tmpl.capacity as usize && merge_target(held, &player.inventory[item_idx], registry).is_none() {
         return format!("{} is full.\n", capitalize(&label));
@@ -1184,6 +1357,9 @@ fn take_from(take: Take, container: &str, client_id: u32, state: &mut GameState)
     let registry = &state.world.object_registry;
     let Some(player) = state.players.get_mut(&client_id) else { return String::new() };
     let label = container_label(at, &con_tmpl);
+    if !is_open(player, at, &con_tmpl) {
+        return format!("{} is closed.\n", capitalize(&label));
+    }
 
     let count = contents(player, at).len();
     let taken: Vec<ObjectInstance> = match take {
@@ -1236,11 +1412,12 @@ fn cmd_look_in(container: &str, client_id: u32, state: &GameState) -> String {
     let registry = &state.world.object_registry;
     let Some(player) = state.players.get(&client_id) else { return String::new() };
     let label = container_label(at, &con_tmpl);
+    if !is_open(player, at, &con_tmpl) {
+        return format!("You can't look in {label}; it's closed.\n");
+    }
 
     let mut out = String::new();
     if let ContainerAt::Locker = at {
-        out.push_str(&format!("The keypad reads your transit ID and locker {} swings open.\n",
-            crate::creation::locker_number(&player.character_id)));
         let note = player.profession.as_deref().and_then(|id| state.creation.profession(id));
         if let Some(prof) = note {
             out.push_str(&format!("{}\n", prof.locker_note));
@@ -1262,20 +1439,61 @@ fn cmd_look_in(container: &str, client_id: u32, state: &GameState) -> String {
     out
 }
 
-fn cmd_open(target: &str, client_id: u32, state: &GameState) -> String {
-    match find_container(target, client_id, state) {
-        Ok(_)                                => cmd_look_in(target, client_id, state),
-        Err(ContainerError::NotContainer(s)) => format!("You can't open {}.\n", s),
-        Err(e)                               => e.message(target),
+fn cmd_open(target: &str, client_id: u32, state: &mut GameState) -> String {
+    let (at, tmpl) = match find_container(target, client_id, state) {
+        Ok(found)                            => found,
+        Err(ContainerError::NotContainer(s)) => return format!("You can't open {}.\n", s),
+        Err(e)                               => return e.message(target),
+    };
+    let Some(player) = state.players.get_mut(&client_id) else { return String::new() };
+    let label = container_label(at, &tmpl);
+    // A container without a lid is always open: opening it just shows what is inside.
+    if !tmpl.is_closeable() {
+        return cmd_look_in(target, client_id, state);
     }
+    if is_open(player, at, &tmpl) {
+        return format!("{} is already open.\n", capitalize(&label));
+    }
+    set_open(player, at, true);
+    let opened = match at {
+        ContainerAt::Locker     => format!("The keypad reads your transit ID and locker {} swings open.\n",
+            crate::creation::locker_number(&player.character_id)),
+        ContainerAt::Carried(_) => format!("You open {label}.\n"),
+    };
+    format!("{opened}{}", cmd_look_in(target, client_id, state))
 }
 
-fn cmd_close(target: &str, client_id: u32, state: &GameState) -> String {
-    match find_container(target, client_id, state) {
-        Ok((at, tmpl))                       => format!("You close {}.\n", container_label(at, &tmpl)),
-        Err(ContainerError::NotContainer(s)) => format!("You can't close {}.\n", s),
-        Err(e)                               => e.message(target),
+fn cmd_close(target: &str, client_id: u32, state: &mut GameState) -> String {
+    let (at, tmpl) = match find_container(target, client_id, state) {
+        Ok(found)                            => found,
+        Err(ContainerError::NotContainer(s)) => return format!("You can't close {}.\n", s),
+        Err(e)                               => return e.message(target),
+    };
+    let Some(player) = state.players.get_mut(&client_id) else { return String::new() };
+    let label = container_label(at, &tmpl);
+    if !tmpl.is_closeable() {
+        return format!("{} doesn't close.\n", capitalize(&label));
     }
+    if !is_open(player, at, &tmpl) {
+        return format!("{} is already closed.\n", capitalize(&label));
+    }
+    set_open(player, at, false);
+    format!("You close {label}.\n")
+}
+
+/// "It is open." or "It is closed." for a closeable container, as this player sees it.
+fn open_line(obj: &ObjectInstance, client_id: u32, state: &GameState) -> &'static str {
+    let Some(tmpl) = state.world.object_registry.get(&obj.template_id) else { return "" };
+    let Some(player) = state.players.get(&client_id) else { return "" };
+    if !tmpl.is_container() || !tmpl.is_closeable() {
+        return "";
+    }
+    let open = if tmpl.is_personal() {
+        player.locker_open
+    } else {
+        obj.state.as_deref() == Some(OPEN)
+    };
+    if open { "It is open.\n" } else { "It is closed.\n" }
 }
 
 pub fn teleport(loc: PlayerLocation, client_id: u32, state: &mut GameState) -> String {
@@ -1313,8 +1531,11 @@ fn cmd_say(text: &str, client_id: u32, state: &mut GameState) -> String {
     let heard = format!("{{y}}{name} says, \"{text}\"{{/}}\n");
     for id in state.others_at(client_id, loc) {
         state.push_outbox(id, heard.clone());
+        state.chat_gmcp(id, "say", &name, &heard);
     }
-    format!("{{y}}You say, \"{text}\"{{/}}\n")
+    let said = format!("{{y}}You say, \"{text}\"{{/}}\n");
+    state.chat_gmcp(client_id, "say", &name, &said);
+    said
 }
 
 fn cmd_yell(text: &str, client_id: u32, state: &mut GameState) -> String {
@@ -1327,9 +1548,12 @@ fn cmd_yell(text: &str, client_id: u32, state: &mut GameState) -> String {
     for target_loc in state.yell_locations(loc) {
         for id in state.others_at(client_id, target_loc) {
             state.push_outbox(id, heard.clone());
+            state.chat_gmcp(id, "yell", &name, &heard);
         }
     }
-    format!("{{Y}}You yell, \"{text}\"{{/}}\n")
+    let said = format!("{{Y}}You yell, \"{text}\"{{/}}\n");
+    state.chat_gmcp(client_id, "yell", &name, &said);
+    said
 }
 
 fn cmd_whisper(target: &str, text: &str, client_id: u32, state: &mut GameState) -> String {
@@ -1352,8 +1576,11 @@ fn cmd_whisper(target: &str, text: &str, client_id: u32, state: &mut GameState) 
 
     let target_name = state.players[&target_id].core.name.clone();
     let heard = format!("{{m}}{name} whispers, \"{text}\"{{/}}\n");
-    state.push_outbox(target_id, heard);
-    format!("{{m}}You whisper to {target_name}, \"{text}\"{{/}}\n")
+    state.push_outbox(target_id, heard.clone());
+    state.chat_gmcp(target_id, "whisper", &name, &heard);
+    let said = format!("{{m}}You whisper to {target_name}, \"{text}\"{{/}}\n");
+    state.chat_gmcp(client_id, "whisper", &name, &said);
+    said
 }
 
 fn cmd_tell(target: &str, text: &str, client_id: u32, state: &mut GameState) -> String {
@@ -1371,8 +1598,11 @@ fn cmd_tell(target: &str, text: &str, client_id: u32, state: &mut GameState) -> 
 
     let target_name = state.players[&target_id].core.name.clone();
     let heard = format!("{{m}}{name} tells you, \"{text}\"{{/}}\n");
-    state.push_outbox(target_id, heard);
-    format!("{{m}}You tell {target_name}, \"{text}\"{{/}}\n")
+    state.push_outbox(target_id, heard.clone());
+    state.chat_gmcp(target_id, "tell", &name, &heard);
+    let said = format!("{{m}}You tell {target_name}, \"{text}\"{{/}}\n");
+    state.chat_gmcp(client_id, "tell", &name, &said);
+    said
 }
 
 fn cmd_gossip(text: &str, client_id: u32, state: &mut GameState) -> String {
@@ -1384,8 +1614,11 @@ fn cmd_gossip(text: &str, client_id: u32, state: &mut GameState) -> String {
     let targets: Vec<u32> = state.players.keys().copied().filter(|&id| id != client_id).collect();
     for id in targets {
         state.push_outbox(id, heard.clone());
+        state.chat_gmcp(id, "gossip", &name, &heard);
     }
-    format!("{{c}}You gossip, \"{text}\"{{/}}\n")
+    let said = format!("{{c}}You gossip, \"{text}\"{{/}}\n");
+    state.chat_gmcp(client_id, "gossip", &name, &said);
+    said
 }
 
 fn cmd_ooc(text: &str, client_id: u32, state: &mut GameState) -> String {
@@ -1397,8 +1630,11 @@ fn cmd_ooc(text: &str, client_id: u32, state: &mut GameState) -> String {
     let targets: Vec<u32> = state.players.keys().copied().filter(|&id| id != client_id).collect();
     for id in targets {
         state.push_outbox(id, heard.clone());
+        state.chat_gmcp(id, "ooc", &name, &heard);
     }
-    format!("{{K}}[OOC] You: {text}{{/}}\n")
+    let said = format!("{{K}}[OOC] You: {text}{{/}}\n");
+    state.chat_gmcp(client_id, "ooc", &name, &said);
+    said
 }
 
 fn cmd_faction_chat(text: &str, client_id: u32, state: &mut GameState) -> String {
@@ -1410,8 +1646,11 @@ fn cmd_faction_chat(text: &str, client_id: u32, state: &mut GameState) -> String
     let heard = format!("{{G}}[{}] {name}: {text}{{/}}\n", faction.label());
     for id in state.others_with_faction(client_id, faction) {
         state.push_outbox(id, heard.clone());
+        state.chat_gmcp(id, "faction", &name, &heard);
     }
-    format!("{{G}}[{}] You: {text}{{/}}\n", faction.label())
+    let said = format!("{{G}}[{}] You: {text}{{/}}\n", faction.label());
+    state.chat_gmcp(client_id, "faction", &name, &said);
+    said
 }
 
 fn cmd_inventory(client_id: u32, state: &GameState) -> String {
@@ -1752,6 +1991,7 @@ fn obj_flag_label(f: &ObjectFlag) -> &'static str {
         ObjectFlag::Hidden        => "HIDDEN",
         ObjectFlag::Quest         => "QUEST",
         ObjectFlag::Personal      => "PERSONAL",
+        ObjectFlag::Closeable     => "CLOSEABLE",
     }
 }
 
@@ -1846,6 +2086,316 @@ mod tests {
         let mut state = GameState::new(world);
         state.add_player(CLIENT, "tester", "Tester", start_loc());
         state
+    }
+
+    #[test]
+    fn deleting_a_character_destroys_its_bound_items_everywhere() {
+        let mut state = make_state();
+        let bound = |owner: &str| { let mut o = ObjectInstance::new("gate"); o.bound_to = Some(owner.into()); o };
+        let mut crate_on_floor = ObjectInstance::new("gate");
+        crate_on_floor.contents = vec![bound("ann"), ObjectInstance::new("gate")];
+        state.world.get_room_mut(ROOM_ID).unwrap().objects = vec![bound("ann"), crate_on_floor];
+        let area = AreaRef { zone: HexCoord::new(0, 0), area_id: 1 };
+        state.world.get_area_mut(area).unwrap().objects.push(bound("ann"));
+        let p = state.players.get_mut(&CLIENT).unwrap();
+        p.inventory = vec![bound("ann"), bound("tester")];
+        p.locker = vec![bound("ann")];
+        p.equipment.body = Some(bound("ann"));
+
+        assert_eq!(state.remove_bound("ann"), 6);
+        let room = &state.world.get_room(ROOM_ID).unwrap().objects;
+        assert_eq!(room.len(), 1, "the crate stays");
+        assert_eq!(room[0].contents.len(), 1, "with its unbound contents");
+        assert!(state.world.get_area(area).unwrap().objects.iter().all(|o| o.bound_to.is_none()));
+        let p = &state.players[&CLIENT];
+        assert_eq!(p.inventory.len(), 1, "the player's own bound item stays");
+        assert!(p.locker.is_empty() && p.equipment.body.is_none());
+    }
+
+    fn gmcp(state: &mut GameState) -> Vec<(u32, String, serde_json::Value)> {
+        let ids: Vec<u32> = state.players.keys().copied().collect();
+        state.gmcp_clients.extend(ids);
+        state.take_gmcp().into_iter()
+            .map(|(id, m, d)| (id, m, serde_json::from_str(&d).unwrap()))
+            .collect()
+    }
+
+    /// The messages one client got, by name.
+    fn sent_to(sent: &[(u32, String, serde_json::Value)], client: u32) -> Vec<(&str, &serde_json::Value)> {
+        sent.iter().filter(|(id, _, _)| *id == client).map(|(_, m, d)| (m.as_str(), d)).collect()
+    }
+
+    fn named<'a>(sent: &'a [(u32, String, serde_json::Value)], client: u32, message: &str) -> Vec<&'a serde_json::Value> {
+        sent.iter().filter(|(id, m, _)| *id == client && m == message).map(|(_, _, d)| d).collect()
+    }
+
+    #[test]
+    fn login_sends_the_whole_picture_once() {
+        let mut state = make_state();
+        let sent = gmcp(&mut state);
+        let names: Vec<&str> = sent_to(&sent, CLIENT).iter().map(|(m, _)| *m).collect();
+        assert_eq!(names, vec![
+            "Char.Name", "Char.StatusVars", "Comm.Channel.List", "Char.Status", "Char.Vitals",
+            "IRE.Time.List", "Char.Items.List", "Room.Info", "External.Discord.Status",
+            "Room.Players", "Char.Items.List",
+        ]);
+        assert_eq!(*named(&sent, CLIENT, "Char.Name")[0], serde_json::json!({ "name": "Tester", "fullname": "Tester" }));
+        assert_eq!(named(&sent, CLIENT, "Char.Vitals")[0]["string"], format!("H:{0}/{0}", state.players[&CLIENT].core.max_health));
+        assert_eq!(named(&sent, CLIENT, "Comm.Channel.List")[0].as_array().unwrap().len(), 7);
+        assert_eq!(named(&sent, CLIENT, "Char.Items.List")[0]["location"], "inv");
+        assert_eq!(named(&sent, CLIENT, "Char.Items.List")[1]["location"], "room");
+        execute(Command::Look(None), CLIENT, &mut state);
+        assert!(gmcp(&mut state).is_empty(), "nothing changed, nothing sent");
+    }
+
+    #[test]
+    fn room_info_carries_the_mapper_fields_and_description() {
+        let mut state = make_state();
+        let sent = gmcp(&mut state);
+        assert_eq!(*named(&sent, CLIENT, "Room.Info")[0], serde_json::json!({
+            "num": "area:0:0:1", "name": "Start Area", "zone": "Test Zone", "area": "Test Zone",
+            "desc": "The starting area.", "exits": { "north": "area:0:0:2" },
+        }));
+        execute(Command::Go(Direction::North), CLIENT, &mut state);
+        let sent = gmcp(&mut state);
+        let names: Vec<&str> = sent_to(&sent, CLIENT).iter().map(|(m, _)| *m).collect();
+        assert_eq!(names, vec!["Room.Info", "External.Discord.Status", "Room.Players", "Char.Items.List"],
+            "a move sends the new place and its full lists");
+        assert_eq!(named(&sent, CLIENT, "Room.Info")[0]["num"], "area:0:0:2");
+    }
+
+    #[test]
+    fn room_info_for_a_room_leads_back_to_the_area_outside() {
+        let state = make_state();
+        assert_eq!(state.room_info(PlayerLocation::room(ROOM_ID)).unwrap(), serde_json::json!({
+            "num": ROOM_ID, "name": "Test Room", "zone": "Test Zone", "area": "Test Zone",
+            "desc": "A test room.", "terrain": "inside", "exits": { "south": "area:0:0:2" },
+        }));
+    }
+
+    #[test]
+    fn room_info_lists_gateways_that_have_a_direction() {
+        let mut state = make_state();
+        let at = PlayerLocation::area(HexCoord::new(0, 0), 2);
+        assert_eq!(state.room_info(at).unwrap()["exits"], serde_json::json!({ "south": "area:0:0:1" }),
+            "a gateway with no direction is left off the map");
+        state.world.object_registry.get_mut("gate").unwrap().direction = Some("north".into());
+        assert_eq!(state.room_info(at).unwrap()["exits"],
+            serde_json::json!({ "south": "area:0:0:1", "north": ROOM_ID }));
+        state.world.object_registry.get_mut("gate").unwrap().direction = Some("south".into());
+        assert_eq!(state.room_info(at).unwrap()["exits"], serde_json::json!({ "south": "area:0:0:1" }),
+            "an area exit wins over a gateway the same way, as it does when walking");
+        state.world.object_registry.get_mut("gate").unwrap().direction = Some("down".into());
+        assert_eq!(state.room_info(at).unwrap()["exits"], serde_json::json!({ "south": "area:0:0:1" }),
+            "outdoors nobody can walk up or down, so the map is not told they can");
+    }
+
+    #[test]
+    fn room_info_gateway_exits_lead_where_walking_goes() {
+        let mut state = make_state();
+        let mut hatch = state.world.object_registry["gate"].clone();
+        hatch.id = "hatch".into();
+        hatch.connects_to_room = Some(99);
+        hatch.direction = Some("north".into());
+        state.world.object_registry.insert("hatch".into(), hatch);
+        let at = AreaRef { zone: HexCoord::new(0, 0), area_id: 2 };
+        state.world.get_area_mut(at).unwrap().objects.push(ObjectInstance::new("hatch"));
+        let info = state.room_info(PlayerLocation::area(at.zone, at.area_id)).unwrap();
+        assert_eq!(state.world.find_gateway(at, Direction::North), Some(ROOM_ID),
+            "the undirected gate comes first, so walking north enters it");
+        assert_eq!(info["exits"]["north"], ROOM_ID, "and the map says the same");
+    }
+
+    #[test]
+    fn a_refused_move_tells_the_mapper() {
+        let mut state = make_state();
+        gmcp(&mut state);
+        execute(Command::Go(Direction::East), CLIENT, &mut state);
+        assert_eq!(gmcp(&mut state), vec![(CLIENT, "Room.WrongDir".to_string(), serde_json::json!("east"))]);
+    }
+
+    #[test]
+    fn everything_is_sent_again_when_asked() {
+        let mut state = make_state();
+        gmcp(&mut state);
+        state.gmcp_views.remove(&CLIENT);
+        assert_eq!(gmcp(&mut state).len(), 11, "after GmcpReady the whole picture goes out again");
+        state.remove_player(CLIENT);
+        assert!(gmcp(&mut state).is_empty());
+        assert!(state.gmcp_views.is_empty(), "a player who left is forgotten");
+    }
+
+    #[test]
+    fn players_arriving_and_leaving_are_reported() {
+        let mut state = make_state();
+        gmcp(&mut state);
+        state.add_player(2, "bob", "Bob", start_loc());
+        let sent = gmcp(&mut state);
+        assert_eq!(named(&sent, CLIENT, "Room.AddPlayer"), vec![&serde_json::json!({ "name": "Bob", "fullname": "Bob" })]);
+        assert_eq!(named(&sent, 2, "Room.Players")[0], &serde_json::json!([{ "name": "Tester", "fullname": "Tester" }]));
+        execute(Command::Go(Direction::North), 2, &mut state);
+        let sent = gmcp(&mut state);
+        assert_eq!(named(&sent, CLIENT, "Room.RemovePlayer"), vec![&serde_json::json!("Bob")]);
+    }
+
+    #[test]
+    fn vitals_and_status_go_out_when_they_change() {
+        let mut state = make_state();
+        gmcp(&mut state);
+        state.players.get_mut(&CLIENT).unwrap().core.health = 3;
+        let sent = gmcp(&mut state);
+        assert_eq!(named(&sent, CLIENT, "Char.Vitals")[0]["hp"], 3);
+        state.players.get_mut(&CLIENT).unwrap().faction = Faction::Corporate;
+        let sent = gmcp(&mut state);
+        assert_eq!(*named(&sent, CLIENT, "Char.Status")[0], serde_json::json!({ "faction": Faction::Corporate.label() }),
+            "only the changed status key");
+    }
+
+    #[test]
+    fn items_picked_up_and_dropped_are_reported_both_ways() {
+        let mut state = make_state_with_container();
+        state.world.object_registry.get_mut("pebble").unwrap().room_look = "A pebble lies here.".into();
+        gmcp(&mut state);
+        let pebble = state.players[&CLIENT].inventory.iter().find(|o| o.template_id == "pebble").unwrap().id.clone();
+        execute(Command::Drop("pebble".into()), CLIENT, &mut state);
+        let sent = gmcp(&mut state);
+        let removed = named(&sent, CLIENT, "Char.Items.Remove");
+        let added = named(&sent, CLIENT, "Char.Items.Add");
+        assert_eq!((removed[0]["location"].as_str(), removed[0]["item"]["id"].as_str()), (Some("inv"), Some(pebble.as_str())));
+        assert_eq!(*added[0], serde_json::json!({ "location": "room", "item": { "id": pebble, "name": "a pebble", "attrib": "t" } }));
+        execute(Command::Get("pebble".into()), CLIENT, &mut state);
+        let sent = gmcp(&mut state);
+        assert_eq!(named(&sent, CLIENT, "Char.Items.Remove")[0]["location"], "room");
+        assert_eq!(named(&sent, CLIENT, "Char.Items.Add")[0]["location"], "inv");
+    }
+
+    #[test]
+    fn a_changed_stack_is_an_update_in_the_inventory() {
+        let mut state = make_state_with_container();
+        state.world.object_registry.get_mut("pebble").unwrap().flags.push(ObjectFlag::Stackable);
+        gmcp(&mut state);
+        state.players.get_mut(&CLIENT).unwrap().inventory.iter_mut()
+            .find(|o| o.template_id == "pebble").unwrap().quantity = 4;
+        let sent = gmcp(&mut state);
+        assert_eq!(named(&sent, CLIENT, "Char.Items.Update")[0]["item"]["name"], "a pebble x4");
+    }
+
+    #[test]
+    fn chat_reaches_the_chat_window_of_speaker_and_listener() {
+        let mut state = make_state();
+        state.add_player(2, "bob", "Bob", start_loc());
+        gmcp(&mut state);
+        execute(Command::Say("hi".into()), CLIENT, &mut state);
+        let sent = gmcp(&mut state);
+        assert_eq!(*named(&sent, 2, "Comm.Channel.Text")[0],
+            serde_json::json!({ "channel": "say", "talker": "Tester", "text": "Tester says, \"hi\"" }));
+        assert_eq!(*named(&sent, 2, "Comm.Channel")[0],
+            serde_json::json!({ "chan": "say", "player": "Tester", "msg": "Tester says, \"hi\"" }));
+        assert_eq!(named(&sent, CLIENT, "Comm.Channel.Text")[0]["text"], "You say, \"hi\"");
+    }
+
+    #[test]
+    fn clients_without_gmcp_get_nothing() {
+        let mut state = make_state();
+        state.add_player(2, "bob", "Bob", start_loc());
+        execute(Command::Say("hi".into()), CLIENT, &mut state);
+        assert!(state.take_gmcp().is_empty(), "nobody asked for GMCP");
+        state.gmcp_clients.insert(2);
+        execute(Command::Say("hi".into()), CLIENT, &mut state);
+        let sent = state.take_gmcp();
+        assert!(!sent.is_empty() && sent.iter().all(|(id, _, _)| *id == 2), "only Bob's client");
+    }
+
+    #[test]
+    fn room_info_goes_out_again_when_the_place_changes() {
+        let mut state = make_state();
+        gmcp(&mut state);
+        let area = state.world.get_area_mut(AreaRef { zone: HexCoord::new(0, 0), area_id: 1 }).unwrap();
+        area.description = "The starting area, trampled.".into();
+        let sent = gmcp(&mut state);
+        assert_eq!(named(&sent, CLIENT, "Room.Info")[0]["desc"], "The starting area, trampled.");
+        assert!(gmcp(&mut state).is_empty(), "and only once");
+    }
+
+    #[test]
+    fn channel_players_reveal_no_rivals_faction() {
+        let mut state = make_state();
+        state.add_player(2, "bob", "Bob", start_loc());
+        state.add_player(3, "cy", "Cy", start_loc());
+        state.players.get_mut(&3).unwrap().faction = Faction::Corporate;
+        gmcp(&mut state);
+        state.gmcp_request(CLIENT, "Comm.Channel.Players", "");
+        let sent = gmcp(&mut state);
+        assert_eq!(*named(&sent, CLIENT, "Comm.Channel.Players")[0], serde_json::json!([
+            { "name": "Bob",    "channels": ["tell", "gossip", "ooc", "faction"] },
+            { "name": "Cy",     "channels": ["tell", "gossip", "ooc"] },
+            { "name": "Tester", "channels": ["tell", "gossip", "ooc", "faction"] },
+        ]));
+    }
+
+    #[test]
+    fn a_bag_on_the_floor_shows_nothing_on_request() {
+        let mut state = make_state_with_container();
+        execute(Command::Drop("bag".into()), CLIENT, &mut state);
+        gmcp(&mut state);
+        let bag = location_objects(start_loc(), &state.world).iter().find(|o| o.template_id == "bag").unwrap().id.clone();
+        state.gmcp_request(CLIENT, "Char.Items.Contents", &format!("\"{bag}\""));
+        assert!(gmcp(&mut state).is_empty(), "as with look in, it must be picked up first");
+    }
+
+    #[test]
+    fn a_split_stack_gets_its_own_id() {
+        let mut state = make_state_with_container();
+        state.world.object_registry.get_mut("pebble").unwrap().flags.push(ObjectFlag::Stackable);
+        state.players.get_mut(&CLIENT).unwrap().inventory.iter_mut()
+            .find(|o| o.template_id == "pebble").unwrap().quantity = 5;
+        execute(Command::Drop("2 pebble".into()), CLIENT, &mut state);
+        let held = state.players[&CLIENT].inventory.iter().find(|o| o.template_id == "pebble").unwrap().id.clone();
+        let floor = location_objects(start_loc(), &state.world).iter().find(|o| o.template_id == "pebble").unwrap().id.clone();
+        assert_ne!(held, floor, "drop");
+        execute(Command::Get("1 pebble".into()), CLIENT, &mut state);
+        let ids: Vec<&str> = state.players[&CLIENT].inventory.iter().map(|o| o.id.as_str()).collect();
+        let unique: std::collections::HashSet<&str> = ids.iter().copied().collect();
+        assert_eq!(ids.len(), unique.len(), "get: {ids:?}");
+    }
+
+    #[test]
+    fn requests_are_answered() {
+        let mut state = make_state_with_container();
+        gmcp(&mut state);
+        let bag = state.players[&CLIENT].inventory.iter().find(|o| o.template_id == "bag").unwrap().id.clone();
+        state.gmcp_request(CLIENT, "Char.Items.Inv", "");
+        state.gmcp_request(CLIENT, "char.items.contents", &format!("\"{bag}\""));
+        state.gmcp_request(CLIENT, "Comm.Channel.Players", "");
+        state.gmcp_request(CLIENT, "IRE.Time.Request", "");
+        state.gmcp_request(CLIENT, "Char.Skills.Get", "{}");
+        state.gmcp_request(CLIENT, "Made.Up.Thing", "");
+        let sent = gmcp(&mut state);
+        let names: Vec<&str> = sent_to(&sent, CLIENT).iter().map(|(m, _)| *m).collect();
+        assert_eq!(names, vec!["Char.Items.List", "Char.Items.List", "Comm.Channel.Players", "IRE.Time.List", "Char.Skills.Groups"]);
+        assert_eq!(named(&sent, CLIENT, "Char.Items.List")[1]["location"], format!("rep{bag}"));
+        assert_eq!(named(&sent, CLIENT, "Comm.Channel.Players")[0][0]["name"], "Tester");
+    }
+
+    #[test]
+    fn a_closed_container_shows_nothing_on_request() {
+        let mut state = make_state_with_container();
+        make_closeable(&mut state, "bag");
+        gmcp(&mut state);
+        let bag = state.players[&CLIENT].inventory.iter().find(|o| o.template_id == "bag").unwrap().id.clone();
+        state.gmcp_request(CLIENT, "Char.Items.Contents", &format!("\"{bag}\""));
+        assert!(gmcp(&mut state).is_empty());
+        execute(Command::Open("bag".into()), CLIENT, &mut state);
+        gmcp(&mut state);
+        state.gmcp_request(CLIENT, "Char.Items.Contents", &format!("\"{bag}\""));
+        assert_eq!(named(&gmcp(&mut state), CLIENT, "Char.Items.List").len(), 1);
+    }
+
+    #[test]
+    fn room_info_names_have_no_colour_tags() {
+        let mut state = make_state();
+        state.world.get_room_mut(ROOM_ID).unwrap().name = "{R}Red{/} Room".into();
+        assert_eq!(state.room_info(PlayerLocation::room(ROOM_ID)).unwrap()["name"], "Red Room");
     }
 
     #[test]
@@ -2396,6 +2946,96 @@ mod tests {
         assert_eq!(p.inventory.len(), snap.inventory.len());
     }
 
+    fn make_closeable(state: &mut GameState, id: &str) {
+        state.world.object_registry.get_mut(id).unwrap().flags.push(ObjectFlag::Closeable);
+    }
+
+    #[test]
+    fn a_closeable_locker_starts_closed_and_refuses_until_opened() {
+        let mut state = make_state_with_locker();
+        make_closeable(&mut state, "locker");
+        state.players.get_mut(&CLIENT).unwrap().locker = vec![ObjectInstance::new("pebble")];
+        let (out, _) = execute(Command::LookIn("locker".into()), CLIENT, &mut state);
+        assert_eq!(out, "You can't look in your locker; it's closed.\n");
+        let (out, _) = execute(Command::GetFrom { item: "pebble".into(), container: "locker".into() }, CLIENT, &mut state);
+        assert_eq!(out, "Your locker is closed.\n");
+        let (out, _) = execute(Command::PutIn { item: "bag".into(), container: "locker".into() }, CLIENT, &mut state);
+        assert_eq!(out, "Your locker is closed.\n");
+        let (out, _) = execute(Command::Get("locker.all".into()), CLIENT, &mut state);
+        assert_eq!(out, "Your locker is closed.\n");
+        assert_eq!(state.players[&CLIENT].locker.len(), 1);
+    }
+
+    #[test]
+    fn opening_the_locker_shows_its_contents_and_closing_it_shuts_it() {
+        let mut state = make_state_with_locker();
+        make_closeable(&mut state, "locker");
+        state.players.get_mut(&CLIENT).unwrap().locker = vec![ObjectInstance::new("pebble")];
+        let (out, _) = execute(Command::Open("locker".into()), CLIENT, &mut state);
+        assert!(out.contains("swings open") && out.contains("1. a pebble"), "got: {out}");
+        let (out, _) = execute(Command::Open("locker".into()), CLIENT, &mut state);
+        assert_eq!(out, "Your locker is already open.\n");
+        let (out, _) = execute(Command::GetFrom { item: "pebble".into(), container: "locker".into() }, CLIENT, &mut state);
+        assert_eq!(out, "You take a pebble from your locker.\n");
+        let (out, _) = execute(Command::Close("locker".into()), CLIENT, &mut state);
+        assert_eq!(out, "You close your locker.\n");
+        let (out, _) = execute(Command::Close("locker".into()), CLIENT, &mut state);
+        assert_eq!(out, "Your locker is already closed.\n");
+    }
+
+    #[test]
+    fn a_closed_locker_does_not_reveal_what_it_holds() {
+        let mut state = make_state_with_locker();
+        make_closeable(&mut state, "locker");
+        state.players.get_mut(&CLIENT).unwrap().inventory.clear();
+        state.players.get_mut(&CLIENT).unwrap().locker = vec![ObjectInstance::new("pebble")];
+        let (held, _) = execute(Command::Get("pebble locker".into()), CLIENT, &mut state);
+        let (absent, _) = execute(Command::Get("feather locker".into()), CLIENT, &mut state);
+        assert_eq!(held, "Your locker is closed.\n");
+        assert_eq!(absent, held, "the same answer whether or not the item is inside");
+    }
+
+    #[test]
+    fn each_player_opens_their_own_locker() {
+        let mut state = make_state_with_locker();
+        make_closeable(&mut state, "locker");
+        execute(Command::Open("locker".into()), CLIENT, &mut state);
+        let (out, _) = execute(Command::LookIn("locker".into()), 2, &mut state);
+        assert_eq!(out, "You can't look in your locker; it's closed.\n", "Bob's locker is still shut");
+    }
+
+    #[test]
+    fn examining_a_closeable_container_says_whether_it_is_open() {
+        let mut state = make_state_with_locker();
+        make_closeable(&mut state, "locker");
+        let (out, _) = execute(Command::Examine("locker".into()), CLIENT, &mut state);
+        assert_eq!(out, "A tall steel locker.\nIt is closed.\n");
+        execute(Command::Open("locker".into()), CLIENT, &mut state);
+        let (out, _) = execute(Command::Examine("locker".into()), CLIENT, &mut state);
+        assert_eq!(out, "A tall steel locker.\nIt is open.\n");
+        let (out, _) = execute(Command::Examine("bag".into()), CLIENT, &mut state);
+        assert_eq!(out, "A sturdy canvas bag.\n", "a bag with no lid says nothing about it");
+    }
+
+    #[test]
+    fn a_carried_closeable_case_opens_and_closes() {
+        let mut state = make_state_with_container();
+        make_closeable(&mut state, "bag");
+        let (out, _) = execute(Command::PutIn { item: "pebble".into(), container: "bag".into() }, CLIENT, &mut state);
+        assert_eq!(out, "A canvas bag is closed.\n");
+        let (out, _) = execute(Command::Open("bag".into()), CLIENT, &mut state);
+        assert_eq!(out, "You open a canvas bag.\nA canvas bag is empty.\n");
+        let (out, _) = execute(Command::PutIn { item: "pebble".into(), container: "bag".into() }, CLIENT, &mut state);
+        assert_eq!(out, "You put a pebble in a canvas bag.\n");
+    }
+
+    #[test]
+    fn a_bag_without_a_lid_does_not_close() {
+        let mut state = make_state_with_container();
+        let (out, _) = execute(Command::Close("bag".into()), CLIENT, &mut state);
+        assert_eq!(out, "A canvas bag doesn't close.\n");
+    }
+
     #[test]
     fn locker_contents_belong_to_each_player() {
         let mut state = make_state_with_locker();
@@ -2420,6 +3060,7 @@ mod tests {
     #[test]
     fn carried_lockpicks_do_not_hide_the_locker() {
         let mut state = make_state_with_locker();
+        make_closeable(&mut state, "locker");
         state.world.object_registry.get_mut("pebble").unwrap().names = vec!["lockpicks".into()];
         let (out, _) = execute(Command::Open("lock".into()), CLIENT, &mut state);
         assert!(out.contains("swings open"), "the carried pebble is named 'lockpicks'; got: {out}");
@@ -2643,12 +3284,10 @@ mod tests {
     }
 
     #[test]
-    fn open_and_close_a_carried_container() {
+    fn opening_a_bag_without_a_lid_shows_what_is_inside() {
         let mut state = make_state_with_container();
         let (out, _) = execute(Command::Open("bag".into()), CLIENT, &mut state);
-        assert!(out.contains("empty"), "got: {out}");
-        let (out, _) = execute(Command::Close("bag".into()), CLIENT, &mut state);
-        assert_eq!(out, "You close a canvas bag.\n");
+        assert_eq!(out, "A canvas bag is empty.\n");
         let (out, _) = execute(Command::Open("pebble".into()), CLIENT, &mut state);
         assert_eq!(out, "You can't open a pebble.\n");
     }

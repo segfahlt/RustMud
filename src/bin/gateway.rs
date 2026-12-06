@@ -12,7 +12,7 @@ use tokio::net::tcp::OwnedReadHalf;
 
 use rustmud::color::colorize;
 use rustmud::proto::{GameMsg, GatewayMsg};
-use rustmud::telnet::{LineDecoder, DO_NAWS};
+use rustmud::telnet::{gmcp_frame, gmcp_route, GmcpIn, GmcpRoute, GmcpSupport, LineDecoder, DO_NAWS, WILL_GMCP};
 
 const TCP_ADDR:    &str = "0.0.0.0:4000";
 const SOCKET_PATH: &str = "/tmp/rustmud.sock";
@@ -38,7 +38,7 @@ type UnixWriter = tokio::net::unix::OwnedWriteHalf;
 
 // Per-connection state the gateway retains across game reboots.
 struct ClientInfo {
-    out:          mpsc::Sender<String>,
+    out:          mpsc::Sender<Vec<u8>>,
     pending:      Arc<AtomicUsize>,
     busy:         BusyNotice,
     writer_task:  JoinHandle<()>,
@@ -49,15 +49,33 @@ struct ClientInfo {
     /// False when the latest window size could not be queued (input caps); it is
     /// sent with the client's next input instead.
     window_sent:  bool,
+    /// True when a GmcpReady could not be queued (input caps); it is sent with
+    /// the client's next input instead.
+    gmcp_owed:    bool,
+    hello_logged: bool,
     // TODO: auto-detect via TTYPE/MTTS telnet negotiation; allow player override with `color on/off`
     color:        bool,
+    /// Kept here, not in the game, so it survives game reboots like the connection does.
+    gmcp:         GmcpSupport,
 }
 
 impl ClientInfo {
     /// Queues text without waiting. Returns false if the client's queue is full
     /// or its writer has died.
     fn deliver(&self, text: &str) -> bool {
-        self.out.try_send(colorize(text, self.color)).is_ok()
+        self.deliver_bytes(colorize(text, self.color).into_bytes())
+    }
+
+    fn deliver_bytes(&self, bytes: Vec<u8>) -> bool {
+        self.out.try_send(bytes).is_ok()
+    }
+
+    /// Tells a GMCP client why the connection is about to close.
+    fn goodbye(&self, reason: &str) {
+        if self.gmcp.allows("Core.Goodbye") {
+            let data = serde_json::to_string(reason).unwrap_or_default();
+            self.deliver_bytes(gmcp_frame("Core.Goodbye", &data));
+        }
     }
 
     /// Stops reading from the client. Queued output is still flushed by the
@@ -189,6 +207,7 @@ enum Event {
     ClientConnected(ClientId, SocketAddr, OwnedReadHalf, TcpWriter),
     ClientInput(ClientId, String),
     ClientWindow(ClientId, u16, u16),
+    ClientGmcp(ClientId, Vec<GmcpIn>),
     ClientDropped(ClientId),
     GameConnected(UnixWriter),
     GameMsg(GatewayMsg),
@@ -234,7 +253,7 @@ async fn main() {
                 }
                 eprintln!("Client {id} connected from {addr}");
                 // A fresh socket's send buffer is empty, so this tiny write cannot block.
-                let _ = writer.try_write(&DO_NAWS);
+                let _ = writer.try_write(&[DO_NAWS, WILL_GMCP].concat());
                 let (out, out_rx) = mpsc::channel(CLIENT_QUEUE);
                 let writer_task = tokio::spawn(client_writer(id, writer, out_rx, reader_tx.clone()));
                 // The reader is started here, by this loop, rather than in the accept
@@ -244,6 +263,7 @@ async fn main() {
                 clients.insert(id, ClientInfo {
                     out, pending: Arc::new(AtomicUsize::new(0)), busy: BusyNotice::default(),
                     writer_task, reader, addr, character_id: None, window: None, window_sent: true, color: true,
+                    gmcp: GmcpSupport::default(), gmcp_owed: false, hello_logged: false,
                 });
                 match &game {
                     Some(gw) => gw.send_control(GameMsg::Connect {
@@ -258,6 +278,9 @@ async fn main() {
                 let Some(info) = clients.get_mut(&id) else { continue };
                 if let (false, Some((width, height)), Some(gw)) = (info.window_sent, info.window, &game) {
                     info.window_sent = gw.send_capped(GameMsg::WindowSize { client_id: id, width, height }, &info.pending).is_ok();
+                }
+                if let (true, Some(gw)) = (info.gmcp_owed, &game) {
+                    info.gmcp_owed = gw.send_capped(GameMsg::GmcpReady { client_id: id }, &info.pending).is_err();
                 }
                 let refused = match &game {
                     Some(gw) => gw.send_input(id, line, &info.pending).err(),
@@ -284,6 +307,39 @@ async fn main() {
                     Some(gw) => gw.send_capped(GameMsg::WindowSize { client_id: id, width, height }, &info.pending).is_ok(),
                     None     => true,
                 };
+            }
+
+            Event::ClientGmcp(id, events) => {
+                let Some(info) = clients.get_mut(&id) else { continue };
+                let mut gained = false;
+                let mut replies = Vec::new();
+                for event in &events {
+                    gained |= info.gmcp.apply(event);
+                    let GmcpIn::Message { name, data } = event else { continue };
+                    match gmcp_route(name) {
+                        GmcpRoute::Gateway => {}
+                        GmcpRoute::Hello   => if !info.hello_logged {
+                            info.hello_logged = true;
+                            let short: String = data.chars().take(120).collect();
+                            eprintln!("Client {id} GMCP hello: {short:?}");
+                        },
+                        GmcpRoute::Ping    => if info.gmcp.enabled { replies.push(gmcp_frame("Core.Ping", "")) },
+                        GmcpRoute::Game    => if let Some(gw) = &game {
+                            let msg = GameMsg::Gmcp { client_id: id, message: name.clone(), data: data.clone() };
+                            // A refused request just goes unanswered; the client can ask again.
+                            let _ = gw.send_capped(msg, &info.pending);
+                        },
+                    }
+                }
+                for frame in replies {
+                    send_client(&mut clients, &game, id, frame);
+                }
+                let Some(info) = clients.get_mut(&id) else { continue };
+                // A lost GmcpReady would leave the client without its name, status
+                // and lists, so a refused one is owed and retried with the next input.
+                if let (true, Some(gw)) = (gained, &game) {
+                    info.gmcp_owed = gw.send_capped(GameMsg::GmcpReady { client_id: id }, &info.pending).is_err();
+                }
             }
 
             Event::ClientDropped(id) => {
@@ -313,8 +369,13 @@ async fn main() {
                         if let Some((width, height)) = clients[&id].window {
                             gw.send_control(GameMsg::WindowSize { client_id: id, width, height });
                         }
+                        // A new game process knows nothing of this client's GMCP.
+                        if clients[&id].gmcp.is_active() {
+                            gw.send_control(GameMsg::GmcpReady { client_id: id });
+                        }
                         if let Some(info) = clients.get_mut(&id) {
                             info.window_sent = true;
+                            info.gmcp_owed = false;
                         }
                     }
                 }
@@ -324,6 +385,12 @@ async fn main() {
                 GatewayMsg::Output { client_id, text } => {
                     write_client(&mut clients, &game, client_id, &text);
                 }
+                GatewayMsg::Gmcp { client_id, message, data } => {
+                    let allowed = clients.get(&client_id).is_some_and(|c| c.gmcp.allows(&message));
+                    if allowed {
+                        send_client(&mut clients, &game, client_id, gmcp_frame(&message, &data));
+                    }
+                }
                 GatewayMsg::Broadcast { text } => {
                     let ids: Vec<ClientId> = clients.keys().copied().collect();
                     for id in ids {
@@ -332,6 +399,7 @@ async fn main() {
                 }
                 GatewayMsg::Disconnect { client_id } => {
                     if let Some(info) = clients.remove(&client_id) {
+                        info.goodbye("Goodbye.");
                         drop(info.close());
                         eprintln!("Client {client_id} disconnected by game.");
                     }
@@ -346,6 +414,7 @@ async fn main() {
                     eprintln!("Disconnecting all clients: {message}");
                     for (_, info) in clients.drain() {
                         info.deliver(&format!("\n{message}\n"));
+                        info.goodbye(&message);
                         drop(info.close());
                     }
                 }
@@ -354,6 +423,7 @@ async fn main() {
                     let mut writers = Vec::new();
                     for (_, info) in clients.drain() {
                         info.deliver("\nThe game is shutting down. Goodbye!\n");
+                        info.goodbye("The game is shutting down.");
                         writers.push(info.close());
                     }
                     // Give queued goodbyes a moment to reach clients before exiting.
@@ -414,6 +484,10 @@ async fn client_reader(id: ClientId, mut reader: OwnedReadHalf, tx: mpsc::Sender
                 {
                     return;
                 }
+                let gmcp = decoder.take_gmcp();
+                if !gmcp.is_empty() && tx.send(Event::ClientGmcp(id, gmcp)).await.is_err() {
+                    return;
+                }
             }
         }
     }
@@ -429,11 +503,11 @@ async fn client_reader(id: ClientId, mut reader: OwnedReadHalf, tx: mpsc::Sender
 async fn client_writer(
     id:     ClientId,
     mut writer: TcpWriter,
-    mut rx: mpsc::Receiver<String>,
+    mut rx: mpsc::Receiver<Vec<u8>>,
     events: mpsc::Sender<Event>,
 ) {
-    while let Some(text) = rx.recv().await {
-        match tokio::time::timeout(WRITE_TIMEOUT, writer.write_all(text.as_bytes())).await {
+    while let Some(bytes) = rx.recv().await {
+        match tokio::time::timeout(WRITE_TIMEOUT, writer.write_all(&bytes)).await {
             Ok(Ok(())) => {}
             Ok(Err(_)) => {
                 let _ = events.send(Event::ClientDropped(id)).await;
@@ -487,7 +561,19 @@ fn write_client(
     text:    &str,
 ) {
     let Some(info) = clients.get(&id) else { return };
-    if info.deliver(text) { return; }
+    let bytes = colorize(text, info.color).into_bytes();
+    send_client(clients, game, id, bytes);
+}
+
+/// Queues raw bytes for a client; see `write_client`.
+fn send_client(
+    clients: &mut HashMap<ClientId, ClientInfo>,
+    game:    &Option<GameLink>,
+    id:      ClientId,
+    bytes:   Vec<u8>,
+) {
+    let Some(info) = clients.get(&id) else { return };
+    if info.deliver_bytes(bytes) { return; }
     eprintln!("Client {id} is not reading its output; dropping.");
     if let Some(info) = clients.remove(&id) {
         info.kill();
@@ -631,7 +717,7 @@ mod tests {
         let task = tokio::spawn(client_writer(9, sw, out_rx, events_tx));
         // Writes to a closed peer fail after the first RST; keep sending until one does.
         for _ in 0..50 {
-            if out.send("x".repeat(65536)).await.is_err() { break; }
+            if out.send(vec![b'x'; 65536]).await.is_err() { break; }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         let ev = tokio::time::timeout(Duration::from_secs(5), events_rx.recv()).await.unwrap();

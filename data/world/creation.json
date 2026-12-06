@@ -49,7 +49,7 @@
         {"template_id": "spare_components", "quantity": 1},
         {"template_id": "work_gloves", "quantity": 1}
       ],
-      "arrival_note": "Engineering intake is in Bay 7. Bring your credentials chip — they'll want to see your certification rating.",
+      "arrival_note": "Engineering intake is in Bay 7. Bring your credentials chip. They'll want to see your certification rating.",
       "locker_note": "The locker smells of machine oil; a strip of grip tape has been added to the shelf edge."
     },
     {
@@ -277,13 +277,28 @@
       "id": "knowledge",
       "group": "Technology",
       "label": "Knowledge data chip",
-      "blurb": "A specialist Earth database in a field of your choice.",
+      "blurb": "A specialist Earth database in a field you choose.",
       "template_id": "knowledge_data_chip",
       "quantity": 1,
       "prompt": {
-        "question": "Which field does the chip cover (engineering, biology, history, law, ...)?",
+        "question": "Which field does the chip cover?",
         "sets": "name",
-        "name_format": "a knowledge data chip ({})"
+        "name_format": "a knowledge data chip ({})",
+        "property": "field",
+        "choices": [
+          {"id": "medicine", "label": "Medicine"},
+          {"id": "engineering", "label": "Engineering"},
+          {"id": "electronics", "label": "Electronics"},
+          {"id": "biology", "label": "Biology"},
+          {"id": "agriculture", "label": "Agriculture & Botany"},
+          {"id": "geology", "label": "Geology & Mining"},
+          {"id": "chemistry", "label": "Chemistry"},
+          {"id": "physics", "label": "Physics"},
+          {"id": "law", "label": "Law"},
+          {"id": "history", "label": "History"},
+          {"id": "economics", "label": "Economics & Trade"},
+          {"id": "tactics", "label": "Military Tactics"}
+        ]
       }
     },
     {
