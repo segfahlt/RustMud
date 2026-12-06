@@ -29,6 +29,8 @@ Making the world feel real and characters worth playing.
 - [x] Objects: items that exist in rooms and can be picked up
 - [x] Inventory: players carry items, `get`/`drop`/`inventory` commands, stacks, containers
 - [x] Equipment: wear slots, `wield`/`wear`/`remove`/`equipment` commands
+- [x] Character creation: profession, five personal Earth items, personal locker in Cargo Bay 3 with the profession kit
+- [ ] Profession starting skills (needs the skill system)
 - [ ] Character stats: strength, dexterity, constitution, etc.
 - [ ] Character advancement: experience points, levels
 - [ ] `sethome` command (home_location field already wired in CharacterFile)

@@ -22,6 +22,27 @@ pub use room::{Direction, Room};
 pub use worldmap::WorldMap;
 pub use zone::Zone;
 
+/// Floor objects after a restart: the saved objects, plus any fixture in the
+/// data files that the save lacks. Play never removes a fixture, so a missing
+/// one was added to the data after the save was written.
+pub fn restore_floor(from_data: &[ObjectInstance], saved: &[ObjectInstance], registry: &ObjectRegistry) -> Vec<ObjectInstance> {
+    let mut objects = saved.to_vec();
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    for obj in from_data {
+        let is_fixture = registry.get(&obj.template_id).is_some_and(|t| t.category.is_fixture());
+        if !is_fixture {
+            continue;
+        }
+        let nth = seen.entry(&obj.template_id).or_default();
+        *nth += 1;
+        // The nth copy in the data is new if the save has fewer than n.
+        if saved.iter().filter(|s| s.template_id == obj.template_id).count() < *nth {
+            objects.push(obj.clone());
+        }
+    }
+    objects
+}
+
 /// The lowest stage an Area may slide back to: the highest `minimum_stage` of its
 /// permanent fixtures. A built road is not a floor; roads decay without upkeep.
 pub fn fixture_floor(objects: &[ObjectInstance], registry: &ObjectRegistry) -> EvolutionStage {
@@ -245,6 +266,17 @@ impl World {
             }
         }
 
+        // A player has a single locker, so a second kind of personal container
+        // would show the same contents.
+        let mut personal: Vec<&str> = self.object_registry.values()
+            .filter(|t| t.is_personal() && t.is_container())
+            .map(|t| t.id.as_str())
+            .collect();
+        if personal.len() > 1 {
+            personal.sort();
+            errors.push(format!("Only one personal container template is supported; found {}", personal.join(", ")));
+        }
+
         errors
     }
 
@@ -329,6 +361,38 @@ mod tests {
         assert_eq!(coords[0], coord(1, 0));
         assert_eq!(coords[1], coord(2, 0));
         assert_eq!(coords[2], coord(3, 0));
+    }
+
+    #[test]
+    fn restore_floor_adds_fixtures_new_to_the_data() {
+        let mut registry = ObjectRegistry::new();
+        for (id, category) in [("locker", "structural"), ("note", "data")] {
+            let t: ObjectTemplate = serde_json::from_str(&format!(
+                r#"{{"id":"{id}","names":["{id}"],"short":"a {id}","room_look":"","description":"","category":"{category}"}}"#
+            )).unwrap();
+            registry.insert(id.to_string(), t);
+        }
+        let data = vec![ObjectInstance::new("locker"), ObjectInstance::new("note")];
+        let restored = restore_floor(&data, &[], &registry);
+        let ids: Vec<&str> = restored.iter().map(|o| o.template_id.as_str()).collect();
+        assert_eq!(ids, vec!["locker"], "a taken note stays taken; the new fixture appears");
+        let again = restore_floor(&data, &restored, &registry);
+        assert_eq!(again.len(), 1, "a fixture already saved is not doubled");
+        let two = vec![ObjectInstance::new("locker"), ObjectInstance::new("locker")];
+        assert_eq!(restore_floor(&two, &restored, &registry).len(), 2, "a second copy added to the data appears");
+    }
+
+    #[test]
+    fn validate_allows_only_one_personal_container_template() {
+        let mut world = make_world();
+        for id in ["locker", "footlocker"] {
+            let t: ObjectTemplate = serde_json::from_str(&format!(
+                r#"{{"id":"{id}","names":["{id}"],"short":"","room_look":"","description":"","category":"structural",
+                    "flags":["PERSONAL"],"capacity":10}}"#)).unwrap();
+            world.object_registry.insert(id.to_string(), t);
+        }
+        let errors = world.validate();
+        assert!(errors.iter().any(|e| e.contains("footlocker, locker")), "{errors:?}");
     }
 
     #[test]

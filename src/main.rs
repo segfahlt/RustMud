@@ -22,13 +22,15 @@ use rustmud::persist::{
 use rustmud::proto::{GameMsg, GatewayMsg};
 use rustmud::world::loader::{flush_room_id_sequence, load_world};
 use rustmud::world::mob_gen;
-use rustmud::world::{AreaRef, HexCoord, PlayerLocation, World};
+use rustmud::world::{restore_floor, AreaRef, HexCoord, PlayerLocation, World};
+use rustmud::creation::{CreationConfig, Draft, Outcome, Step};
 
 const SOCKET_PATH:  &str = "/tmp/rustmud.sock";
 const ACCOUNTS_DIR: &str = "data/accounts";
 const CHARS_DIR:    &str = "data/characters";
 const SAVE_PATH:    &str = "data/save/state.json";
 const CLOCK_CONFIG: &str = "data/world/clock.json";
+const CREATION_CONFIG: &str = "data/world/creation.json";
 const PLAYERS_DIR:  &str = "data/state/players";
 const AUTOSAVE_INTERVAL: Duration = Duration::from_secs(60);
 const MAX_PASSWORD_ATTEMPTS: u8 = 3;
@@ -85,7 +87,10 @@ enum SessionState {
     NeedNewPassword     { username: String },
     NeedPasswordConfirm { username: String, hash: String },
     CharacterSelect     { account_id: String },
-    NeedCharName        { account_id: String },
+    /// `draft` is kept when the chosen name was taken during creation, so only
+    /// the name has to be chosen again.
+    NeedCharName        { account_id: String, draft: Option<Box<Draft>> },
+    Creating            { account_id: String, draft: Box<Draft> },
     Playing             { account_id: String, character_id: String, permissions: HashSet<Permission> },
 }
 
@@ -214,6 +219,17 @@ async fn main() {
         eprintln!("Error loading clock settings: {e}");
         std::process::exit(1);
     });
+    let creation = CreationConfig::load(Path::new(CREATION_CONFIG)).unwrap_or_else(|e| {
+        eprintln!("Error loading character creation settings: {e}");
+        std::process::exit(1);
+    });
+    let creation_errors = creation.validate(&world.object_registry);
+    if !creation_errors.is_empty() {
+        for e in &creation_errors {
+            eprintln!("{CREATION_CONFIG}: {e}");
+        }
+        std::process::exit(1);
+    }
 
     let mut save = load_world_save(Path::new(SAVE_PATH)).unwrap_or_else(|e| {
         eprintln!("Error loading save file {SAVE_PATH}: {e}");
@@ -237,14 +253,15 @@ async fn main() {
         }
     }
 
-    // Restore floor object state: replace each area/room's objects with the saved snapshot.
-    // Areas and rooms not present in the save keep their JSON-loaded initial state.
+    // Restore floor object state from the saved snapshot. Areas and rooms not
+    // present in the save keep their JSON-loaded initial state.
+    let world_registry = world.object_registry.clone();
     for zone in world.zones_mut() {
         let coord = zone.coord;
         for area in zone.areas_mut() {
             let key = format!("{}:{}:{}", coord.q, coord.r, area.id);
             if let Some(objects) = save.area_objects.get(&key) {
-                area.objects = objects.clone();
+                area.objects = restore_floor(&area.objects, objects, &world_registry);
             }
             if let Some(evolution) = save.area_evolution.get(&key) {
                 area.evolution = evolution.clone();
@@ -253,11 +270,12 @@ async fn main() {
     }
     for (&room_id, room) in world.rooms.iter_mut() {
         if let Some(objects) = save.room_objects.get(&room_id) {
-            room.objects = objects.clone();
+            room.objects = restore_floor(&room.objects, objects, &world_registry);
         }
     }
 
     let mut state    = GameState::new(world);
+    state.creation   = creation;
     state.restore_generated_mobs(save.generated_mob_templates.clone());
     let now_ms = unix_ms_now();
     state.clock = match save.clock {
@@ -439,7 +457,7 @@ async fn handle_msg(
             sessions.insert(client_id, SessionState::NeedUsername);
             send(writer, GatewayMsg::Output {
                 client_id,
-                text: format!("{INTRO_BANNER}Username: "),
+                text: format!("{INTRO_BANNER}(Type 'quit' to leave.)\nUsername: "),
             }).await;
         }
         GameMsg::Input { client_id, line } => {
@@ -485,6 +503,14 @@ async fn dispatch(
     signal_tx:  &tokio::sync::mpsc::Sender<Signal>,
     auth_tx:    &AuthPool,
 ) -> Option<SessionState> {
+    if quits_before_playing(&current, &input) {
+        if let SessionState::Authenticating { ticket } = current {
+            auth_tx.cancel(ticket);
+        }
+        send(writer, GatewayMsg::Output { client_id, text: "Goodbye.\n".to_string() }).await;
+        send(writer, GatewayMsg::Disconnect { client_id }).await;
+        return None;
+    }
     match current {
         SessionState::NeedUsername =>
             on_username(client_id, input, writer).await,
@@ -498,8 +524,10 @@ async fn dispatch(
             on_confirm_password(client_id, input, username, hash, auth_tx),
         SessionState::CharacterSelect { account_id } =>
             on_char_select(client_id, input, account_id, state, sessions, writer).await,
-        SessionState::NeedCharName { account_id } =>
-            on_char_name(client_id, input, account_id, state, sessions, writer).await,
+        SessionState::NeedCharName { account_id, draft } =>
+            on_char_name(client_id, input, account_id, draft, state, writer).await,
+        SessionState::Creating { account_id, draft } =>
+            on_creating(client_id, input, account_id, draft, state, sessions, writer).await,
         SessionState::Playing { account_id, character_id, permissions } =>
             on_command(client_id, input, account_id, character_id, permissions, state, writer, signal_tx).await,
     }
@@ -776,7 +804,7 @@ async fn on_char_select(
             client_id,
             text: "Character name (letters only, 3–24 chars): ".to_string(),
         }).await;
-        return Some(SessionState::NeedCharName { account_id });
+        return Some(SessionState::NeedCharName { account_id, draft: None });
     }
 
     if let Ok(num) = lower.parse::<usize>() {
@@ -808,8 +836,8 @@ async fn on_char_name(
     client_id:  u32,
     input:      String,
     account_id: String,
+    draft:      Option<Box<Draft>>,
     state:      &mut GameState,
-    sessions:   &mut HashMap<u32, SessionState>,
     writer:     &mut tokio::net::unix::OwnedWriteHalf,
 ) -> Option<SessionState> {
     if !is_valid_char_name(&input) {
@@ -817,16 +845,66 @@ async fn on_char_name(
             client_id,
             text: "Name must be 3–24 letters only. Try again: ".to_string(),
         }).await;
-        return Some(SessionState::NeedCharName { account_id });
+        return Some(SessionState::NeedCharName { account_id, draft });
     }
-    let char_id = input.to_lowercase();
-    if character_name_taken(Path::new(CHARS_DIR), &char_id) {
+    if character_name_taken(Path::new(CHARS_DIR), &input.to_lowercase()) {
         send(writer, GatewayMsg::Output {
             client_id,
             text: "That name is taken. Try again: ".to_string(),
         }).await;
-        return Some(SessionState::NeedCharName { account_id });
+        return Some(SessionState::NeedCharName { account_id, draft });
     }
+    let draft = named_draft(draft, input);
+    let text = format!("\n{}", draft.screen(&state.creation, &state.world.object_registry));
+    send(writer, GatewayMsg::Output { client_id, text }).await;
+    Some(SessionState::Creating { account_id, draft })
+}
+
+async fn on_creating(
+    client_id:  u32,
+    input:      String,
+    account_id: String,
+    mut draft:  Box<Draft>,
+    state:      &mut GameState,
+    sessions:   &mut HashMap<u32, SessionState>,
+    writer:     &mut tokio::net::unix::OwnedWriteHalf,
+) -> Option<SessionState> {
+    match draft.input(&input, &state.creation, &state.world.object_registry) {
+        Outcome::Continue(text) => {
+            send(writer, GatewayMsg::Output { client_id, text }).await;
+            Some(SessionState::Creating { account_id, draft })
+        }
+        Outcome::Cancel => {
+            let text = match load_account(Path::new(ACCOUNTS_DIR), &account_id) {
+                Ok(Some(account)) => format!("Character not created.\n{}", char_select_screen(&account, state)),
+                _                 => ACCOUNT_UNREADABLE.to_string(),
+            };
+            send(writer, GatewayMsg::Output { client_id, text }).await;
+            Some(SessionState::CharacterSelect { account_id })
+        }
+        Outcome::Finish => finish_character(client_id, account_id, *draft, state, sessions, writer).await,
+    }
+}
+
+async fn finish_character(
+    client_id:  u32,
+    account_id: String,
+    draft:      Draft,
+    state:      &mut GameState,
+    sessions:   &mut HashMap<u32, SessionState>,
+    writer:     &mut tokio::net::unix::OwnedWriteHalf,
+) -> Option<SessionState> {
+    let input = draft.name.clone();
+    let char_id = input.to_lowercase();
+    // Someone else may have taken the name while this player was choosing.
+    if character_name_taken(Path::new(CHARS_DIR), &char_id) {
+        send(writer, GatewayMsg::Output {
+            client_id,
+            text: "That name was taken while you were choosing. Pick another name: ".to_string(),
+        }).await;
+        return Some(SessionState::NeedCharName { account_id, draft: Some(Box::new(draft)) });
+    }
+    let profession = draft.profession.map(|n| state.creation.professions[n].clone());
 
     let is_first_character = std::fs::read_dir(Path::new(CHARS_DIR))
         .map(|mut d| d.next().is_none())
@@ -851,6 +929,7 @@ async fn on_char_name(
         home_location: None,
         permissions,
         faction:       Faction::default(),
+        profession:    profession.as_ref().map(|p| p.id.clone()),
     }).unwrap_or_else(|e| eprintln!("Could not write character: {e}"));
 
     match load_account(Path::new(ACCOUNTS_DIR), &account_id) {
@@ -868,13 +947,19 @@ async fn on_char_name(
     } else {
         ""
     };
+    let arrival = profession.as_ref().map_or(String::new(), |p| format!("{{y}}{}{{/}}\n", p.arrival_note));
     send(writer, GatewayMsg::Output {
         client_id,
-        text: format!("Welcome to RustMud, {input}!{welcome_suffix} Type 'help' for commands.\n\n"),
+        text: format!(
+            "Welcome to RustMud, {input}!{welcome_suffix} Type 'help' for commands.\n\n{arrival}\
+             The pod's display blinks: your belongings are waiting in your locker in Cargo Bay 3, east of here.\n\n"
+        ),
     }).await;
 
     match restore_character(client_id, &char_id, state, sessions, writer, true).await {
         Ok(s) => {
+            state.outfit_new_character(client_id, &draft);
+            save_player(client_id, &char_id, state);
             send(writer, GatewayMsg::Authenticated { client_id, character_id: char_id }).await;
             Some(s)
         }
@@ -1068,18 +1153,15 @@ async fn restore_character(
     state.more.remove(&client_id);
     state.add_player(client_id, character_id, display_name, location);
 
+    if let Some(cs) = &player_save {
+        state.restore_saved(client_id, cs);
+    }
     if let Some(p) = state.players.get_mut(&client_id) {
         p.core.health     = health;
         p.core.max_health = max_health;
         p.is_admin        = has_perm(&permissions, Permission::Admin);
         p.faction         = char_file.as_ref().map(|f| f.faction).unwrap_or_default();
-        if let Some(cs) = &player_save {
-            p.inventory  = cs.inventory.clone();
-            p.equipment  = cs.equipment.clone();
-            p.last_area  = cs.last_area;
-            p.preferred_page_length = cs.preferred_page_length;
-            p.preferred_page_width  = cs.preferred_page_width;
-        }
+        p.profession      = char_file.as_ref().and_then(|f| f.profession.clone());
     }
 
     let loc_desc = describe_location(client_id, state);
@@ -1413,14 +1495,35 @@ fn home_loc_for(character_id: &str) -> PlayerLocation {
 // Validation
 // ---------------------------------------------------------------------------
 
+/// `quit` closes the connection at any login or creation prompt. It cannot be
+/// a password (8 characters minimum). It is left alone while playing (the
+/// game's own `quit` runs) and while the player writes about an item, where
+/// it may be part of what they wrote.
+fn quits_before_playing(current: &SessionState, input: &str) -> bool {
+    let writing = matches!(current, SessionState::Creating { draft, .. } if matches!(draft.step, Step::Describe(_)));
+    input.trim().eq_ignore_ascii_case("quit") && !writing && !matches!(current, SessionState::Playing { .. })
+}
+
 fn is_valid_username(s: &str) -> bool {
     let len = s.len();
-    len >= 3 && len <= 24 && s.chars().all(|c| c.is_alphanumeric())
+    len >= 3 && len <= 24 && s.chars().all(|c| c.is_alphanumeric()) && !s.eq_ignore_ascii_case("quit")
 }
 
 fn is_valid_char_name(s: &str) -> bool {
     let len = s.len();
-    len >= 3 && len <= 24 && s.chars().all(|c| c.is_alphabetic())
+    len >= 3 && len <= 24 && s.chars().all(|c| c.is_alphabetic()) && !s.eq_ignore_ascii_case("quit")
+}
+
+/// The draft a name applies to: a new one, or the kept draft of a player
+/// whose first choice of name was taken, which goes straight back to its summary.
+fn named_draft(draft: Option<Box<Draft>>, name: String) -> Box<Draft> {
+    match draft {
+        Some(mut d) => {
+            d.name = name;
+            d
+        }
+        None => Box::new(Draft::new(name)),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1444,6 +1547,51 @@ async fn send_outbox(state: &mut GameState, writer: &mut tokio::net::unix::Owned
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quit_leaves_from_any_login_prompt() {
+        for state in [
+            SessionState::NeedUsername,
+            SessionState::NeedPassword { username: "a".into(), failures: 0 },
+            SessionState::CharacterSelect { account_id: "a".into() },
+            SessionState::Creating { account_id: "a".into(), draft: Box::new(Draft::new("Ann")) },
+        ] {
+            assert!(quits_before_playing(&state, " QUIT "));
+            assert!(!quits_before_playing(&state, "quitter"));
+        }
+    }
+
+    #[test]
+    fn quit_while_describing_an_item_is_part_of_the_answer() {
+        let mut draft = Draft::new("Ann");
+        draft.step = Step::Describe(0);
+        let writing = SessionState::Creating { account_id: "a".into(), draft: Box::new(draft) };
+        assert!(!quits_before_playing(&writing, "quit"));
+    }
+
+    #[test]
+    fn quit_is_not_a_name() {
+        assert!(!is_valid_username("Quit") && !is_valid_char_name("QUIT"));
+        assert!(is_valid_username("quitter") && is_valid_char_name("Quinn"));
+    }
+
+    #[test]
+    fn a_kept_draft_takes_the_new_name_and_keeps_its_choices() {
+        let mut kept = Draft::new("Ava");
+        kept.profession = Some(2);
+        kept.step = Step::Confirm;
+        let d = named_draft(Some(Box::new(kept)), "Avah".into());
+        assert_eq!((d.name.as_str(), d.profession, &d.step), ("Avah", Some(2), &Step::Confirm));
+        assert_eq!(*named_draft(None, "Bo".into()), Draft::new("Bo"));
+    }
+
+    #[test]
+    fn quit_while_playing_is_left_to_the_game() {
+        let playing = SessionState::Playing {
+            account_id: "a".into(), character_id: "c".into(), permissions: HashSet::new(),
+        };
+        assert!(!quits_before_playing(&playing, "quit"));
+    }
 
     fn state_with_player() -> GameState {
         let mut world = World::new();

@@ -1,0 +1,798 @@
+//! The character-creation steps after the name: profession, personal items,
+//! descriptions of the personal ones, and a final confirmation. The choices
+//! come from data/world/creation.json; the result fills the new character's
+//! locker in Cargo Bay 3.
+
+use std::collections::HashSet;
+use std::path::Path;
+
+use serde::Deserialize;
+
+use crate::color::escape_player_text;
+use crate::mob::Equipment;
+use crate::world::{ObjectInstance, ObjectRegistry};
+
+pub const TRANSIT_RECORD: &str = "transit_record";
+pub const SURVIVAL_GUIDE: &str = "survival_guide";
+const MAX_DESCRIPTION: usize = 300;
+const MAX_NAME:        usize = 60;
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct CreationConfig {
+    pub personal_item_count: usize,
+    /// Templates every new character is wearing when they wake.
+    #[serde(default)]
+    pub worn_at_start:       Vec<String>,
+    /// Put in every locker, whatever the profession.
+    #[serde(default)]
+    pub every_locker:        Vec<KitItem>,
+    pub professions:         Vec<Profession>,
+    pub personal_items:      Vec<PersonalItem>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Profession {
+    pub id:           String,
+    pub name:         String,
+    pub blurb:        String,
+    pub skills:       String,
+    pub kit:          Vec<KitItem>,
+    pub arrival_note: String,
+    pub locker_note:  String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct KitItem {
+    pub template_id: String,
+    #[serde(default = "one")]
+    pub quantity:    u32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PersonalItem {
+    pub id:          String,
+    pub group:       String,
+    pub label:       String,
+    pub blurb:       String,
+    pub template_id: String,
+    #[serde(default = "one")]
+    pub quantity:    u32,
+    #[serde(default)]
+    pub prompt:      Option<ItemPrompt>,
+}
+
+/// A question asked after the item is chosen. The answer becomes the item's
+/// description (added after the template's) or its name.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ItemPrompt {
+    pub question:    String,
+    #[serde(default)]
+    pub sets:        PromptSets,
+    /// For `sets: name`: the name with `{}` where the answer goes.
+    #[serde(default)]
+    pub name_format: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptSets {
+    #[default]
+    Description,
+    Name,
+}
+
+fn one() -> u32 { 1 }
+
+impl CreationConfig {
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    pub fn profession(&self, id: &str) -> Option<&Profession> {
+        self.professions.iter().find(|p| p.id == id)
+    }
+
+    /// Problems that would break creation; empty when the file is usable.
+    pub fn validate(&self, registry: &ObjectRegistry) -> Vec<String> {
+        let mut errors = Vec::new();
+        if self.professions.is_empty() {
+            errors.push("no professions".to_string());
+        }
+        if self.personal_item_count > self.personal_items.len() {
+            errors.push(format!("personal_item_count {} is more than the {} items offered",
+                self.personal_item_count, self.personal_items.len()));
+        }
+        for t in [TRANSIT_RECORD, SURVIVAL_GUIDE] {
+            if registry.get(t).is_none() {
+                errors.push(format!("template '{t}' is missing"));
+            }
+        }
+        let mut slots = Vec::new();
+        for id in &self.worn_at_start {
+            match registry.get(id).map(|t| t.equip_slot) {
+                None                                => errors.push(format!("worn_at_start: unknown template '{id}'")),
+                Some(None)                          => errors.push(format!("worn_at_start: '{id}' cannot be worn")),
+                Some(Some(slot)) if slots.contains(&slot) =>
+                    errors.push(format!("worn_at_start: two items for the {} slot", slot.label())),
+                Some(Some(slot))                    => slots.push(slot),
+            }
+        }
+        for k in &self.every_locker {
+            if registry.get(&k.template_id).is_none() {
+                errors.push(format!("every_locker: unknown template '{}'", k.template_id));
+            }
+            if k.quantity == 0 {
+                errors.push(format!("every_locker: quantity 0 for '{}'", k.template_id));
+            }
+        }
+        let mut ids = HashSet::new();
+        for p in &self.professions {
+            if !ids.insert(p.id.as_str()) {
+                errors.push(format!("profession id '{}' is used twice", p.id));
+            }
+            for k in &p.kit {
+                if registry.get(&k.template_id).is_none() {
+                    errors.push(format!("profession '{}': unknown template '{}'", p.id, k.template_id));
+                }
+                if k.quantity == 0 {
+                    errors.push(format!("profession '{}': quantity 0 for '{}'", p.id, k.template_id));
+                }
+            }
+        }
+        let mut ids = HashSet::new();
+        for i in &self.personal_items {
+            if !ids.insert(i.id.as_str()) {
+                errors.push(format!("personal item id '{}' is used twice", i.id));
+            }
+            if registry.get(&i.template_id).is_none() {
+                errors.push(format!("personal item '{}': unknown template '{}'", i.id, i.template_id));
+            }
+            if i.quantity == 0 {
+                errors.push(format!("personal item '{}': quantity 0", i.id));
+            }
+            if let Some(p) = &i.prompt {
+                let has_slot = p.name_format.as_deref().is_some_and(|f| f.contains("{}"));
+                if p.sets == PromptSets::Name && !has_slot {
+                    errors.push(format!("personal item '{}': a name prompt needs a name_format with {{}}", i.id));
+                }
+            }
+        }
+        errors
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Step {
+    Profession,
+    Items,
+    /// Asking the question of `picks[index]`.
+    Describe(usize),
+    Confirm,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pick {
+    pub item:   usize,
+    pub answer: Option<String>,
+}
+
+/// A character being created, carried in the session until it is confirmed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Draft {
+    pub name:       String,
+    pub profession: Option<usize>,
+    pub picks:      Vec<Pick>,
+    pub step:       Step,
+}
+
+pub enum Outcome {
+    /// Still creating; show this text.
+    Continue(String),
+    /// Confirmed: create the character.
+    Finish,
+    /// Abandoned: back to the character list.
+    Cancel,
+}
+
+const CANCEL_HINT: &str = "Type {G}cancel{/} at any step to stop without creating the character.\n";
+
+impl Draft {
+    pub fn new(name: impl Into<String>) -> Self {
+        Draft { name: name.into(), profession: None, picks: vec![], step: Step::Profession }
+    }
+
+    pub fn screen(&self, cfg: &CreationConfig, registry: &ObjectRegistry) -> String {
+        match self.step {
+            Step::Profession  => profession_menu(cfg),
+            Step::Items       => item_menu(cfg, &self.picks),
+            Step::Describe(i) => describe_prompt(cfg, &self.picks[i]),
+            Step::Confirm     => self.summary(cfg, registry),
+        }
+    }
+
+    pub fn input(&mut self, input: &str, cfg: &CreationConfig, registry: &ObjectRegistry) -> Outcome {
+        let input = input.trim();
+        // While answering a question the player may be writing freely, so
+        // 'cancel' there is part of their answer, not a command.
+        if input.eq_ignore_ascii_case("cancel") && !matches!(self.step, Step::Describe(_)) {
+            return Outcome::Cancel;
+        }
+        let note = match self.step.clone() {
+            Step::Profession  => self.choose_profession(input, cfg, registry),
+            Step::Items       => self.choose_items(input, cfg),
+            Step::Describe(i) => self.describe(i, input, cfg),
+            Step::Confirm     => match input.to_lowercase().as_str() {
+                "yes" | "y" => return Outcome::Finish,
+                "restart"   => {
+                    *self = Draft::new(self.name.clone());
+                    String::new()
+                }
+                _ => "{R}Type 'yes' to create this character, or 'restart' to choose again.{/}\n".to_string(),
+            },
+        };
+        Outcome::Continue(format!("{note}{}", self.screen(cfg, registry)))
+    }
+
+    fn choose_profession(&mut self, input: &str, cfg: &CreationConfig, registry: &ObjectRegistry) -> String {
+        let lower = input.to_lowercase();
+        if let Some(rest) = lower.strip_prefix("info") {
+            return match pick_number(rest.trim(), cfg.professions.len()) {
+                Some(n) => profession_info(&cfg.professions[n], registry),
+                None    => format!("{{R}}Type 'info' and a number from 1 to {}.{{/}}\n\n", cfg.professions.len()),
+            };
+        }
+        let found = pick_number(&lower, cfg.professions.len()).or_else(|| {
+            let matches: Vec<usize> = cfg.professions.iter().enumerate()
+                .filter(|(_, p)| !lower.is_empty()
+                    && (p.id.starts_with(&lower) || p.name.to_lowercase().starts_with(&lower)))
+                .map(|(i, _)| i)
+                .collect();
+            (matches.len() == 1).then(|| matches[0])
+        });
+        match found {
+            Some(n) => {
+                self.profession = Some(n);
+                self.step = Step::Items;
+                format!("{{G}}Profession: {}.{{/}}\n\n", cfg.professions[n].name)
+            }
+            None => format!("{{R}}'{}' is not one of the choices.{{/}}\n\n", escape_player_text(input)),
+        }
+    }
+
+    fn choose_items(&mut self, input: &str, cfg: &CreationConfig) -> String {
+        let lower = input.to_lowercase();
+        let total = cfg.personal_items.len();
+        if lower == "back" {
+            self.picks.clear();
+            self.step = Step::Profession;
+            return String::new();
+        }
+        if lower == "clear" {
+            self.picks.clear();
+            return String::new();
+        }
+        if let Some(rest) = lower.strip_prefix("info") {
+            return match pick_number(rest.trim(), total) {
+                Some(n) => {
+                    let item = &cfg.personal_items[n];
+                    format!("{{W}}{}{{/}}: {}\n\n", item.label, item.blurb)
+                }
+                None => format!("{{R}}Type 'info' and a number from 1 to {total}.{{/}}\n\n"),
+            };
+        }
+        let mut notes = String::new();
+        let words: Vec<&str> = lower.split(|c: char| c == ',' || c.is_whitespace()).filter(|w| !w.is_empty()).collect();
+        if words.is_empty() {
+            return String::new();
+        }
+        for word in words {
+            let Some(n) = pick_number(word, total) else {
+                notes.push_str(&format!("{{R}}'{}' is not an item number.{{/}}\n", escape_player_text(word)));
+                continue;
+            };
+            if let Some(pos) = self.picks.iter().position(|p| p.item == n) {
+                self.picks.remove(pos);
+                notes.push_str(&format!("{{y}}Removed {}.{{/}}\n", cfg.personal_items[n].label));
+            } else if self.picks.len() >= cfg.personal_item_count {
+                notes.push_str(&format!("{{R}}You already have {} items; {} was not added.{{/}}\n",
+                    cfg.personal_item_count, cfg.personal_items[n].label));
+            } else {
+                self.picks.push(Pick { item: n, answer: None });
+            }
+        }
+        if self.picks.len() == cfg.personal_item_count {
+            self.step = self.next_question(0, cfg);
+        }
+        if !notes.is_empty() {
+            notes.push('\n');
+        }
+        notes
+    }
+
+    fn describe(&mut self, index: usize, input: &str, cfg: &CreationConfig) -> String {
+        if input.eq_ignore_ascii_case("back") {
+            for p in &mut self.picks {
+                p.answer = None;
+            }
+            self.picks.pop();
+            self.step = Step::Items;
+            return String::new();
+        }
+        let printable: String = input.chars().filter(|c| !c.is_control()).collect();
+        let input = printable.trim();
+        let item = &cfg.personal_items[self.picks[index].item];
+        let limit = match item.prompt.as_ref().map(|p| p.sets) {
+            Some(PromptSets::Name) => MAX_NAME,
+            _                      => MAX_DESCRIPTION,
+        };
+        let answer = if input.eq_ignore_ascii_case("skip") {
+            None
+        } else if input.is_empty() {
+            return "{R}Write a few words, or type 'skip' to leave it plain.{/}\n\n".to_string();
+        } else if input.chars().count() > limit {
+            return format!("{{R}}That is {} characters; the limit is {limit}.{{/}}\n\n", input.chars().count());
+        } else {
+            Some(input.to_string())
+        };
+        self.picks[index].answer = answer;
+        self.step = self.next_question(index + 1, cfg);
+        String::new()
+    }
+
+    /// The first pick from `from` on that has a question, or the confirmation.
+    fn next_question(&self, from: usize, cfg: &CreationConfig) -> Step {
+        (from..self.picks.len())
+            .find(|&i| cfg.personal_items[self.picks[i].item].prompt.is_some())
+            .map_or(Step::Confirm, Step::Describe)
+    }
+
+    fn summary(&self, cfg: &CreationConfig, registry: &ObjectRegistry) -> String {
+        let Some(prof) = self.profession.map(|n| &cfg.professions[n]) else {
+            return String::new();
+        };
+        let mut out = format!("{}{{C}}Profession:{{/}} {{W}}{}{{/}}\n{{C}}Skills:{{/}}     {}\n\n{{C}}Locker kit:{{/}}\n",
+            banner(&escape_player_text(&self.name)), prof.name, prof.skills);
+        for k in &prof.kit {
+            out.push_str(&format!("  {}\n", kit_line(registry, &k.template_id, k.quantity)));
+        }
+        out.push_str("\n{C}Personal items:{/}\n");
+        for p in &self.picks {
+            let item = &cfg.personal_items[p.item];
+            match &p.answer {
+                Some(a) => out.push_str(&format!("  {{W}}{}{{/}} — {}\n", item.label, escape_player_text(a))),
+                None    => out.push_str(&format!("  {{W}}{}{{/}}\n", item.label)),
+            }
+        }
+        out.push_str("\nType {G}yes{/} to create this character, or {G}restart{/} to choose again: ");
+        out
+    }
+}
+
+fn pick_number(word: &str, count: usize) -> Option<usize> {
+    word.parse::<usize>().ok().filter(|&n| n >= 1 && n <= count).map(|n| n - 1)
+}
+
+fn kit_line(registry: &ObjectRegistry, template_id: &str, quantity: u32) -> String {
+    let short = registry.get(template_id).map_or(template_id, |t| t.short.as_str());
+    if quantity > 1 { format!("{short} x{quantity}") } else { short.to_string() }
+}
+
+fn banner(title: &str) -> String {
+    format!("{{C}}=== {{W}}{title}{{C}} ==={{/}}\n")
+}
+
+fn profession_menu(cfg: &CreationConfig) -> String {
+    let mut out = banner("What did you do on Earth?");
+    for (i, p) in cfg.professions.iter().enumerate() {
+        out.push_str(&format!("  {{Y}}{:>2}.{{/}} {{W}}{:<26}{{/}}{}\n", i + 1, p.name, p.blurb));
+    }
+    out.push_str("\nYour profession sets your starting skills and the kit waiting in your locker.\n\
+                  It does not limit what you become.\n");
+    out.push_str(CANCEL_HINT);
+    out.push_str("Type a {G}number{/} to choose, or {G}info <number>{/} for skills and kit: ");
+    out
+}
+
+fn profession_info(p: &Profession, registry: &ObjectRegistry) -> String {
+    let kit: Vec<String> = p.kit.iter().map(|k| kit_line(registry, &k.template_id, k.quantity)).collect();
+    format!("{{W}}{}{{/}}\n  {}\n  {{C}}Skills:{{/}} {}\n  {{C}}Locker kit:{{/}} {}\n\n",
+        p.name, p.blurb, p.skills, kit.join(", "))
+}
+
+fn item_menu(cfg: &CreationConfig, picks: &[Pick]) -> String {
+    let mut out = banner(&format!("What did you bring? Choose {}", cfg.personal_item_count));
+    out.push_str("Earth goods, irreplaceable: nothing on this planet makes more.\n");
+    // Labels are padded inside their color tags so the tags don't upset the columns.
+    let entries: Vec<String> = cfg.personal_items.iter().enumerate().map(|(i, item)| {
+        let (mark, color) = if picks.iter().any(|p| p.item == i) { ('*', 'G') } else { (' ', 'W') };
+        format!("{{G}}{mark}{{/}}{{Y}}{:>2}.{{/}} {{{color}}}{:<30}{{/}}", i + 1, item.label)
+    }).collect();
+    let half = entries.len().div_ceil(2);
+    for row in 0..half {
+        let right = entries.get(row + half).map_or("", String::as_str);
+        out.push_str(&format!("  {}{}\n", entries[row], right));
+    }
+    let chosen: Vec<&str> = picks.iter().map(|p| cfg.personal_items[p.item].label.as_str()).collect();
+    out.push_str(&format!("\n{{C}}Chosen ({}/{}):{{/}} {}\n", picks.len(), cfg.personal_item_count,
+        if chosen.is_empty() { "none yet".to_string() } else { format!("{{G}}{}{{/}}", chosen.join(", ")) }));
+    out.push_str("Type {G}numbers{/} to add or remove items (e.g. 1 7 19), {G}info <number>{/},\n\
+                  {G}clear{/} to start over, or {G}back{/} for professions: ");
+    out
+}
+
+fn describe_prompt(cfg: &CreationConfig, pick: &Pick) -> String {
+    let item = &cfg.personal_items[pick.item];
+    let question = item.prompt.as_ref().map_or("", |p| p.question.as_str());
+    format!("{{W}}{}{{/}}: {{Y}}{}{{/}}\n(Or {{G}}skip{{/}} to leave it plain, or {{G}}back{{/}} to change your items.) ",
+        item.label, question)
+}
+
+/// Stable across builds, unlike std's hasher, so a character keeps its locker number.
+fn fnv(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
+}
+
+pub fn locker_number(character_id: &str) -> String {
+    const NATO: [&str; 8] = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel"];
+    let h = fnv(character_id);
+    format!("{}-{}-{}", h % 9 + 1, NATO[(h / 9 % 8) as usize], h / 72 % 40 + 1)
+}
+
+pub fn corporate_id(character_id: &str) -> String {
+    format!("CL-{:06}", fnv(character_id) % 1_000_000)
+}
+
+/// `quantity` of a template: one stack when it stacks, otherwise separate items.
+fn instances(registry: &ObjectRegistry, template_id: &str, quantity: u32) -> Vec<ObjectInstance> {
+    let stacks = registry.get(template_id).is_some_and(|t| t.is_stackable());
+    if stacks {
+        vec![ObjectInstance::new_stack(template_id, quantity)]
+    } else {
+        (0..quantity).map(|_| ObjectInstance::new(template_id)).collect()
+    }
+}
+
+pub fn build_locker(draft: &Draft, character_id: &str, cfg: &CreationConfig, registry: &ObjectRegistry) -> Vec<ObjectInstance> {
+    let mut locker = Vec::new();
+    let prof = draft.profession.map(|n| &cfg.professions[n]);
+
+    let mut record = ObjectInstance::new(TRANSIT_RECORD);
+    let base = registry.get(TRANSIT_RECORD).map_or("", |t| t.description.as_str());
+    record.custom_desc = Some(format!(
+        "{base}\n  NAME: {}\n  PROFESSION: {}\n  CORPORATE ID: {}\n  LOCKER: {}, Cargo Bay 3\n\
+         A note is printed at the bottom: '{}'",
+        escape_player_text(&draft.name),
+        prof.map_or("Unrecorded", |p| p.name.as_str()),
+        corporate_id(character_id),
+        locker_number(character_id),
+        prof.map_or("Report to The Receiving for intake processing.", |p| p.arrival_note.as_str()),
+    ));
+    locker.push(record);
+    locker.push(ObjectInstance::new(SURVIVAL_GUIDE));
+    for k in &cfg.every_locker {
+        locker.extend(instances(registry, &k.template_id, k.quantity));
+    }
+
+    if let Some(prof) = prof {
+        for k in &prof.kit {
+            locker.extend(instances(registry, &k.template_id, k.quantity));
+        }
+    }
+    for pick in &draft.picks {
+        let item = &cfg.personal_items[pick.item];
+        let mut objs = instances(registry, &item.template_id, item.quantity);
+        if let (Some(answer), Some(prompt)) = (&pick.answer, &item.prompt) {
+            let answer = escape_player_text(answer);
+            for obj in &mut objs {
+                match prompt.sets {
+                    PromptSets::Name => {
+                        let format = prompt.name_format.as_deref().unwrap_or("{}");
+                        obj.custom_name = Some(format.replacen("{}", &answer, 1));
+                    }
+                    PromptSets::Description => {
+                        let base = registry.get(&item.template_id).map_or("", |t| t.description.as_str());
+                        obj.custom_desc = Some(format!("{base} {answer}"));
+                    }
+                }
+            }
+        }
+        locker.extend(objs);
+    }
+    locker
+}
+
+pub fn starting_equipment(cfg: &CreationConfig, registry: &ObjectRegistry) -> Equipment {
+    let mut worn = Equipment::default();
+    for id in &cfg.worn_at_start {
+        if let Some(slot) = registry.get(id).and_then(|t| t.equip_slot) {
+            *worn.slot_mut(slot) = Some(ObjectInstance::new(id.as_str()));
+        }
+    }
+    worn
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::ObjectTemplate;
+
+    fn template(id: &str, stackable: bool) -> ObjectTemplate {
+        let flags = if stackable { r#"["STACKABLE"]"# } else { "[]" };
+        serde_json::from_str(&format!(
+            r#"{{"id":"{id}","names":["{id}"],"short":"a {id}","room_look":"","description":"The {id}.",
+                "category":"tool","flags":{flags}}}"#)).unwrap()
+    }
+
+    fn registry() -> ObjectRegistry {
+        let mut r = ObjectRegistry::default();
+        for (id, stack) in [(TRANSIT_RECORD, false), (SURVIVAL_GUIDE, false), ("rifle", false),
+                            ("ration", false), ("chip", true), ("photo", false), ("book", false), ("charm", false)] {
+            r.insert(id.to_string(), template(id, stack));
+        }
+        r
+    }
+
+    fn config() -> CreationConfig {
+        serde_json::from_str(r#"{
+            "personal_item_count": 2,
+            "professions": [
+                {"id":"military","name":"Military / Security","blurb":"Soldier.","skills":"Weapons",
+                 "kit":[{"template_id":"rifle"},{"template_id":"ration","quantity":3}],
+                 "arrival_note":"Report to Okafor.","locker_note":"Regulation order."},
+                {"id":"trade","name":"Trade / Commerce","blurb":"Merchant.","skills":"Barter",
+                 "kit":[{"template_id":"chip","quantity":50}],
+                 "arrival_note":"Register in Building 4.","locker_note":"Packed tight."}
+            ],
+            "personal_items": [
+                {"id":"photo","group":"Personal","label":"Family photograph","blurb":"A print.",
+                 "template_id":"photo","prompt":{"question":"Describe it:"}},
+                {"id":"book","group":"Personal","label":"Paper book","blurb":"Paper.","template_id":"book",
+                 "prompt":{"question":"Title?","sets":"name","name_format":"a paper copy of '{}'"}},
+                {"id":"charm","group":"Personal","label":"Lucky charm","blurb":"A rock.","template_id":"charm"}
+            ]
+        }"#).unwrap()
+    }
+
+    fn run(draft: &mut Draft, inputs: &[&str]) -> String {
+        let (cfg, reg) = (config(), registry());
+        let mut last = String::new();
+        for i in inputs {
+            last = match draft.input(i, &cfg, &reg) {
+                Outcome::Continue(t) => t,
+                Outcome::Finish      => "FINISH".to_string(),
+                Outcome::Cancel      => "CANCEL".to_string(),
+            };
+        }
+        last
+    }
+
+    #[test]
+    fn shipped_config_is_valid_against_the_shipped_world() {
+        let world = crate::world::loader::load_world(Path::new("data")).unwrap();
+        let cfg = CreationConfig::load(Path::new("data/world/creation.json")).unwrap();
+        assert_eq!(cfg.validate(&world.object_registry), Vec::<String>::new());
+        assert_eq!(cfg.professions.len(), 11);
+    }
+
+    #[test]
+    fn validate_reports_unknown_templates_and_bad_counts() {
+        let mut cfg = config();
+        cfg.personal_item_count = 9;
+        cfg.professions[0].kit[0].template_id = "nothing".into();
+        let errors = cfg.validate(&registry());
+        assert!(errors.iter().any(|e| e.contains("unknown template 'nothing'")), "{errors:?}");
+        assert!(errors.iter().any(|e| e.contains("personal_item_count 9")), "{errors:?}");
+    }
+
+    #[test]
+    fn profession_by_number_or_name() {
+        let mut d = Draft::new("Ann");
+        run(&mut d, &["2"]);
+        assert_eq!((d.profession, &d.step), (Some(1), &Step::Items));
+        let mut d = Draft::new("Ann");
+        run(&mut d, &["mil"]);
+        assert_eq!(d.profession, Some(0));
+    }
+
+    #[test]
+    fn unknown_profession_is_refused() {
+        let mut d = Draft::new("Ann");
+        let out = run(&mut d, &["9"]);
+        assert!(out.contains("not one of the choices"), "{out}");
+        assert_eq!(d.step, Step::Profession);
+    }
+
+    #[test]
+    fn profession_info_shows_the_kit_without_choosing() {
+        let mut d = Draft::new("Ann");
+        let out = run(&mut d, &["info 1"]);
+        assert!(out.contains("a rifle, a ration x3"), "{out}");
+        assert_eq!(d.step, Step::Profession);
+    }
+
+    #[test]
+    fn items_toggle_and_stop_at_the_limit() {
+        let mut d = Draft::new("Ann");
+        let out = run(&mut d, &["1", "3", "3", "1 2 3"]);
+        assert!(out.contains("Lucky charm was not added"), "{out}");
+        assert_eq!(d.picks.iter().map(|p| p.item).collect::<Vec<_>>(), vec![0, 1]);
+        assert_eq!(d.step, Step::Describe(0));
+    }
+
+    #[test]
+    fn bad_item_number_is_reported() {
+        let mut d = Draft::new("Ann");
+        let out = run(&mut d, &["1", "7 x"]);
+        assert!(out.contains("'7' is not an item number") && out.contains("'x' is not"), "{out}");
+        assert!(d.picks.is_empty());
+    }
+
+    #[test]
+    fn questions_are_asked_only_for_items_that_have_them() {
+        let mut d = Draft::new("Ann");
+        let out = run(&mut d, &["1", "3 2"]);
+        assert_eq!(d.step, Step::Describe(1), "the charm (pick 0) has no question");
+        assert!(out.contains("Title?"), "{out}");
+        let out = run(&mut d, &["skip"]);
+        assert_eq!(d.step, Step::Confirm);
+        assert!(out.contains("Lucky charm{/}\n") && out.contains("Paper book{/}\n"), "{out}");
+    }
+
+    #[test]
+    fn empty_or_long_answers_are_refused() {
+        let mut d = Draft::new("Ann");
+        run(&mut d, &["1", "1 3"]);
+        assert!(run(&mut d, &[""]).contains("Write a few words"));
+        assert!(run(&mut d, &[&"x".repeat(301)]).contains("limit is 300"));
+        assert_eq!(d.step, Step::Describe(0));
+    }
+
+    #[test]
+    fn confirm_finishes_and_restart_starts_over() {
+        let mut d = Draft::new("Ann");
+        run(&mut d, &["1", "3 1", "skip"]);
+        assert_eq!(d.step, Step::Confirm);
+        assert_eq!(run(&mut d.clone(), &["yes"]), "FINISH");
+        run(&mut d, &["restart"]);
+        assert_eq!(d, Draft::new("Ann"));
+    }
+
+    #[test]
+    fn cancel_works_at_any_step() {
+        let mut d = Draft::new("Ann");
+        assert_eq!(run(&mut d, &["1", "cancel"]), "CANCEL");
+    }
+
+    #[test]
+    fn cancel_while_answering_is_the_answer() {
+        let mut d = Draft::new("Ann");
+        run(&mut d, &["1", "3 2", "Cancel"]);
+        assert_eq!(d.step, Step::Confirm);
+        assert_eq!(d.picks[1].answer.as_deref(), Some("Cancel"));
+    }
+
+    #[test]
+    fn back_from_a_question_returns_to_the_items() {
+        let mut d = Draft::new("Ann");
+        run(&mut d, &["1", "3 2", "back"]);
+        assert_eq!(d.step, Step::Items);
+        assert_eq!(d.picks.len(), 1, "the last pick is undone so the list is open again");
+    }
+
+    #[test]
+    fn control_characters_alone_are_not_an_answer() {
+        let mut d = Draft::new("Ann");
+        run(&mut d, &["1", "1 3"]);
+        assert!(run(&mut d, &["\x07\x1b"]).contains("Write a few words"));
+        run(&mut d, &["Two\x07 kids"]);
+        assert_eq!(d.picks[0].answer.as_deref(), Some("Two kids"));
+    }
+
+    #[test]
+    fn back_returns_to_professions() {
+        let mut d = Draft::new("Ann");
+        run(&mut d, &["1", "3", "back"]);
+        assert_eq!((d.step.clone(), d.picks.len()), (Step::Profession, 0));
+    }
+
+    #[test]
+    fn locker_holds_record_guide_kit_and_personal_items() {
+        let (cfg, reg) = (config(), registry());
+        let mut d = Draft::new("Ann");
+        run(&mut d, &["1", "1 2", "Two kids {R}on a beach.", "Dune"]);
+        let locker = build_locker(&d, "ann", &cfg, &reg);
+        let ids: Vec<&str> = locker.iter().map(|o| o.template_id.as_str()).collect();
+        assert_eq!(ids, vec![TRANSIT_RECORD, SURVIVAL_GUIDE, "rifle", "ration", "ration", "ration", "photo", "book"]);
+        let record = locker[0].custom_desc.as_deref().unwrap();
+        assert!(record.contains("NAME: Ann") && record.contains("Military / Security")
+            && record.contains("Report to Okafor."), "{record}");
+        assert_eq!(locker[6].custom_desc.as_deref(), Some("The photo. Two kids {{R}on a beach."));
+        assert_eq!(locker[7].custom_name.as_deref(), Some("a paper copy of 'Dune'"));
+    }
+
+    #[test]
+    fn new_characters_wake_dressed_and_every_locker_gets_the_common_items() {
+        let mut reg = registry();
+        let mut suit = template("suit", false);
+        suit.equip_slot = Some(crate::world::object::EquipSlot::Body);
+        reg.insert("suit".into(), suit);
+        let mut cfg = config();
+        cfg.worn_at_start = vec!["suit".into()];
+        cfg.every_locker = vec![KitItem { template_id: "chip".into(), quantity: 2 }];
+        assert!(cfg.validate(&reg).is_empty(), "{:?}", cfg.validate(&reg));
+        let worn = starting_equipment(&cfg, &reg);
+        assert_eq!(worn.body.as_ref().map(|o| o.template_id.as_str()), Some("suit"));
+        let mut d = Draft::new("Bo");
+        run(&mut d, &["2", "3 1", "skip"]);
+        let locker = build_locker(&d, "bo", &cfg, &reg);
+        assert!(locker.iter().any(|o| o.template_id == "chip" && o.quantity == 2));
+    }
+
+    #[test]
+    fn worn_items_must_be_wearable_and_not_share_a_slot() {
+        let mut cfg = config();
+        cfg.worn_at_start = vec!["rifle".into(), "nothing".into()];
+        cfg.every_locker = vec![KitItem { template_id: "chip".into(), quantity: 0 }];
+        let errors = cfg.validate(&registry());
+        assert!(errors.iter().any(|e| e.contains("every_locker: quantity 0")), "{errors:?}");
+        assert!(errors.iter().any(|e| e.contains("'rifle' cannot be worn")), "{errors:?}");
+        assert!(errors.iter().any(|e| e.contains("unknown template 'nothing'")), "{errors:?}");
+    }
+
+    #[test]
+    fn every_shipped_profession_packs_something_to_wear() {
+        let world = crate::world::loader::load_world(Path::new("data")).unwrap();
+        let cfg = CreationConfig::load(Path::new("data/world/creation.json")).unwrap();
+        for p in &cfg.professions {
+            assert!(p.kit.iter().any(|k| world.object_registry[&k.template_id].equip_slot
+                == Some(crate::world::object::EquipSlot::Body)), "{} has no body clothing", p.id);
+        }
+        let worn = starting_equipment(&cfg, &world.object_registry);
+        assert!(worn.body.is_some(), "everyone wakes in the ship suit");
+    }
+
+    #[test]
+    fn stackable_kit_items_come_as_one_stack() {
+        let (cfg, reg) = (config(), registry());
+        let mut d = Draft::new("Bo");
+        run(&mut d, &["2", "3 1", "skip"]);
+        let locker = build_locker(&d, "bo", &cfg, &reg);
+        let chips: Vec<_> = locker.iter().filter(|o| o.template_id == "chip").collect();
+        assert_eq!((chips.len(), chips[0].quantity), (1, 50));
+    }
+
+    #[test]
+    fn menus_line_up_once_colors_are_removed() {
+        let (cfg, reg) = (config(), registry());
+        let mut d = Draft::new("Ann");
+        run(&mut d, &["1", "2"]);
+        let plain = crate::color::colorize(&d.screen(&cfg, &reg), false);
+        let rows: Vec<&str> = plain.lines().filter(|l| l.contains(". ")).collect();
+        assert_eq!(rows[0], "    1. Family photograph               3. Lucky charm                   ");
+        assert_eq!(rows[1].trim_end(), "  * 2. Paper book", "a chosen item is starred");
+    }
+
+    #[test]
+    fn shipped_menus_fit_eighty_columns() {
+        let world = crate::world::loader::load_world(Path::new("data")).unwrap();
+        let cfg = CreationConfig::load(Path::new("data/world/creation.json")).unwrap();
+        let reg = &world.object_registry;
+        let mut d = Draft::new("Ann");
+        let mut screens = vec![d.screen(&cfg, reg)];
+        d.input("1", &cfg, reg);
+        screens.push(d.screen(&cfg, reg));
+        for screen in screens {
+            for line in crate::color::colorize(&screen, false).lines() {
+                assert!(line.trim_end().chars().count() <= 80, "too wide: {line}");
+            }
+        }
+    }
+
+    #[test]
+    fn locker_number_is_stable() {
+        assert_eq!(locker_number("ann"), locker_number("ann"));
+        assert_ne!(locker_number("ann"), locker_number("bo"));
+        assert!(corporate_id("ann").starts_with("CL-"));
+    }
+}

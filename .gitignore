@@ -10,3 +10,4 @@ worldgen/lib/
 worldgen/lib64
 worldgen/pyvenv.cfg
 worldgen/.venv/
+data/wiped/

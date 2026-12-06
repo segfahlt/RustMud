@@ -4,6 +4,7 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 
 use crate::commands::{help_text, Command, OHelpQuery};
+use crate::creation::CreationConfig;
 use crate::clock::{describe_time, format_game_time, unix_ms_now, GameClock, TimeConfig};
 use crate::faction::Faction;
 use crate::pager;
@@ -34,6 +35,7 @@ pub struct GameState {
     pub reported_windows: HashMap<u32, (u16, u16)>,
     /// Output still waiting behind a --More-- prompt, by client id.
     pub more: HashMap<u32, String>,
+    pub creation: CreationConfig,
 }
 
 impl GameState {
@@ -48,6 +50,7 @@ impl GameState {
             time_cfg: TimeConfig::default(),
             reported_windows: HashMap::new(),
             more: HashMap::new(),
+            creation: CreationConfig::default(),
         };
         state.spawn_initial_mobs();
         state
@@ -284,7 +287,29 @@ impl GameState {
             last_area:  p.last_area,
             preferred_page_length: p.preferred_page_length,
             preferred_page_width:  p.preferred_page_width,
+            locker:     p.locker.clone(),
         })
+    }
+
+    /// A just-created character wakes in the starting clothes with their kit,
+    /// personal items and papers in their locker.
+    pub fn outfit_new_character(&mut self, client_id: u32, draft: &crate::creation::Draft) {
+        let registry = &self.world.object_registry;
+        let Some(p) = self.players.get_mut(&client_id) else { return };
+        p.locker    = crate::creation::build_locker(draft, &p.character_id, &self.creation, registry);
+        p.equipment = crate::creation::starting_equipment(&self.creation, registry);
+    }
+
+    /// The carried and stored parts of a save; location and health are the
+    /// caller's, since it may refuse a location that no longer exists.
+    pub fn restore_saved(&mut self, client_id: u32, cs: &CharacterSave) {
+        let Some(p) = self.players.get_mut(&client_id) else { return };
+        p.inventory = cs.inventory.clone();
+        p.equipment = cs.equipment.clone();
+        p.last_area = cs.last_area;
+        p.preferred_page_length = cs.preferred_page_length;
+        p.preferred_page_width  = cs.preferred_page_width;
+        p.locker    = cs.locker.clone();
     }
 
     /// Snapshot for a reboot-refresh: the player is sent to `home` at full health,
@@ -336,6 +361,8 @@ pub fn execute(cmd: Command, client_id: u32, state: &mut GameState) -> (String, 
         Command::PutIn { item, container }    => (cmd_put_in(&item, &container, client_id, state), true),
         Command::GetFrom { item, container }  => (cmd_get_from(&item, &container, client_id, state), true),
         Command::LookIn(container)            => (cmd_look_in(&container, client_id, state), true),
+        Command::Open(target)                 => (cmd_open(&target, client_id, state), true),
+        Command::Close(target)                => (cmd_close(&target, client_id, state), true),
         Command::Read(target)    => (cmd_read(&target, client_id, state), true),
         Command::Eat(target)     => (cmd_consume(&target, client_id, state), true),
         Command::Drink(target)   => (cmd_consume(&target, client_id, state), true),
@@ -649,31 +676,18 @@ fn cmd_read(target: &str, client_id: u32, state: &GameState) -> String {
     let registry = &state.world.object_registry;
 
     // Search inventory first, then the current location.
-    let find_in = |objects: &[ObjectInstance]| -> Option<&ObjectTemplate> {
-        objects.iter().find_map(|o| {
-            registry.get(&o.template_id).filter(|t| t.matches_name(target))
-        })
-    };
-
-    let tmpl = state.players.get(&client_id)
-        .and_then(|p| find_in(&p.inventory))
-        .or_else(|| match loc {
-            PlayerLocation::Area { zone_q, zone_r, area_id } => {
-                let area_ref = AreaRef { zone: HexCoord::new(zone_q, zone_r), area_id };
-                state.world.get_area(area_ref).and_then(|a| find_in(&a.objects))
-            }
-            PlayerLocation::Room { room_id } => {
-                state.world.get_room(room_id).and_then(|r| find_in(&r.objects))
-            }
-        });
+    let inventory = state.players.get(&client_id).map_or(&[][..], |p| p.inventory.as_slice());
+    let tmpl = inventory.iter().chain(location_objects(loc, &state.world)).find_map(|o| {
+        registry.get(&o.template_id).filter(|t| t.matches_name(target)).map(|t| (o, t))
+    });
 
     match tmpl {
         None => format!("You don't see any '{}' here.\n", target),
-        Some(t) => {
+        Some((obj, t)) => {
             let is_data = matches!(t.category, ObjectCategory::Data);
             match &t.read {
                 Some(text) => format!("{}\n", text),
-                None if is_data => format!("{}\n", t.description),
+                None if is_data => format!("{}\n", obj.description(registry)),
                 None => format!("There's nothing to read on {}.\n", t.short),
             }
         }
@@ -773,6 +787,10 @@ fn cmd_get(target: &str, client_id: u32, state: &mut GameState) -> String {
     // Bonded items bound to another character cannot be picked up.
     if let Some((_, ref obj, _, _)) = result {
         if let Some(tmpl) = state.world.object_registry.get(&obj.template_id) {
+            // `get 3 locker`: the number is the item's place in the listing, not a quantity.
+            if qty_req > 0 && tmpl.is_personal() && tmpl.is_container() {
+                return take_from(Take::Nth(qty_req as usize), name, client_id, state);
+            }
             if tmpl.category.is_fixture() {
                 return "You can't pick that up.\n".to_string();
             }
@@ -788,7 +806,22 @@ fn cmd_get(target: &str, client_id: u32, state: &mut GameState) -> String {
     let char_id = state.players.get(&client_id).map(|p| p.character_id.clone()).unwrap_or_default();
 
     match result {
-        None => format!("You don't see any '{}' here.\n", name),
+        // Short forms of `get <item> from <container>`: `get <item> <container>`
+        // and `get <container>.<all|*|number|item>`.
+        None => {
+            let dotted = target.split_once('.').map(|(c, i)| (Take::parse(i.trim(), true), i.trim(), c.trim()));
+            let spaced = target.rsplit_once(' ').map(|(i, c)| (Take::parse(i.trim(), false), i.trim(), c));
+            let usable = |form: &(Take, &str, &str)| !form.1.is_empty() && find_container(form.2, client_id, state).is_ok();
+            // Without a dot the split is a guess, so it needs the item to be there.
+            let holds = |form: &(Take, &str, &str)| match form.0 {
+                Take::First(item) => container_holds(item, form.2, client_id, state),
+                _                 => true,
+            };
+            match dotted.filter(usable).or(spaced.filter(|f| usable(f) && holds(f))) {
+                Some((take, _, container)) => take_from(take, container, client_id, state),
+                None                       => format!("You don't see any '{}' here.\n", name),
+            }
+        }
         Some((idx, mut obj, short, stackable)) => {
             if stackable {
                 let available = obj.quantity;
@@ -827,15 +860,9 @@ fn cmd_get(target: &str, client_id: u32, state: &mut GameState) -> String {
                     }
                 }
 
-                // Merge into existing inventory stack or push a new one.
-                let template_id = obj.template_id.clone();
+                obj.quantity = taking;
                 let player = state.players.get_mut(&client_id).unwrap();
-                if let Some(stack) = player.inventory.iter_mut().find(|o| o.template_id == template_id) {
-                    stack.quantity += taking;
-                } else {
-                    obj.quantity = taking;
-                    player.inventory.push(obj);
-                }
+                add_stacked(&mut player.inventory, obj, &state.world.object_registry);
                 if taking == 1 {
                     format!("You pick up {}.\n", short)
                 } else {
@@ -915,34 +942,19 @@ fn cmd_drop(target: &str, client_id: u32, state: &mut GameState) -> String {
                 }
 
                 obj.quantity = dropping;
-                // Merge onto an existing floor stack of the same template.
-                let template_id = obj.template_id.clone();
-                let merged = match loc {
-                    PlayerLocation::Area { zone_q, zone_r, area_id } => {
-                        let area_ref = AreaRef { zone: HexCoord::new(zone_q, zone_r), area_id };
-                        if let Some(area) = state.world.get_area_mut(area_ref) {
-                            if let Some(stack) = area.objects.iter_mut().find(|o| o.template_id == template_id) {
-                                stack.quantity += dropping;
-                                true
-                            } else {
-                                area.objects.push(obj);
-                                false
-                            }
-                        } else { false }
-                    }
-                    PlayerLocation::Room { room_id } => {
-                        if let Some(room) = state.world.get_room_mut(room_id) {
-                            if let Some(stack) = room.objects.iter_mut().find(|o| o.template_id == template_id) {
-                                stack.quantity += dropping;
-                                true
-                            } else {
-                                room.objects.push(obj);
-                                false
-                            }
-                        } else { false }
-                    }
+                let target = merge_target(location_objects(loc, &state.world), &obj, &state.world.object_registry);
+                let floor = match loc {
+                    PlayerLocation::Area { zone_q, zone_r, area_id } => state.world
+                        .get_area_mut(AreaRef { zone: HexCoord::new(zone_q, zone_r), area_id })
+                        .map(|a| &mut a.objects),
+                    PlayerLocation::Room { room_id } => state.world.get_room_mut(room_id).map(|r| &mut r.objects),
                 };
-                let _ = merged;
+                if let Some(floor) = floor {
+                    match target {
+                        Some(i) => floor[i].quantity += dropping,
+                        None    => floor.push(obj),
+                    }
+                }
                 if dropping == 1 {
                     format!("You drop {}.\n", short)
                 } else {
@@ -981,141 +993,289 @@ fn undroppable_content(obj: &ObjectInstance, registry: &ObjectRegistry) -> Optio
     })
 }
 
-fn cmd_put_in(item: &str, container: &str, client_id: u32, state: &mut GameState) -> String {
-    // Find the container in inventory.
-    let registry = &state.world.object_registry;
-    let player = match state.players.get(&client_id) {
-        Some(p) => p,
-        None    => return String::new(),
-    };
+/// Where a container named by a player is: something they carry, or a personal
+/// locker in the room whose contents are theirs alone.
+#[derive(Clone, Copy)]
+enum ContainerAt {
+    Carried(usize),
+    Locker,
+}
 
-    let con_idx = player.inventory.iter().position(|obj| {
-        registry.get(&obj.template_id).map(|t| t.matches_name(container)).unwrap_or(false)
-    });
-    let con_idx = match con_idx {
-        None => return format!("You aren't carrying any '{}'.\n", container),
-        Some(i) => i,
-    };
-
-    let con_tmpl = match registry.get(&player.inventory[con_idx].template_id) {
-        None => return format!("You aren't carrying any '{}'.\n", container),
-        Some(t) => t.clone(),
-    };
-    if !con_tmpl.is_container() {
-        return format!("{} isn't a container.\n", con_tmpl.short);
+fn location_objects(loc: PlayerLocation, world: &World) -> &[ObjectInstance] {
+    match loc {
+        PlayerLocation::Area { zone_q, zone_r, area_id } => world
+            .get_area(AreaRef { zone: HexCoord::new(zone_q, zone_r), area_id })
+            .map_or(&[], |a| a.objects.as_slice()),
+        PlayerLocation::Room { room_id } => world.get_room(room_id).map_or(&[], |r| r.objects.as_slice()),
     }
+}
+
+enum ContainerError {
+    Missing,
+    NotContainer(String),
+    /// A shared container on the floor: its contents are only reachable once carried.
+    OnFloor(String),
+}
+
+impl ContainerError {
+    fn message(&self, name: &str) -> String {
+        match self {
+            ContainerError::Missing          => format!("You aren't carrying any '{}'.\n", name),
+            ContainerError::NotContainer(s)  => format!("{} isn't a container.\n", s),
+            ContainerError::OnFloor(s)       => format!("You'd have to pick up {} first.\n", s),
+        }
+    }
+}
+
+fn find_container(container: &str, client_id: u32, state: &GameState) -> Result<(ContainerAt, ObjectTemplate), ContainerError> {
+    let registry = &state.world.object_registry;
+    let Some(player) = state.players.get(&client_id) else { return Err(ContainerError::Missing) };
+    let named = |obj: &ObjectInstance| registry.get(&obj.template_id).filter(|t| t.matches_name(container));
+    let floor = location_objects(player.core.location, &state.world);
+
+    // A container wins over anything else of the same name, so carried
+    // lockpicks do not hide the locker from `open lock`.
+    if let Some((idx, tmpl)) = player.inventory.iter().enumerate()
+        .find_map(|(i, o)| named(o).filter(|t| t.is_container()).map(|t| (i, t))) {
+        return Ok((ContainerAt::Carried(idx), tmpl.clone()));
+    }
+    if let Some(t) = floor.iter().filter_map(named).find(|t| t.is_container()) {
+        return if t.is_personal() {
+            Ok((ContainerAt::Locker, t.clone()))
+        } else {
+            Err(ContainerError::OnFloor(t.short.clone()))
+        };
+    }
+    match player.inventory.iter().chain(floor).find_map(named) {
+        Some(t) => Err(ContainerError::NotContainer(t.short.clone())),
+        None    => Err(ContainerError::Missing),
+    }
+}
+
+/// The stack in `objects` that `obj` would join. Items with a player-written
+/// name or description, or bound to a different owner, never merge.
+fn merge_target(objects: &[ObjectInstance], obj: &ObjectInstance, registry: &ObjectRegistry) -> Option<usize> {
+    let stacks = registry.get(&obj.template_id).is_some_and(|t| t.is_stackable());
+    let plain = |o: &ObjectInstance| o.custom_name.is_none() && o.custom_desc.is_none();
+    if !stacks || !plain(obj) {
+        return None;
+    }
+    objects.iter().position(|o| o.template_id == obj.template_id && plain(o) && o.bound_to == obj.bound_to)
+}
+
+fn add_stacked(objects: &mut Vec<ObjectInstance>, obj: ObjectInstance, registry: &ObjectRegistry) {
+    match merge_target(objects, &obj, registry) {
+        Some(i) => objects[i].quantity += obj.quantity,
+        None    => objects.push(obj),
+    }
+}
+
+fn container_holds(item: &str, container: &str, client_id: u32, state: &GameState) -> bool {
+    let Ok((at, _)) = find_container(container, client_id, state) else { return false };
+    let Some(player) = state.players.get(&client_id) else { return false };
+    let registry = &state.world.object_registry;
+    contents(player, at).iter().any(|o| registry.get(&o.template_id).is_some_and(|t| t.matches_name(item)))
+}
+
+fn container_label(at: ContainerAt, tmpl: &ObjectTemplate) -> String {
+    match at {
+        ContainerAt::Carried(_) => tmpl.short.clone(),
+        ContainerAt::Locker     => format!("your {}", tmpl.names.first().map_or("locker", String::as_str)),
+    }
+}
+
+fn contents_mut(player: &mut Player, at: ContainerAt) -> &mut Vec<ObjectInstance> {
+    match at {
+        ContainerAt::Carried(idx) => &mut player.inventory[idx].contents,
+        ContainerAt::Locker       => &mut player.locker,
+    }
+}
+
+fn contents(player: &Player, at: ContainerAt) -> &[ObjectInstance] {
+    match at {
+        ContainerAt::Carried(idx) => &player.inventory[idx].contents,
+        ContainerAt::Locker       => &player.locker,
+    }
+}
+
+fn cmd_put_in(item: &str, container: &str, client_id: u32, state: &mut GameState) -> String {
+    let (at, con_tmpl) = match find_container(container, client_id, state) {
+        Ok(found) => found,
+        Err(e)    => return e.message(container),
+    };
+    let registry = &state.world.object_registry;
+    let Some(player) = state.players.get_mut(&client_id) else { return String::new() };
+    let con_idx = match at { ContainerAt::Carried(i) => Some(i), ContainerAt::Locker => None };
 
     let item_idx = player.inventory.iter().enumerate().position(|(idx, obj)| {
-        idx != con_idx
+        Some(idx) != con_idx
             && registry.get(&obj.template_id).map(|t| t.matches_name(item)).unwrap_or(false)
     });
-    let item_idx = match item_idx {
-        None => return format!("You aren't carrying any '{}'.\n", item),
-        Some(i) => i,
+    let Some(item_idx) = item_idx else {
+        return format!("You aren't carrying any '{}'.\n", item);
     };
 
-    let capacity = con_tmpl.capacity as usize;
-    let current_count = player.inventory[con_idx].contents.len();
-    if current_count >= capacity {
-        return format!("{} is full.\n", con_tmpl.short);
+    let label = container_label(at, &con_tmpl);
+    let held = contents(player, at);
+    if held.len() >= con_tmpl.capacity as usize && merge_target(held, &player.inventory[item_idx], registry).is_none() {
+        return format!("{} is full.\n", capitalize(&label));
     }
 
-    let item_obj = state.players.get_mut(&client_id).unwrap().inventory.remove(item_idx);
-    let item_short = item_obj.short(&state.world.object_registry).to_string();
-    let con_short  = con_tmpl.short.clone();
+    let item_obj = player.inventory.remove(item_idx);
+    let item_short = item_obj.short(registry).to_string();
+    // Removing the item shifts a carried container that came after it.
+    let at = match at {
+        ContainerAt::Carried(c) if item_idx < c => ContainerAt::Carried(c - 1),
+        other                                   => other,
+    };
+    add_stacked(contents_mut(player, at), item_obj, registry);
 
-    // Adjust container index after removing the item (if item came before container).
-    let con_idx_adj = if item_idx < con_idx { con_idx - 1 } else { con_idx };
-    state.players.get_mut(&client_id).unwrap().inventory[con_idx_adj].contents.push(item_obj);
+    format!("You put {} in {}.\n", item_short, label)
+}
 
-    format!("You put {} in {}.\n", item_short, con_short)
+fn capitalize(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None        => String::new(),
+    }
+}
+
+/// Which contents a `get ... from` takes.
+enum Take<'a> {
+    All,
+    /// The number `look in` shows beside the item, from 1.
+    Nth(usize),
+    /// The first item whose keywords start with this.
+    First(&'a str),
+    /// Every item whose visible name or keywords contain this (the dotted form).
+    Every(&'a str),
+}
+
+impl<'a> Take<'a> {
+    fn parse(item: &'a str, dotted: bool) -> Take<'a> {
+        if item.eq_ignore_ascii_case("all") || item == "*" {
+            Take::All
+        } else if let Ok(n) = item.parse::<usize>() {
+            Take::Nth(n)
+        } else if dotted {
+            Take::Every(item)
+        } else {
+            Take::First(item)
+        }
+    }
+}
+
+fn name_contains(obj: &ObjectInstance, registry: &ObjectRegistry, text: &str) -> bool {
+    let text = text.to_lowercase();
+    obj.short(registry).to_lowercase().contains(&text)
+        || registry.get(&obj.template_id).is_some_and(|t| t.names.iter().any(|n| n.to_lowercase().contains(&text)))
 }
 
 fn cmd_get_from(item: &str, container: &str, client_id: u32, state: &mut GameState) -> String {
+    take_from(Take::parse(item, false), container, client_id, state)
+}
+
+fn take_from(take: Take, container: &str, client_id: u32, state: &mut GameState) -> String {
+    let (at, con_tmpl) = match find_container(container, client_id, state) {
+        Ok(found) => found,
+        Err(e)    => return e.message(container),
+    };
     let registry = &state.world.object_registry;
-    let player = match state.players.get(&client_id) {
-        Some(p) => p,
-        None    => return String::new(),
-    };
+    let Some(player) = state.players.get_mut(&client_id) else { return String::new() };
+    let label = container_label(at, &con_tmpl);
 
-    let con_idx = player.inventory.iter().position(|obj| {
-        registry.get(&obj.template_id).map(|t| t.matches_name(container)).unwrap_or(false)
-    });
-    let con_idx = match con_idx {
-        None => return format!("You aren't carrying any '{}'.\n", container),
-        Some(i) => i,
-    };
-
-    let con_tmpl = match registry.get(&player.inventory[con_idx].template_id) {
-        None => return format!("You aren't carrying any '{}'.\n", container),
-        Some(t) => t.clone(),
-    };
-    if !con_tmpl.is_container() {
-        return format!("{} isn't a container.\n", con_tmpl.short);
-    }
-
-    let item_idx = player.inventory[con_idx].contents.iter().position(|obj| {
-        registry.get(&obj.template_id).map(|t| t.matches_name(item)).unwrap_or(false)
-    });
-    let item_idx = match item_idx {
-        None => return format!("There's no '{}' in {}.\n", item, con_tmpl.short),
-        Some(i) => i,
-    };
-
-    let mut item_obj = state.players.get_mut(&client_id).unwrap()
-        .inventory[con_idx].contents.remove(item_idx);
-    let item_short = item_obj.short(&state.world.object_registry).to_string();
-
-    // Bind on first extraction for Bonded items.
-    if item_obj.bound_to.is_none() {
-        if let Some(tmpl) = state.world.object_registry.get(&item_obj.template_id) {
-            if tmpl.is_bonded_flag() {
-                let char_id = state.players.get(&client_id).map(|p| p.character_id.clone());
-                item_obj.bound_to = char_id;
+    let count = contents(player, at).len();
+    let taken: Vec<ObjectInstance> = match take {
+        Take::All | Take::Nth(_) if count == 0 => return format!("{} is empty.\n", capitalize(&label)),
+        Take::All => std::mem::take(contents_mut(player, at)),
+        Take::Nth(n) if n == 0 || n > count =>
+            return format!("{} holds items 1 to {}.\n", capitalize(&label), count),
+        Take::Nth(n) => vec![contents_mut(player, at).remove(n - 1)],
+        Take::First(name) => {
+            let idx = contents(player, at).iter().position(|obj| {
+                registry.get(&obj.template_id).map(|t| t.matches_name(name)).unwrap_or(false)
+            });
+            match idx {
+                Some(i) => vec![contents_mut(player, at).remove(i)],
+                None    => return format!("There's no '{}' in {}.\n", name, label),
             }
         }
-    }
+        Take::Every(text) => {
+            let (matched, kept): (Vec<_>, Vec<_>) = std::mem::take(contents_mut(player, at))
+                .into_iter()
+                .partition(|obj| name_contains(obj, registry, text));
+            *contents_mut(player, at) = kept;
+            if matched.is_empty() {
+                return format!("Nothing in {} is called '{}'.\n", label, text);
+            }
+            matched
+        }
+    };
 
-    state.players.get_mut(&client_id).unwrap().inventory.push(item_obj);
-    format!("You take {} from {}.\n", item_short, con_tmpl.short)
+    let mut out = String::new();
+    for mut obj in taken {
+        if obj.bound_to.is_none() && registry.get(&obj.template_id).is_some_and(|t| t.is_bonded_flag()) {
+            obj.bound_to = Some(player.character_id.clone());
+        }
+        if obj.quantity > 1 {
+            out.push_str(&format!("You take {} x{} from {}.\n", obj.short(registry), obj.quantity, label));
+        } else {
+            out.push_str(&format!("You take {} from {}.\n", obj.short(registry), label));
+        }
+        add_stacked(&mut player.inventory, obj, registry);
+    }
+    out
 }
 
 fn cmd_look_in(container: &str, client_id: u32, state: &GameState) -> String {
+    let (at, con_tmpl) = match find_container(container, client_id, state) {
+        Ok(found) => found,
+        Err(e)    => return e.message(container),
+    };
     let registry = &state.world.object_registry;
-    let player = match state.players.get(&client_id) {
-        Some(p) => p,
-        None    => return String::new(),
-    };
+    let Some(player) = state.players.get(&client_id) else { return String::new() };
+    let label = container_label(at, &con_tmpl);
 
-    let con = player.inventory.iter().find(|obj| {
-        registry.get(&obj.template_id).map(|t| t.matches_name(container)).unwrap_or(false)
-    });
-    let con = match con {
-        None => return format!("You aren't carrying any '{}'.\n", container),
-        Some(c) => c,
-    };
-
-    let con_tmpl = match registry.get(&con.template_id) {
-        None => return format!("You aren't carrying any '{}'.\n", container),
-        Some(t) => t,
-    };
-    if !con_tmpl.is_container() {
-        return format!("{} isn't a container.\n", con_tmpl.short);
+    let mut out = String::new();
+    if let ContainerAt::Locker = at {
+        out.push_str(&format!("The keypad reads your transit ID and locker {} swings open.\n",
+            crate::creation::locker_number(&player.character_id)));
+        let note = player.profession.as_deref().and_then(|id| state.creation.profession(id));
+        if let Some(prof) = note {
+            out.push_str(&format!("{}\n", prof.locker_note));
+        }
     }
-
-    if con.contents.is_empty() {
-        return format!("{} is empty.\n", con_tmpl.short);
+    let items = contents(player, at);
+    if items.is_empty() {
+        out.push_str(&format!("{} is empty.\n", capitalize(&label)));
+        return out;
     }
-
-    let mut out = format!("Inside {}:\n", con_tmpl.short);
-    for obj in &con.contents {
+    out.push_str(&format!("Inside {}:\n", label));
+    for (i, obj) in items.iter().enumerate() {
         if obj.quantity > 1 {
-            out.push_str(&format!("  {} x{}\n", obj.short(registry), obj.quantity));
+            out.push_str(&format!("  {:>2}. {} x{}\n", i + 1, obj.short(registry), obj.quantity));
         } else {
-            out.push_str(&format!("  {}\n", obj.short(registry)));
+            out.push_str(&format!("  {:>2}. {}\n", i + 1, obj.short(registry)));
         }
     }
     out
+}
+
+fn cmd_open(target: &str, client_id: u32, state: &GameState) -> String {
+    match find_container(target, client_id, state) {
+        Ok(_)                                => cmd_look_in(target, client_id, state),
+        Err(ContainerError::NotContainer(s)) => format!("You can't open {}.\n", s),
+        Err(e)                               => e.message(target),
+    }
+}
+
+fn cmd_close(target: &str, client_id: u32, state: &GameState) -> String {
+    match find_container(target, client_id, state) {
+        Ok((at, tmpl))                       => format!("You close {}.\n", container_label(at, &tmpl)),
+        Err(ContainerError::NotContainer(s)) => format!("You can't close {}.\n", s),
+        Err(e)                               => e.message(target),
+    }
 }
 
 pub fn teleport(loc: PlayerLocation, client_id: u32, state: &mut GameState) -> String {
@@ -1277,7 +1437,7 @@ fn cmd_inventory(client_id: u32, state: &GameState) -> String {
         if obj.quantity > 1 {
             out.push_str(&format!("  {} x{}{}\n", name, obj.quantity, tag));
         } else {
-            out.push_str(&format!("  {} ({}){}\n", name, obj.condition.label(), tag));
+            out.push_str(&format!("  {} ({}){}\n", name, obj.condition.colored_label(), tag));
         }
     }
     out
@@ -1393,7 +1553,7 @@ fn cmd_equipment(client_id: u32, state: &GameState) -> String {
     let mut out = "{Y}Equipment{/}\n".to_string();
     for slot in EquipSlot::all() {
         let entry = match player.equipment.slot(slot) {
-            Some(obj) => format!("{} ({})", obj.short(registry), obj.condition.label()),
+            Some(obj) => format!("{} ({})", obj.short(registry), obj.condition.colored_label()),
             None      => "\u{2014}".to_string(),
         };
         out.push_str(&format!("  {:<12}{}\n", format!("{}:", slot.label()), entry));
@@ -1591,6 +1751,7 @@ fn obj_flag_label(f: &ObjectFlag) -> &'static str {
         ObjectFlag::Restricted    => "RESTRICTED",
         ObjectFlag::Hidden        => "HIDDEN",
         ObjectFlag::Quest         => "QUEST",
+        ObjectFlag::Personal      => "PERSONAL",
     }
 }
 
@@ -2093,6 +2254,24 @@ mod tests {
     }
 
     #[test]
+    fn inventory_colors_the_condition() {
+        let mut state = make_state_with_container();
+        state.players.get_mut(&CLIENT).unwrap().inventory[1].condition = crate::world::object::Condition::Worn;
+        let (out, _) = execute(Command::Inventory, CLIENT, &mut state);
+        assert!(out.contains("a canvas bag ({g}good{/})"), "got: {out}");
+        assert!(out.contains("a pebble ({Y}worn{/})"), "got: {out}");
+    }
+
+    #[test]
+    fn equipment_colors_the_condition() {
+        let mut state = make_state_with_container();
+        let knife = ObjectInstance::new("pebble").with_condition(crate::world::object::Condition::Broken);
+        state.players.get_mut(&CLIENT).unwrap().equipment.main_hand = Some(knife);
+        let (out, _) = execute(Command::Equipment, CLIENT, &mut state);
+        assert!(out.contains("a pebble ({R}broken{/})"), "got: {out}");
+    }
+
+    #[test]
     fn quest_items_show_tag_in_inventory() {
         let mut state = make_state_with_gated_items();
         execute(Command::Get("relic".to_string()), CLIENT, &mut state);
@@ -2141,6 +2320,358 @@ mod tests {
         inv.push(ObjectInstance::new("bag"));
         inv.push(ObjectInstance::new("pebble"));
         state
+    }
+
+    /// A personal locker on the floor where the test player stands, with a second
+    /// player in the same place.
+    fn make_state_with_locker() -> GameState {
+        let mut state = make_state_with_container();
+        state.world.object_registry.insert("locker".to_string(), ObjectTemplate {
+            id: "locker".to_string(), names: vec!["locker".to_string()],
+            short: "a cargo locker".to_string(), room_look: String::new(),
+            description: "A tall steel locker.".to_string(), read: None,
+            category: ObjectCategory::Structural,
+            weight: Default::default(), bulk: Default::default(), material: Default::default(),
+            flags: vec![ObjectFlag::Personal], value: 0,
+            equip_slot: None, health_restore: 0, consume_message: None, capacity: 2,
+            state_lines: None, permanence: None, minimum_stage: None,
+            connects_to_room: None, direction: None, coherence_driven: false, persist_state: false,
+        });
+        let loc = state.players[&CLIENT].core.location;
+        let PlayerLocation::Area { zone_q, zone_r, area_id } = loc else { panic!("test player starts outdoors") };
+        state.world.get_area_mut(AreaRef { zone: HexCoord::new(zone_q, zone_r), area_id }).unwrap()
+            .objects.push(ObjectInstance::new("locker"));
+        state.add_player(2, "bob", "Bob", loc);
+        state
+    }
+
+    #[test]
+    fn a_new_character_is_dressed_and_their_locker_filled() {
+        let mut state = make_state_with_locker();
+        let mut suit = state.world.object_registry["bag"].clone();
+        suit.id = "suit".into();
+        suit.capacity = 0;
+        suit.equip_slot = Some(crate::world::object::EquipSlot::Body);
+        state.world.object_registry.insert("suit".into(), suit);
+        for id in [crate::creation::TRANSIT_RECORD, crate::creation::SURVIVAL_GUIDE] {
+            let mut t = state.world.object_registry["pebble"].clone();
+            t.id = id.into();
+            state.world.object_registry.insert(id.into(), t);
+        }
+        state.creation = serde_json::from_str(r#"{
+            "personal_item_count": 1, "worn_at_start": ["suit"],
+            "every_locker": [{"template_id": "bag"}],
+            "professions": [{"id":"labor","name":"Labor","blurb":"","skills":"","kit":[{"template_id":"pebble"}],
+                             "arrival_note":"","locker_note":""}],
+            "personal_items": [{"id":"p","group":"","label":"Pebble","blurb":"","template_id":"pebble"}]
+        }"#).unwrap();
+        let mut draft = crate::creation::Draft::new("Tester");
+        for input in ["1", "1"] {
+            draft.input(input, &state.creation, &state.world.object_registry);
+        }
+        state.outfit_new_character(CLIENT, &draft);
+        let p = &state.players[&CLIENT];
+        assert_eq!(p.equipment.body.as_ref().map(|o| o.template_id.as_str()), Some("suit"));
+        let ids: Vec<&str> = p.locker.iter().map(|o| o.template_id.as_str()).collect();
+        assert_eq!(ids, vec![crate::creation::TRANSIT_RECORD, crate::creation::SURVIVAL_GUIDE, "bag", "pebble", "pebble"]);
+        let snap = state.snapshot_character(CLIENT).unwrap();
+        assert_eq!(snap.locker.len(), 5, "the first save carries the locker");
+        assert!(snap.equipment.body.is_some(), "and the clothes");
+    }
+
+    #[test]
+    fn saved_locker_and_preferences_come_back() {
+        let mut state = make_state_with_locker();
+        let p = state.players.get_mut(&CLIENT).unwrap();
+        p.locker = vec![ObjectInstance::new("pebble")];
+        p.preferred_page_length = Some(40);
+        let snap = state.snapshot_character(CLIENT).unwrap();
+        let loc = state.players[&CLIENT].core.location;
+        state.remove_player(CLIENT);
+        state.add_player(CLIENT, "tester", "Tester", loc);
+        state.restore_saved(CLIENT, &snap);
+        let p = &state.players[&CLIENT];
+        assert_eq!(p.locker[0].template_id, "pebble");
+        assert_eq!(p.preferred_page_length, Some(40));
+        assert_eq!(p.inventory.len(), snap.inventory.len());
+    }
+
+    #[test]
+    fn locker_contents_belong_to_each_player() {
+        let mut state = make_state_with_locker();
+        state.players.get_mut(&CLIENT).unwrap().locker.push(ObjectInstance::new("pebble"));
+        let (mine, _) = execute(Command::Open("locker".into()), CLIENT, &mut state);
+        assert!(mine.contains("Inside your locker") && mine.contains("a pebble"), "got: {mine}");
+        let (bobs, _) = execute(Command::LookIn("locker".into()), 2, &mut state);
+        assert!(bobs.contains("Your locker is empty"), "got: {bobs}");
+    }
+
+    #[test]
+    fn get_from_locker_and_put_back() {
+        let mut state = make_state_with_locker();
+        execute(Command::PutIn { item: "pebble".into(), container: "locker".into() }, CLIENT, &mut state);
+        assert_eq!(state.players[&CLIENT].locker.len(), 1);
+        assert!(!state.players[&CLIENT].inventory.iter().any(|o| o.template_id == "pebble"));
+        let (out, _) = execute(Command::GetFrom { item: "pebble".into(), container: "locker".into() }, CLIENT, &mut state);
+        assert_eq!(out, "You take a pebble from your locker.\n");
+        assert!(state.players[&CLIENT].locker.is_empty());
+    }
+
+    #[test]
+    fn carried_lockpicks_do_not_hide_the_locker() {
+        let mut state = make_state_with_locker();
+        state.world.object_registry.get_mut("pebble").unwrap().names = vec!["lockpicks".into()];
+        let (out, _) = execute(Command::Open("lock".into()), CLIENT, &mut state);
+        assert!(out.contains("swings open"), "the carried pebble is named 'lockpicks'; got: {out}");
+    }
+
+    #[test]
+    fn stacks_taken_from_the_locker_merge_with_carried_ones() {
+        let mut state = make_state_with_locker();
+        state.world.object_registry.get_mut("pebble").unwrap().flags = vec![ObjectFlag::Stackable];
+        let p = state.players.get_mut(&CLIENT).unwrap();
+        p.inventory.retain(|o| o.template_id != "pebble");
+        p.inventory.push(ObjectInstance::new_stack("pebble", 20));
+        p.locker = vec![ObjectInstance::new_stack("pebble", 50)];
+        let (out, _) = execute(Command::GetFrom { item: "all".into(), container: "locker".into() }, CLIENT, &mut state);
+        assert_eq!(out, "You take a pebble x50 from your locker.\n");
+        let pebbles: Vec<u32> = state.players[&CLIENT].inventory.iter()
+            .filter(|o| o.template_id == "pebble").map(|o| o.quantity).collect();
+        assert_eq!(pebbles, vec![70]);
+        execute(Command::PutIn { item: "pebble".into(), container: "locker".into() }, CLIENT, &mut state);
+        state.players.get_mut(&CLIENT).unwrap().inventory.push(ObjectInstance::new_stack("pebble", 5));
+        execute(Command::PutIn { item: "pebble".into(), container: "locker".into() }, CLIENT, &mut state);
+        assert_eq!(state.players[&CLIENT].locker.len(), 1, "stacks merge in the locker too");
+        assert_eq!(state.players[&CLIENT].locker[0].quantity, 75);
+    }
+
+    #[test]
+    fn opening_a_gate_is_refused_plainly() {
+        let mut state = make_state_with_locker();
+        state.world.object_registry.get_mut("locker").unwrap().capacity = 0;
+        let (out, _) = execute(Command::Open("locker".into()), CLIENT, &mut state);
+        assert_eq!(out, "You can't open a cargo locker.\n");
+    }
+
+    #[test]
+    fn get_without_from_takes_from_a_container() {
+        let mut state = make_state_with_locker();
+        let p = state.players.get_mut(&CLIENT).unwrap();
+        p.locker = vec![ObjectInstance::new("pebble"), ObjectInstance::new("bag")];
+        let (out, _) = execute(Command::Get("pebble locker".into()), CLIENT, &mut state);
+        assert_eq!(out, "You take a pebble from your locker.\n");
+        let (out, _) = execute(Command::Get("all locker".into()), CLIENT, &mut state);
+        assert_eq!(out, "You take a canvas bag from your locker.\n");
+        assert!(state.players[&CLIENT].locker.is_empty());
+    }
+
+    #[test]
+    fn dotted_form_takes_all_or_by_number_or_by_name() {
+        let mut state = make_state_with_locker();
+        let fill = |state: &mut GameState| state.players.get_mut(&CLIENT).unwrap().locker =
+            vec![ObjectInstance::new("pebble"), ObjectInstance::new("bag")];
+        for target in ["locker.all", "locker.*"] {
+            fill(&mut state);
+            execute(Command::Get(target.into()), CLIENT, &mut state);
+            assert!(state.players[&CLIENT].locker.is_empty(), "{target}");
+        }
+        fill(&mut state);
+        let (out, _) = execute(Command::Get("locker.2".into()), CLIENT, &mut state);
+        assert_eq!(out, "You take a canvas bag from your locker.\n");
+        let (out, _) = execute(Command::Get("locker.pebble".into()), CLIENT, &mut state);
+        assert_eq!(out, "You take a pebble from your locker.\n");
+    }
+
+    #[test]
+    fn dotted_name_takes_every_item_whose_name_contains_it() {
+        let mut state = make_state_with_locker();
+        let mut photo = ObjectInstance::new("pebble");
+        photo.custom_name = Some("a Personal photo".to_string());
+        state.players.get_mut(&CLIENT).unwrap().locker =
+            vec![ObjectInstance::new("bag"), photo, ObjectInstance::new("pebble"), ObjectInstance::new("bag")];
+        let (out, _) = execute(Command::Get("locker.personal".into()), CLIENT, &mut state);
+        assert_eq!(out, "You take a Personal photo from your locker.\n", "names you see count, in any case");
+        let (out, _) = execute(Command::Get("locker.anv".into()), CLIENT, &mut state);
+        assert_eq!(out.lines().count(), 2, "both canvas bags, matched mid-word: {out}");
+        let ids: Vec<&str> = state.players[&CLIENT].locker.iter().map(|o| o.template_id.as_str()).collect();
+        assert_eq!(ids, vec!["pebble"]);
+        let (out, _) = execute(Command::Get("locker.rope".into()), CLIENT, &mut state);
+        assert_eq!(out, "Nothing in your locker is called 'rope'.\n");
+    }
+
+    #[test]
+    fn numbers_match_the_look_in_listing() {
+        let mut state = make_state_with_locker();
+        state.players.get_mut(&CLIENT).unwrap().locker =
+            vec![ObjectInstance::new("pebble"), ObjectInstance::new("bag")];
+        let (out, _) = execute(Command::LookIn("locker".into()), CLIENT, &mut state);
+        assert!(out.contains("   1. a pebble\n   2. a canvas bag\n"), "got: {out}");
+        let (out, _) = execute(Command::GetFrom { item: "3".into(), container: "locker".into() }, CLIENT, &mut state);
+        assert_eq!(out, "Your locker holds items 1 to 2.\n");
+        let (out, _) = execute(Command::GetFrom { item: "1".into(), container: "locker".into() }, CLIENT, &mut state);
+        assert_eq!(out, "You take a pebble from your locker.\n");
+    }
+
+    #[test]
+    fn dotted_form_with_no_container_is_not_found() {
+        let mut state = make_state_with_locker();
+        let (out, _) = execute(Command::Get("crate.all".into()), CLIENT, &mut state);
+        assert_eq!(out, "You don't see any 'crate.all' here.\n");
+    }
+
+    #[test]
+    fn get_number_and_container_takes_that_item() {
+        let mut state = make_state_with_locker();
+        state.players.get_mut(&CLIENT).unwrap().locker =
+            vec![ObjectInstance::new("pebble"), ObjectInstance::new("bag")];
+        let (out, _) = execute(Command::Get("2 locker".into()), CLIENT, &mut state);
+        assert_eq!(out, "You take a canvas bag from your locker.\n");
+    }
+
+    #[test]
+    fn a_dot_in_the_item_name_falls_back_to_the_spaced_form() {
+        let mut state = make_state_with_locker();
+        state.world.object_registry.get_mut("pebble").unwrap().names = vec!["st. jude medal".into()];
+        state.players.get_mut(&CLIENT).unwrap().locker = vec![ObjectInstance::new("pebble")];
+        let (out, _) = execute(Command::Get("st. jude locker".into()), CLIENT, &mut state);
+        assert_eq!(out, "You take a pebble from your locker.\n");
+    }
+
+    #[test]
+    fn a_full_locker_still_takes_more_of_a_stack_it_holds() {
+        let mut state = make_state_with_locker();
+        state.world.object_registry.get_mut("pebble").unwrap().flags = vec![ObjectFlag::Stackable];
+        let p = state.players.get_mut(&CLIENT).unwrap();
+        p.locker = vec![ObjectInstance::new("bag"), ObjectInstance::new_stack("pebble", 5)];
+        let (out, _) = execute(Command::PutIn { item: "pebble".into(), container: "locker".into() }, CLIENT, &mut state);
+        assert_eq!(out, "You put a pebble in your locker.\n");
+        assert_eq!(state.players[&CLIENT].locker[1].quantity, 6);
+    }
+
+    #[test]
+    fn stacks_with_different_owners_stay_apart() {
+        let mut state = make_state_with_locker();
+        state.world.object_registry.get_mut("pebble").unwrap().flags = vec![ObjectFlag::Stackable];
+        let mut mine = ObjectInstance::new_stack("pebble", 2);
+        mine.bound_to = Some("tester".into());
+        let p = state.players.get_mut(&CLIENT).unwrap();
+        p.inventory.retain(|o| o.template_id != "pebble");
+        p.inventory.push(mine);
+        p.locker = vec![ObjectInstance::new_stack("pebble", 5)];
+        execute(Command::PutIn { item: "pebble".into(), container: "locker".into() }, CLIENT, &mut state);
+        assert_eq!(state.players[&CLIENT].locker.len(), 2);
+    }
+
+    #[test]
+    fn get_number_of_a_floor_stack_is_not_taken_from_a_carried_bag() {
+        let mut state = make_state_with_container();
+        let mut pebbles = state.world.object_registry["pebble"].clone();
+        pebbles.names.push("bag".into());
+        pebbles.flags = vec![ObjectFlag::Stackable];
+        state.world.object_registry.insert("pebble".into(), pebbles);
+        let loc = state.players[&CLIENT].core.location;
+        let PlayerLocation::Area { zone_q, zone_r, area_id } = loc else { panic!() };
+        state.world.get_area_mut(AreaRef { zone: HexCoord::new(zone_q, zone_r), area_id }).unwrap()
+            .objects.push(ObjectInstance::new_stack("pebble", 5));
+        let p = state.players.get_mut(&CLIENT).unwrap();
+        p.inventory.retain(|o| o.template_id != "pebble");
+        p.inventory[0].contents = vec![ObjectInstance::new("bag"), ObjectInstance::new("bag")];
+        let (out, _) = execute(Command::Get("2 bag".into()), CLIENT, &mut state);
+        assert_eq!(out, "You pick up a pebble x2.\n");
+        assert_eq!(state.players[&CLIENT].inventory[0].contents.len(), 2, "the carried bag is untouched");
+    }
+
+    #[test]
+    fn a_two_word_miss_is_not_taken_from_a_carried_container() {
+        let mut state = make_state_with_container();
+        let (out, _) = execute(Command::Get("red bag".into()), CLIENT, &mut state);
+        assert_eq!(out, "You don't see any 'red bag' here.\n");
+    }
+
+    #[test]
+    fn picking_up_and_dropping_keep_owned_stacks_apart() {
+        let mut state = make_state_with_container();
+        state.world.object_registry.get_mut("pebble").unwrap().flags = vec![ObjectFlag::Stackable];
+        let p = state.players.get_mut(&CLIENT).unwrap();
+        p.inventory.retain(|o| o.template_id != "pebble");
+        let mut mine = ObjectInstance::new_stack("pebble", 2);
+        mine.bound_to = Some("tester".into());
+        p.inventory.push(mine);
+        let loc = p.core.location;
+        let PlayerLocation::Area { zone_q, zone_r, area_id } = loc else { panic!() };
+        let area = AreaRef { zone: HexCoord::new(zone_q, zone_r), area_id };
+        state.world.get_area_mut(area).unwrap().objects.push(ObjectInstance::new_stack("pebble", 5));
+        execute(Command::Get("pebble".into()), CLIENT, &mut state);
+        let stacks = state.players[&CLIENT].inventory.iter().filter(|o| o.template_id == "pebble").count();
+        assert_eq!(stacks, 2, "the floor pebbles do not join the bound stack");
+    }
+
+    #[test]
+    fn get_two_words_with_no_container_is_still_not_found() {
+        let mut state = make_state_with_locker();
+        let (out, _) = execute(Command::Get("shiny rock".into()), CLIENT, &mut state);
+        assert_eq!(out, "You don't see any 'shiny rock' here.\n");
+    }
+
+    #[test]
+    fn get_all_from_locker_empties_it() {
+        let mut state = make_state_with_locker();
+        let p = state.players.get_mut(&CLIENT).unwrap();
+        p.locker = vec![ObjectInstance::new("pebble"), ObjectInstance::new("bag")];
+        let (out, _) = execute(Command::GetFrom { item: "all".into(), container: "locker".into() }, CLIENT, &mut state);
+        assert_eq!(out.lines().count(), 2, "got: {out}");
+        assert!(state.players[&CLIENT].locker.is_empty());
+        let (out, _) = execute(Command::GetFrom { item: "all".into(), container: "locker".into() }, CLIENT, &mut state);
+        assert!(out.contains("Your locker is empty"), "got: {out}");
+    }
+
+    #[test]
+    fn locker_respects_capacity() {
+        let mut state = make_state_with_locker();
+        let p = state.players.get_mut(&CLIENT).unwrap();
+        p.locker = vec![ObjectInstance::new("bag"), ObjectInstance::new("bag")];
+        let (out, _) = execute(Command::PutIn { item: "pebble".into(), container: "locker".into() }, CLIENT, &mut state);
+        assert!(out.contains("Your locker is full"), "got: {out}");
+    }
+
+    #[test]
+    fn locker_cannot_be_reached_from_elsewhere() {
+        let mut state = make_state_with_container();
+        state.players.get_mut(&CLIENT).unwrap().locker.push(ObjectInstance::new("pebble"));
+        let (out, _) = execute(Command::Open("locker".into()), CLIENT, &mut state);
+        assert!(out.contains("aren't carrying any 'locker'"), "got: {out}");
+    }
+
+    #[test]
+    fn open_and_close_a_carried_container() {
+        let mut state = make_state_with_container();
+        let (out, _) = execute(Command::Open("bag".into()), CLIENT, &mut state);
+        assert!(out.contains("empty"), "got: {out}");
+        let (out, _) = execute(Command::Close("bag".into()), CLIENT, &mut state);
+        assert_eq!(out, "You close a canvas bag.\n");
+        let (out, _) = execute(Command::Open("pebble".into()), CLIENT, &mut state);
+        assert_eq!(out, "You can't open a pebble.\n");
+    }
+
+    #[test]
+    fn reading_data_uses_the_items_own_description() {
+        let mut state = make_state();
+        state.world.object_registry.insert("letter".to_string(), ObjectTemplate {
+            id: "letter".to_string(), names: vec!["letter".to_string()],
+            short: "a letter".to_string(), room_look: String::new(),
+            description: "A letter.".to_string(), read: None,
+            category: ObjectCategory::Data,
+            weight: Default::default(), bulk: Default::default(), material: Default::default(),
+            flags: vec![], value: 0,
+            equip_slot: None, health_restore: 0, consume_message: None, capacity: 0,
+            state_lines: None, permanence: None, minimum_stage: None,
+            connects_to_room: None, direction: None, coherence_driven: false, persist_state: false,
+        });
+        let mut letter = ObjectInstance::new("letter");
+        letter.custom_desc = Some("A letter to my sister.".to_string());
+        state.players.get_mut(&CLIENT).unwrap().inventory.push(letter);
+        let (out, _) = execute(Command::Read("letter".into()), CLIENT, &mut state);
+        assert_eq!(out, "A letter to my sister.\n");
     }
 
     #[test]

@@ -33,6 +33,8 @@ pub enum Command {
     PutIn { item: String, container: String },     // put <item> in <container>
     GetFrom { item: String, container: String },   // get <item> from <container>
     LookIn(String),             // look in <container>
+    Open(String),               // open <container>
+    Close(String),              // close <container>
     Wield(String),              // wield <weapon>
     Wear(String),               // wear <armor>
     Remove(String),             // remove <item>  — unequip
@@ -212,6 +214,27 @@ mod tests {
     #[test] fn parse_put_in_nothing() { assert!(matches!(parse("put knife"),        Err(ParseError::MissingTarget(_)))); }
     #[test] fn parse_get_from()       { assert!(matches!(parse("get knife from bag"), Ok(Command::GetFrom { .. }))); }
     #[test] fn parse_look_in()        { assert!(matches!(parse("look in bag"),    Ok(Command::LookIn(_)))); }
+    #[test] fn parse_open()           { assert!(matches!(parse("open locker"), Ok(Command::Open(t)) if t == "locker")); }
+    #[test] fn parse_open_needs_target() { assert!(matches!(parse("open"), Err(ParseError::MissingTarget(_)))); }
+    #[test] fn parse_close()          { assert!(matches!(parse("close locker"), Ok(Command::Close(t)) if t == "locker")); }
+    #[test] fn parse_close_needs_target() { assert!(matches!(parse("close"), Err(ParseError::MissingTarget(_)))); }
+    #[test]
+    fn full_help_list_fits_eighty_columns() {
+        let text = help_text(None);
+        let wide: Vec<&str> = text.lines().filter(|l| l.chars().count() > 80).collect();
+        assert!(wide.is_empty(), "{wide:?}");
+    }
+
+    #[test]
+    fn help_get_explains_every_form_within_eighty_columns() {
+        let text = help_text(Some("get"));
+        println!("{text}");
+        for form in ["[from] <container>", "<container>.<all|*|number|word>", "get locker.personal"] {
+            assert!(text.contains(form), "missing {form}");
+        }
+        assert!(text.lines().all(|l| l.chars().count() <= 80), "{text}");
+    }
+    #[test] fn parse_get_all_from()   { assert!(matches!(parse("get all from locker"), Ok(Command::GetFrom { item, .. }) if item == "all")); }
     #[test] fn parse_eat()            { assert!(matches!(parse("eat ration"),  Ok(Command::Eat(_)))); }
     #[test] fn parse_eat_nothing()    { assert!(matches!(parse("eat"),         Err(ParseError::MissingTarget(_)))); }
     #[test] fn parse_drink()          { assert!(matches!(parse("drink water"), Ok(Command::Drink(_)))); }

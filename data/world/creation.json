@@ -1,0 +1,423 @@
+{
+  "personal_item_count": 5,
+  "worn_at_start": ["ship_suit"],
+  "every_locker": [
+    {"template_id": "colony_boots", "quantity": 1}
+  ],
+  "professions": [
+    {
+      "id": "military",
+      "name": "Military / Security",
+      "blurb": "Soldier, security contractor, law enforcement.",
+      "skills": "Weapons (rifles), Combat (armed), Tactics, Physical Conditioning",
+      "kit": [
+        {"template_id": "corporate_vest", "quantity": 1},
+        {"template_id": "service_rifle", "quantity": 1},
+        {"template_id": "combat_knife", "quantity": 1},
+        {"template_id": "ration_bar", "quantity": 5},
+        {"template_id": "employment_contract", "quantity": 1}
+      ],
+      "arrival_note": "Your transit agreement includes a security service clause. Report to Sergeant Okafor in The Receiving upon processing.",
+      "locker_note": "The locker is packed in regulation order, the rifle racked upright against the back wall."
+    },
+    {
+      "id": "medical",
+      "name": "Medical",
+      "blurb": "Medic, doctor, surgeon, paramedic.",
+      "skills": "Medicine, Diagnosis, Field Surgery, Pharmacology",
+      "kit": [
+        {"template_id": "medical_scrubs", "quantity": 1},
+        {"template_id": "medical_kit", "quantity": 1},
+        {"template_id": "diagnostic_scanner", "quantity": 1},
+        {"template_id": "antiseptic_supplies", "quantity": 1},
+        {"template_id": "surgical_tools", "quantity": 1},
+        {"template_id": "medical_data_chip", "quantity": 1}
+      ],
+      "arrival_note": "The colony medical facility is understaffed. Your skills have been flagged as priority placement.",
+      "locker_note": "A faint smell of antiseptic hangs inside the locker; everything is sealed in clear bags."
+    },
+    {
+      "id": "engineer",
+      "name": "Engineer / Technical",
+      "blurb": "Fabricator, electrician, systems technician.",
+      "skills": "Fabrication, Electronics, Mechanical Repair, Systems Analysis",
+      "kit": [
+        {"template_id": "engineer_coveralls", "quantity": 1},
+        {"template_id": "engineer_toolkit", "quantity": 1},
+        {"template_id": "diagnostic_multitool", "quantity": 1},
+        {"template_id": "schematics_data_chip", "quantity": 1},
+        {"template_id": "spare_components", "quantity": 1},
+        {"template_id": "work_gloves", "quantity": 1}
+      ],
+      "arrival_note": "Engineering intake is in Bay 7. Bring your credentials chip — they'll want to see your certification rating.",
+      "locker_note": "The locker smells of machine oil; a strip of grip tape has been added to the shelf edge."
+    },
+    {
+      "id": "scientist",
+      "name": "Scientist / Researcher",
+      "blurb": "Biologist, chemist, geologist, analyst.",
+      "skills": "Analysis, Research Methodology, Field Collection, Identification",
+      "kit": [
+        {"template_id": "field_jacket", "quantity": 1},
+        {"template_id": "sample_kit", "quantity": 1},
+        {"template_id": "analytical_scanner", "quantity": 1},
+        {"template_id": "field_journal", "quantity": 1},
+        {"template_id": "specimen_container", "quantity": 10},
+        {"template_id": "research_data_chip", "quantity": 1}
+      ],
+      "arrival_note": "The Research Division has your name. Report to Dr. Vasquez after intake processing.",
+      "locker_note": "Every item in the locker carries a printed inventory label, cross-referenced to a sheet taped inside the door."
+    },
+    {
+      "id": "agricultural",
+      "name": "Agricultural",
+      "blurb": "Farmer, botanist, hydroponics, livestock.",
+      "skills": "Cultivation, Botany, Animal Handling, Biology",
+      "kit": [
+        {"template_id": "earth_seed_kit", "quantity": 1},
+        {"template_id": "cultivation_tools", "quantity": 1},
+        {"template_id": "soil_analyzer", "quantity": 1},
+        {"template_id": "planting_guide_chip", "quantity": 1},
+        {"template_id": "work_clothes", "quantity": 1}
+      ],
+      "arrival_note": "Agricultural processing is a separate queue from general intake. Look for the green markers.",
+      "locker_note": "A dusting of Earth soil still clings to the corners of the locker floor."
+    },
+    {
+      "id": "extraction",
+      "name": "Extraction",
+      "blurb": "Miner, driller, demolition, heavy equipment.",
+      "skills": "Mining, Geology, Explosives (basic), Heavy Equipment Operation",
+      "kit": [
+        {"template_id": "mining_coveralls", "quantity": 1},
+        {"template_id": "survey_kit", "quantity": 1},
+        {"template_id": "core_drill_bit", "quantity": 6},
+        {"template_id": "safety_helmet", "quantity": 1},
+        {"template_id": "rock_hammer", "quantity": 1},
+        {"template_id": "survey_data_chip", "quantity": 1}
+      ],
+      "arrival_note": "Extraction division intake is in the east yard. You'll be assigned a survey team.",
+      "locker_note": "The locker shelf is scored where something heavy was dropped onto it and dragged out."
+    },
+    {
+      "id": "trade",
+      "name": "Trade / Commerce",
+      "blurb": "Merchant, broker, logistics, negotiator.",
+      "skills": "Barter, Appraisal, Social (persuasion), Logistics",
+      "kit": [
+        {"template_id": "business_suit", "quantity": 1},
+        {"template_id": "trade_data_chip", "quantity": 1},
+        {"template_id": "credit_chip", "quantity": 50},
+        {"template_id": "blank_ledger", "quantity": 1},
+        {"template_id": "corporate_directory", "quantity": 1},
+        {"template_id": "quality_sample", "quantity": 3}
+      ],
+      "arrival_note": "Independent traders register with the Commerce Office in Building 4. Licensing fees apply.",
+      "locker_note": "The locker is packed tightly and precisely, every gap filled."
+    },
+    {
+      "id": "underworld",
+      "name": "Underworld",
+      "blurb": "Smuggler, fixer, thief, mercenary.",
+      "skills": "Stealth, Lockpicking, Streetwise, Fighting (unarmed/bladed)",
+      "kit": [
+        {"template_id": "lockpick_set", "quantity": 1},
+        {"template_id": "concealed_blade", "quantity": 1},
+        {"template_id": "fake_credentials_chip", "quantity": 1},
+        {"template_id": "emergency_cash", "quantity": 20},
+        {"template_id": "hidden_pocket_jacket", "quantity": 1}
+      ],
+      "arrival_note": "Your transit manifest lists your profession as \"logistics consultant.\" Keep it that way.",
+      "locker_note": "The locker looks nearly empty until the false back panel shifts under a fingertip."
+    },
+    {
+      "id": "legal",
+      "name": "Legal",
+      "blurb": "Lawyer, paralegal, arbitrator, notary.",
+      "skills": "Law (contract), Negotiation, Investigation, Social (persuasion)",
+      "kit": [
+        {"template_id": "court_suit", "quantity": 1},
+        {"template_id": "legal_data_chip", "quantity": 1},
+        {"template_id": "colonial_charter", "quantity": 1},
+        {"template_id": "notary_seal", "quantity": 1},
+        {"template_id": "contract_forms", "quantity": 10},
+        {"template_id": "credit_chip", "quantity": 20}
+      ],
+      "arrival_note": "The Colonial Magistrate is short of qualified counsel. Your bar registration has been forwarded to The Receiving.",
+      "locker_note": "Papers in the locker are squared into neat stacks, every corner aligned."
+    },
+    {
+      "id": "labor",
+      "name": "Manual / Unskilled Labor",
+      "blurb": "Dockhand, hauler, construction hand, cleaner.",
+      "skills": "Physical Conditioning, Hauling, Construction (basic), Scavenging",
+      "kit": [
+        {"template_id": "work_clothes", "quantity": 1},
+        {"template_id": "work_gloves", "quantity": 1},
+        {"template_id": "work_boots", "quantity": 1},
+        {"template_id": "pry_bar", "quantity": 1},
+        {"template_id": "canvas_satchel", "quantity": 1},
+        {"template_id": "ration_bar", "quantity": 3},
+        {"template_id": "labor_chit", "quantity": 1}
+      ],
+      "arrival_note": "General labor reports to the work-assignment board in The Receiving. Shifts begin at first light.",
+      "locker_note": "The locker is half empty, packed by someone used to travelling light."
+    },
+    {
+      "id": "civil",
+      "name": "Civil Servant",
+      "blurb": "Clerk, administrator, inspector, registrar.",
+      "skills": "Administration, Records, Bureaucracy, Social (etiquette)",
+      "kit": [
+        {"template_id": "admin_uniform", "quantity": 1},
+        {"template_id": "admin_tablet", "quantity": 1},
+        {"template_id": "official_stamp", "quantity": 1},
+        {"template_id": "forms_binder", "quantity": 1},
+        {"template_id": "corporate_directory", "quantity": 1},
+        {"template_id": "records_data_chip", "quantity": 1}
+      ],
+      "arrival_note": "The Colonial Administration has a desk waiting for you in The Receiving. It is already behind on its paperwork.",
+      "locker_note": "Strips from a label maker mark every shelf in the locker."
+    }
+  ],
+  "personal_items": [
+    {
+      "id": "hunting_knife",
+      "group": "Weapons",
+      "label": "Hunting knife",
+      "blurb": "Quality steel, full tang. Tool and weapon both.",
+      "template_id": "hunting_knife",
+      "quantity": 1
+    },
+    {
+      "id": "sidearm",
+      "group": "Weapons",
+      "label": "Personal sidearm",
+      "blurb": "Civilian pistol, one spare magazine. Ammo cannot be resupplied.",
+      "template_id": "personal_sidearm",
+      "quantity": 1
+    },
+    {
+      "id": "bow",
+      "group": "Weapons",
+      "label": "Compound bow",
+      "blurb": "Collapsible and silent. Arrows can be made from local materials.",
+      "template_id": "compound_bow",
+      "quantity": 1
+    },
+    {
+      "id": "baton",
+      "group": "Weapons",
+      "label": "Combat baton",
+      "blurb": "Expandable and non-lethal.",
+      "template_id": "combat_baton",
+      "quantity": 1
+    },
+    {
+      "id": "multitool",
+      "group": "Tools",
+      "label": "Multi-tool",
+      "blurb": "Worn, reliable, seventeen functions.",
+      "template_id": "earth_multitool",
+      "quantity": 1
+    },
+    {
+      "id": "climbing",
+      "group": "Tools",
+      "label": "Climbing gear",
+      "blurb": "Harness, cams and 30m of rope, Earth-rated.",
+      "template_id": "climbing_gear",
+      "quantity": 1
+    },
+    {
+      "id": "survival",
+      "group": "Tools",
+      "label": "Survival kit",
+      "blurb": "Fire starter, blanket, purification tablets, signal mirror.",
+      "template_id": "survival_kit",
+      "quantity": 1
+    },
+    {
+      "id": "override",
+      "group": "Tools",
+      "label": "Lock override kit",
+      "blurb": "Commercial grade; opens most Corporate-standard doors.",
+      "template_id": "lock_override_kit",
+      "quantity": 1
+    },
+    {
+      "id": "medkit",
+      "group": "Medical",
+      "label": "Personal medical kit",
+      "blurb": "Wound closure, IV supplies, strong analgesics.",
+      "template_id": "personal_medical_kit",
+      "quantity": 1
+    },
+    {
+      "id": "stims",
+      "group": "Medical",
+      "label": "Stimulant pack",
+      "blurb": "Emergency energy, three doses.",
+      "template_id": "stimulant_pack",
+      "quantity": 3
+    },
+    {
+      "id": "prescription",
+      "group": "Medical",
+      "label": "Prescription medication",
+      "blurb": "For a condition from home. No game effect.",
+      "template_id": "prescription_medication",
+      "quantity": 1,
+      "prompt": {
+        "question": "What is the medication for, and what does the label say?",
+        "sets": "description"
+      }
+    },
+    {
+      "id": "knowledge",
+      "group": "Technology",
+      "label": "Knowledge data chip",
+      "blurb": "A specialist Earth database in a field of your choice.",
+      "template_id": "knowledge_data_chip",
+      "quantity": 1,
+      "prompt": {
+        "question": "Which field does the chip cover (engineering, biology, history, law, ...)?",
+        "sets": "name",
+        "name_format": "a knowledge data chip ({})"
+      }
+    },
+    {
+      "id": "comms",
+      "group": "Technology",
+      "label": "Encrypted comms unit",
+      "blurb": "Private communication outside Corporate channels.",
+      "template_id": "encrypted_comms_unit",
+      "quantity": 1
+    },
+    {
+      "id": "scanner",
+      "group": "Technology",
+      "label": "Quality hand scanner",
+      "blurb": "Older, but better than colony issue.",
+      "template_id": "quality_hand_scanner",
+      "quantity": 1
+    },
+    {
+      "id": "recorder",
+      "group": "Technology",
+      "label": "Personal recorder",
+      "blurb": "Audio and video, for documentation or memory.",
+      "template_id": "personal_recorder",
+      "quantity": 1
+    },
+    {
+      "id": "alcohol",
+      "group": "Provisions",
+      "label": "Earth alcohol",
+      "blurb": "A bottle of something real. Trades extremely well.",
+      "template_id": "earth_whiskey",
+      "quantity": 1
+    },
+    {
+      "id": "rations",
+      "group": "Provisions",
+      "label": "Earth food rations x10",
+      "blurb": "Familiar taste. Finite.",
+      "template_id": "earth_food_ration",
+      "quantity": 10
+    },
+    {
+      "id": "seeds",
+      "group": "Provisions",
+      "label": "Earth seeds (personal)",
+      "blurb": "Something from home. May not survive local soil.",
+      "template_id": "personal_seeds",
+      "quantity": 1
+    },
+    {
+      "id": "photograph",
+      "group": "Personal",
+      "label": "Family photograph",
+      "blurb": "A physical print. You write the description.",
+      "template_id": "family_photograph",
+      "quantity": 1,
+      "prompt": {
+        "question": "Describe the photograph:",
+        "sets": "description"
+      }
+    },
+    {
+      "id": "instrument",
+      "group": "Personal",
+      "label": "Musical instrument",
+      "blurb": "Harmonica, travel guitar, hand drum...",
+      "template_id": "musical_instrument",
+      "quantity": 1,
+      "prompt": {
+        "question": "Which instrument, and what does it look like?",
+        "sets": "description"
+      }
+    },
+    {
+      "id": "religious",
+      "group": "Personal",
+      "label": "Religious text or artifact",
+      "blurb": "Personal and physical. No game effect.",
+      "template_id": "religious_artifact",
+      "quantity": 1,
+      "prompt": {
+        "question": "Describe the text or artifact:",
+        "sets": "description"
+      }
+    },
+    {
+      "id": "letter",
+      "group": "Personal",
+      "label": "A letter",
+      "blurb": "Written to you, or by you, unsent. You write the description.",
+      "template_id": "unsent_letter",
+      "quantity": 1,
+      "prompt": {
+        "question": "Describe the letter (who wrote it, to whom, what it says):",
+        "sets": "description"
+      }
+    },
+    {
+      "id": "charm",
+      "group": "Personal",
+      "label": "Lucky charm",
+      "blurb": "Maybe lucky. Maybe just a rock.",
+      "template_id": "lucky_charm",
+      "quantity": 1,
+      "prompt": {
+        "question": "Describe the charm:",
+        "sets": "description"
+      }
+    },
+    {
+      "id": "soil",
+      "group": "Personal",
+      "label": "Earth soil (sealed)",
+      "blurb": "A little dirt from a specific place.",
+      "template_id": "earth_soil",
+      "quantity": 1,
+      "prompt": {
+        "question": "Where is the soil from?",
+        "sets": "description"
+      }
+    },
+    {
+      "id": "book",
+      "group": "Personal",
+      "label": "Paper book",
+      "blurb": "Actual paper. Choose the title.",
+      "template_id": "paper_book",
+      "quantity": 1,
+      "prompt": {
+        "question": "What is the book's title?",
+        "sets": "name",
+        "name_format": "a paper copy of '{}'"
+      }
+    }
+  ]
+}

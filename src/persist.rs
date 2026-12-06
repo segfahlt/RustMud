@@ -72,6 +72,9 @@ pub struct CharacterFile {
     pub permissions: HashSet<Permission>,
     #[serde(default)]
     pub faction: Faction,
+    /// Profession chosen at creation; None for characters made before professions existed.
+    #[serde(default)]
+    pub profession: Option<String>,
 }
 
 // --- Player state (one file per character in data/state/players/) ---
@@ -94,6 +97,8 @@ pub struct CharacterSave {
     pub preferred_page_length: Option<u16>,
     #[serde(default)]
     pub preferred_page_width:  Option<u16>,
+    #[serde(default)]
+    pub locker:     Vec<ObjectInstance>,
 }
 
 // --- World save (data/save/state.json) ---
@@ -594,6 +599,7 @@ mod tests {
             last_area:  None,
             preferred_page_length: Some(30),
             preferred_page_width:  None,
+            locker:     vec![make_obj("rope")],
         }
     }
 
@@ -605,6 +611,18 @@ mod tests {
         let old: CharacterSave = serde_json::from_str(
             r#"{"location":{"type":"room","room_id":1},"health":1,"max_health":1}"#).unwrap();
         assert_eq!((old.preferred_page_length, old.preferred_page_width), (None, None));
+        assert!(old.locker.is_empty());
+    }
+
+    #[test]
+    fn character_profession_round_trips_and_old_files_have_none() {
+        let json = r#"{"id":"ann","account_id":"a","name":"Ann","profession":"medical"}"#;
+        let c: CharacterFile = serde_json::from_str(json).unwrap();
+        assert_eq!(c.profession.as_deref(), Some("medical"));
+        let back: CharacterFile = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back.profession.as_deref(), Some("medical"));
+        let old: CharacterFile = serde_json::from_str(r#"{"id":"bo","account_id":"a","name":"Bo"}"#).unwrap();
+        assert!(old.profession.is_none());
     }
 
     #[test]
@@ -615,6 +633,7 @@ mod tests {
         assert_eq!(cs.location, PlayerLocation::room(7));
         assert_eq!(cs.health, 40);
         assert_eq!(cs.inventory[0].template_id, "knife");
+        assert_eq!(cs.locker[0].template_id, "rope");
         fs::remove_dir_all(&dir).unwrap();
     }
 

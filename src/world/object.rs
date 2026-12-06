@@ -126,6 +126,7 @@ pub enum ObjectFlag {
     Restricted,       // requires Corporate authorisation to possess/use
     Hidden,           // not visible in room_look without searching
     Quest,            // marks a key story item
+    Personal,         // a fixture container whose contents belong to each character separately
 }
 
 // ---------------------------------------------------------------------------
@@ -209,6 +210,18 @@ impl Condition {
             Condition::Damaged  => "damaged",
             Condition::Broken   => "broken",
         }
+    }
+
+    /// The label in a color running from green (pristine) to bright red (broken).
+    pub fn colored_label(&self) -> String {
+        let color = match self {
+            Condition::Pristine => "G",
+            Condition::Good     => "g",
+            Condition::Worn     => "Y",
+            Condition::Damaged  => "r",
+            Condition::Broken   => "R",
+        };
+        format!("{{{color}}}{}{{/}}", self.label())
     }
 }
 
@@ -310,6 +323,10 @@ impl ObjectTemplate {
     pub fn is_no_drop(&self) -> bool {
         self.flags.contains(&ObjectFlag::NoDrop)
             || matches!(self.category, ObjectCategory::Quest)
+    }
+
+    pub fn is_personal(&self) -> bool {
+        self.flags.contains(&ObjectFlag::Personal)
     }
 
     pub fn is_bonded_flag(&self) -> bool {

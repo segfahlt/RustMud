@@ -111,6 +111,33 @@ Profession does **not** determine class, lock abilities, or restrict future deve
 
 ---
 
+#### Legal
+*Lawyer, paralegal, arbitrator, notary — someone who reads the fine print, in a colony run on a charter.*
+
+**Starting skills:** Law (contract), Negotiation, Investigation, Social (persuasion)
+**Locker contents:** Legal reference data chip, printed copy of the Colonial Charter, notary's embossing seal, blank contract forms ×10, credit chip ×20
+**Arrival note:** *The Colonial Magistrate is short of qualified counsel. Your bar registration has been forwarded to The Receiving.*
+
+---
+
+#### Manual / Unskilled Labor
+*Dockhand, hauler, construction hand, cleaner — signed on for the passage and the work.*
+
+**Starting skills:** Physical Conditioning, Hauling, Construction (basic), Scavenging
+**Locker contents:** Work gloves, steel-toed work boots, pry bar, canvas satchel, ration bars ×3, labor assignment chit
+**Arrival note:** *General labor reports to the work-assignment board in The Receiving. Shifts begin at first light.*
+
+---
+
+#### Civil Servant
+*Clerk, administrator, inspector, registrar — the person behind the counter, now on the other side of it.*
+
+**Starting skills:** Administration, Records, Bureaucracy, Social (etiquette)
+**Locker contents:** Administrative tablet, official rubber stamp, binder of Colonial forms, Corporate directory, records data chip
+**Arrival note:** *The Colonial Administration has a desk waiting for you in The Receiving. It is already behind on its paperwork.*
+
+---
+
 ## Step 3 — Personal Items
 
 Players choose **5 items** from the list below. These are Earth goods — carried across eighteen months of transit, stored in cryo alongside their owner. They are irreplaceable. No equivalent exists on the planet. No shop sells them. When they're gone, they're gone.
@@ -171,6 +198,18 @@ The locker description changes based on profession. A soldier's locker has a dif
 
 ---
 
+### Implementation (2026-12-06)
+
+- Professions, kits, the personal-item list and the questions asked about personal items live in `data/world/creation.json`. The game refuses to start if any template named there is missing. Item templates are in `data/buildings/shuttle_perihelion.json`.
+- Creation runs name → profession → five personal items → a question for the items you describe yourself (photograph, letter, book title, …; `skip` keeps them plain) → a summary to confirm. `cancel` at any step returns to the character list; nothing is written until the player confirms.
+- The locker is the `cargo_locker` fixture in Cargo Bay 3, flagged `PERSONAL`: every character sees and fills only their own. Its contents are saved with the character (`locker` in the player file). `open locker`, `look in locker`, `get <item>|all from locker`, `put <item> in locker`.
+- The transit record (`examine record`) carries the character's name, profession, Corporate ID, locker number and arrival note. The arrival note is also shown when the character is created.
+- Every new character wakes wearing a ship suit (`worn_at_start`), and every locker gets colony-issue boots (`every_locker`) on top of the profession kit. Each profession's kit includes something to wear on the body: armor, scrubs, coveralls, a jacket or a suit.
+- Profession is stored on the character file. Starting skills are shown at creation but not yet granted: there is no skill system.
+- Characters created before this have no profession and an empty locker.
+
+---
+
 ## The Walk to The Receiving
 
 From the cargo bay, the player moves through the ship toward the disembarkation ramp. This is a short linear sequence — three or four rooms — designed to show them the ship, other passengers (background NPCs), and build tension before the planet.
@@ -183,6 +222,7 @@ From the ramp, a path leads to The Receiving. The walk is short but exposed — 
 
 ## Open Questions
 
+- What do Legal and Civil Servant characters do in play? (Added 2026-12-06 with no mechanics yet: contracts, claims, magistrate hearings, permits and records are candidates.)
 - Do professions have associated faction affinities? (Military → Corporate leaning, Underworld → Settler leaning, etc.) Soft, not locked.
 - Is there a character description field? Physical appearance, short bio?
 - Can players have multiple characters per account? (Yes — established. Different profession, different personal items, different story.)

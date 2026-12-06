@@ -53,6 +53,14 @@ fn parse_pref(rest: &str) -> Result<Command, ParseError> {
     Ok(Command::Pref { name, value })
 }
 
+fn target(rest: &str, missing: &str, cmd: fn(String) -> Command) -> Result<Command, ParseError> {
+    if rest.is_empty() {
+        Err(ParseError::MissingTarget(missing.to_string()))
+    } else {
+        Ok(cmd(rest.to_string()))
+    }
+}
+
 fn no_args(rest: &str, name: &str, cmd: Command) -> Result<Command, ParseError> {
     if rest.is_empty() {
         Ok(cmd)
@@ -85,8 +93,14 @@ impl Registry {
             CommandDef {
                 name: "get", priority: 15, aliases: &["take"], full_word_only: false,
                 category: Category::Items,
-                usage: "get <thing>",
-                description: "Pick up an object from the room.",
+                usage: "get <thing>                        pick up something here\n          \
+                        get <thing|all|number> [from] <container>\n          \
+                        get <container>.<all|*|number|word>\n  \
+                        A number is the one 'look in' shows. With the dot, a word takes every item\n  \
+                        whose name contains it.\n  \
+                        Examples: get knife, get all from locker, get rifle locker, get locker.3,\n            \
+                        get locker.personal",
+                description: "Pick up an object, or take things out of a container.",
                 parse: parse_get,
             },
             CommandDef {
@@ -130,6 +144,20 @@ impl Registry {
                 usage: "put <item> in <container>",
                 description: "Put an item into a container.",
                 parse: parse_put_in,
+            },
+            CommandDef {
+                name: "open", priority: 20, aliases: &[], full_word_only: false,
+                category: Category::Items,
+                usage: "open <container>",
+                description: "Open a container, such as your locker.",
+                parse: |rest| target(rest, "Open what?", Command::Open),
+            },
+            CommandDef {
+                name: "close", priority: 20, aliases: &[], full_word_only: false,
+                category: Category::Items,
+                usage: "close <container>",
+                description: "Close a container.",
+                parse: |rest| target(rest, "Close what?", Command::Close),
             },
             CommandDef {
                 name: "getfrom", priority: 99, aliases: &[], full_word_only: false,
@@ -205,7 +233,7 @@ impl Registry {
                 name: "tell", priority: 15, aliases: &[], full_word_only: false,
                 category: Category::Communication,
                 usage: "tell <player> <message>",
-                description: "Privately message a player anywhere on the planet (comm implant).",
+                description: "Privately message a player anywhere (comm implant).",
                 parse: parse_tell,
             },
             CommandDef {
@@ -331,7 +359,7 @@ impl Registry {
                 name: "ofind", priority: 10, aliases: &[], full_word_only: false,
                 category: Category::Admin,
                 usage: "ofind <template_id>",
-                description: "Find all instances of an object by exact template ID. [Admin|Builder]",
+                description: "Find every instance of a template ID. [Admin|Builder]",
                 parse: |rest| {
                     if rest.is_empty() {
                         return Err(ParseError::MissingTarget("ofind requires a template ID.".to_string()));
@@ -343,7 +371,7 @@ impl Registry {
                 name: "mobgen", priority: 10, aliases: &[], full_word_only: false,
                 category: Category::Admin,
                 usage: "mobgen | mobgen <q> <r> <area_id>",
-                description: "Dry-run mob generation at current or specified area. [Admin|Builder]",
+                description: "Dry-run mob generation here or at an area. [Admin|Builder]",
                 parse: |rest| {
                     if rest.is_empty() {
                         return Ok(Command::MobGen(None));
@@ -378,7 +406,7 @@ impl Registry {
                 name: "areainfo", priority: 30, aliases: &[], full_word_only: false,
                 category: Category::Admin,
                 usage: "areainfo",
-                description: "Show this area's evolution stage, traffic and timers. [Admin|Builder]",
+                description: "Show this area's evolution and traffic. [Admin|Builder]",
                 parse: |rest| no_args(rest, "areainfo", Command::AreaInfo),
             },
             CommandDef {
@@ -399,7 +427,7 @@ impl Registry {
                 name: "reboot", priority: 20, aliases: &[], full_word_only: true,
                 category: Category::Admin,
                 usage: "reboot [refresh]",
-                description: "Restart the game. 'reboot refresh' resets all players to home. [Admin|Dev]",
+                description: "Restart the game ('refresh' sends all home). [Admin|Dev]",
                 parse: parse_reboot,
             },
             CommandDef {

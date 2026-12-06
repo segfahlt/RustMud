@@ -73,6 +73,10 @@ pub struct Player {
     /// None follows the client's reported window; a page length of 0 turns paging off.
     pub preferred_page_length: Option<u16>,
     pub preferred_page_width:  Option<u16>,
+    /// Contents of the character's own locker; see `ObjectTemplate::is_personal`.
+    pub locker:       Vec<ObjectInstance>,
+    /// Profession id from data/world/creation.json; None for characters made before professions.
+    pub profession:   Option<String>,
 }
 
 impl Player {
@@ -87,6 +91,8 @@ impl Player {
             faction:      Faction::default(),
             preferred_page_length: None,
             preferred_page_width:  None,
+            locker:       vec![],
+            profession:   None,
         }
     }
 }
