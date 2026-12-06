@@ -39,6 +39,7 @@ pub enum Command {
     Equipment,                  // equipment | eq
     Inventory,                  // inventory | i
     WorldMap,                   // wmap | worldmap
+    Time,                       // time
     Say(String),                 // say <message>            — current location only
     Yell(String),                // yell <message>            — current location + adjacent areas
     Whisper { target: String, text: String },  // whisper <player> <message> — same location, private
@@ -50,6 +51,7 @@ pub enum Command {
     OHelp(OHelpQuery),          // ohelp object reference system
     OFind(String),              // ofind <template_id>  [Admin|Builder]
     MobGen(Option<(i32, i32, u32)>), // mobgen [<q> <r> <area_id>]  [Admin|Builder]
+    AreaInfo,                   // areainfo  [Admin|Builder]
     Quit,
     Shutdown,                   // kill game + gateway  [Admin]
     Reboot,                     // graceful game restart [Admin|Dev]
@@ -283,6 +285,13 @@ mod tests {
     // --- ofind ---
     #[test] fn parse_ofind_id()     { assert!(matches!(parse("ofind hunting_knife"), Ok(Command::OFind(_)))); }
     #[test] fn parse_ofind_empty()  { assert!(matches!(parse("ofind"),               Err(ParseError::MissingTarget(_)))); }
+
+    // --- time / areainfo ---
+    #[test] fn parse_time()            { assert!(matches!(parse("time"),          Ok(Command::Time))); }
+    #[test] fn parse_time_with_args()  { assert!(matches!(parse("time now"),      Err(ParseError::MissingTarget(_)))); }
+    #[test] fn parse_areainfo()        { assert!(matches!(parse("areainfo"),      Ok(Command::AreaInfo))); }
+    #[test] fn parse_areainfo_args()   { assert!(matches!(parse("areainfo 1 2"),  Err(ParseError::MissingTarget(_)))); }
+    #[test] fn parse_t_is_still_tell() { assert!(matches!(parse("t bob hi"),      Ok(Command::Tell { .. }))); }
 
     // --- mobgen ---
     #[test] fn parse_mobgen_no_args()   { assert!(matches!(parse("mobgen"),         Ok(Command::MobGen(None)))); }

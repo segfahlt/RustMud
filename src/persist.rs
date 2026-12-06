@@ -9,7 +9,9 @@ use argon2::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::clock::GameClock;
 use crate::faction::Faction;
+use crate::world::evolution::Evolution;
 use crate::mob::Equipment;
 use crate::world::{MonsterTemplate, ObjectInstance, PlayerLocation};
 
@@ -107,6 +109,12 @@ pub struct WorldSave {
     /// Procedurally generated mob templates, keyed by template id.
     #[serde(default)]
     pub generated_mob_templates: HashMap<String, MonsterTemplate>,
+    /// Area evolution (stage, traffic, timers), keyed by "zone_q:zone_r:area_id".
+    #[serde(default)]
+    pub area_evolution: HashMap<String, Evolution>,
+    /// None until the world has first been saved; the clock then starts at dawn of day 1.
+    #[serde(default)]
+    pub clock: Option<GameClock>,
 }
 
 // --- Password hashing (argon2id) ---

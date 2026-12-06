@@ -175,7 +175,7 @@ pub fn build_context<'a>(
         .collect();
 
     GenContext {
-        visit_count:    area.visit_count.max(1),
+        visit_count:    area.evolution.visit_count.max(1),
         coherence:      zone.coherence,
         biome:          &zone.biome_origin,
         existing_tiers,

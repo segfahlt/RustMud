@@ -4,6 +4,7 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 
 use crate::commands::{help_text, Command, OHelpQuery};
+use crate::clock::{describe_time, format_game_time, unix_ms_now, GameClock, TimeConfig};
 use crate::faction::Faction;
 use crate::world::object::{Bulk, EquipSlot, Material, ObjectCategory, ObjectFlag, ObjectTemplate, Weight};
 use crate::world::AreaRef;
@@ -13,6 +14,8 @@ use crate::color::escape_player_text;
 use crate::persist::{CharacterSave, WorldSave};
 use crate::world::{Area, Direction, ExitDestination, HexCoord, ObjectInstance, ObjectRegistry, PlayerLocation, World};
 use crate::world::mob_gen;
+use crate::world::evolution::stage_line;
+use crate::world::fixture_floor;
 
 pub struct GameState {
     pub world:    World,
@@ -24,6 +27,8 @@ pub struct GameState {
     /// future room-broadcast events). Drained and sent by the connection layer
     /// after each `execute()` call.
     pub outbox: Vec<(u32, String)>,
+    pub clock:    GameClock,
+    pub time_cfg: TimeConfig,
 }
 
 impl GameState {
@@ -34,9 +39,17 @@ impl GameState {
             monsters: HashMap::new(),
             generated_mob_templates: HashMap::new(),
             outbox: Vec::new(),
+            clock:    GameClock::start(unix_ms_now(), TimeConfig::default().real_minutes_per_game_day),
+            time_cfg: TimeConfig::default(),
         };
         state.spawn_initial_mobs();
         state
+    }
+
+    pub fn tick(&mut self) -> Vec<(AreaRef, crate::world::EvolutionStage)> {
+        self.clock.observe(unix_ms_now());
+        let now = self.clock.now();
+        self.world.update_evolution(now, &self.time_cfg.evolution)
     }
 
     fn push_outbox(&mut self, client_id: u32, text: String) {
@@ -138,7 +151,7 @@ impl GameState {
     /// area its chance to generate a new creature.
     pub fn arrive_in_area(&mut self, area_ref: AreaRef) {
         if let Some(a) = self.world.get_area_mut(area_ref) {
-            a.visit_count = a.visit_count.saturating_add(1);
+            a.evolution.record_arrival(self.clock.now());
         }
         self.try_generate_mob(area_ref);
     }
@@ -235,13 +248,15 @@ impl GameState {
             let coord = zone.coord;
             for area in zone.areas() {
                 let key = format!("{}:{}:{}", coord.q, coord.r, area.id);
-                save.area_objects.insert(key, area.objects.clone());
+                save.area_objects.insert(key.clone(), area.objects.clone());
+                save.area_evolution.insert(key, area.evolution.clone());
             }
         }
         for (&room_id, room) in self.world.rooms() {
             save.room_objects.insert(room_id, room.objects.clone());
         }
         save.generated_mob_templates = self.generated_mob_templates.clone();
+        save.clock = Some(self.clock);
     }
 }
 
@@ -286,10 +301,11 @@ pub fn execute(cmd: Command, client_id: u32, state: &mut GameState) -> (String, 
         Command::FactionChat(text) => (cmd_faction_chat(&text, client_id, state), true),
         Command::Help(topic)     => (help_text(topic.as_deref()), true),
         Command::OHelp(query)    => (cmd_ohelp(&query, state), true),
+        Command::Time            => (describe_time(state.clock.now()), true),
         Command::Quit            => ("Farewell.\n".to_string(), false),
         // Admin commands are intercepted in the connection layer before reaching here.
         Command::Shutdown | Command::Reboot | Command::RebootRefresh | Command::Teleport(_)
-        | Command::OFind(_) | Command::MobGen(_) =>
+        | Command::OFind(_) | Command::MobGen(_) | Command::AreaInfo =>
             ("(admin command reached execute — this is a bug)\n".to_string(), true),
     }
 }
@@ -333,6 +349,10 @@ fn render_area(area: &Area, zone_name: &str, registry: &crate::world::ObjectRegi
 
     let header = format!("{{Y}}[ {} > {} ]{{/}}", zone_name, area.name);
     let mut out = format!("{}\n{}", header, area.description);
+    if let Some(line) = stage_line(area.evolution.stage) {
+        out.push(' ');
+        out.push_str(line);
+    }
 
     let mut extras: Vec<&str> = Vec::new();
     for obj in &area.objects {
@@ -352,6 +372,43 @@ fn render_area(area: &Area, zone_name: &str, registry: &crate::world::ObjectRegi
     }
 
     out.push_str(&format!("\n{{c}}Exits:{{/}} {}\n", exits));
+    out
+}
+
+pub fn area_info(client_id: u32, state: &GameState) -> String {
+    let Some(area_ref) = state.players.get(&client_id).and_then(|p| p.core.location.as_area_ref()) else {
+        return "areainfo only works in an outdoor area.\n".to_string();
+    };
+    let (Some(zone), Some(area)) = (state.world.get_zone(area_ref.zone), state.world.get_area(area_ref)) else {
+        return "(You are nowhere. This is a bug.)\n".to_string();
+    };
+    let cfg = &state.time_cfg.evolution;
+    let now = state.clock.now();
+    let floor = fixture_floor(&area.objects, &state.world.object_registry);
+    // Brought up to date as the next tick would, so the report is not a tick stale.
+    let mut evo = area.evolution.clone();
+    evo.update(now, zone.coherence, floor, cfg);
+    let recent = evo.recent_visits(now, cfg);
+    let mut out = format!("=== AREA INFO — {} [zone {},{} area {}] ===\n",
+        area.name, area_ref.zone.q, area_ref.zone.r, area_ref.area_id);
+    out.push_str(&format!("Game time:   {}\n", format_game_time(now)));
+    out.push_str(&format!("Stage:       {:?} (since {})\n", evo.stage, format_game_time(evo.stage_since)));
+    out.push_str(&format!("Visits:      {} total, {} in the last {} game days\n",
+        evo.visit_count, recent, cfg.window_game_days));
+    out.push_str(&format!("Last visit:  {}\n", evo.last_visited.map_or("never".to_string(), format_game_time)));
+    out.push_str(&match evo.next_threshold(cfg) {
+        Some((next, need)) => format!("Next stage:  {next:?} at {need} recent visits ({} to go)\n", need.saturating_sub(recent)),
+        None               => "Next stage:  none by traffic (a Road must be built)\n".to_string(),
+    });
+    out.push_str(&match (evo.low_traffic_below(cfg), evo.slides_back_at(zone.coherence, cfg)) {
+        (None, _)                          => "Slide back:  —\n".to_string(),
+        (Some(_), _) if floor >= evo.stage => "Slide back:  held here by a permanent fixture\n".to_string(),
+        (Some(limit), None)                => format!("Slide back:  not pending (needs fewer than {limit} recent visits)\n"),
+        (Some(limit), Some(t))             => format!("Slide back:  traffic under {limit}; due {}\n", format_game_time(t)),
+    });
+    out.push_str(&format!("Floor:       {floor:?}\n"));
+    out.push_str(&format!("Coherence:   {} (reclaiming {:.2}x as fast)\n",
+        zone.coherence, 1.0 + zone.coherence.min(100) as f32 / 100.0));
     out
 }
 
@@ -2577,10 +2634,10 @@ mod tests {
         let mut state = make_state();
         let area2 = AreaRef { zone: HexCoord::new(0, 0), area_id: 2 };
         execute(Command::Go(Direction::North), CLIENT, &mut state);
-        assert_eq!(state.world.get_area(area2).unwrap().visit_count, 1);
+        assert_eq!(state.world.get_area(area2).unwrap().evolution.visit_count, 1);
         execute(Command::Go(Direction::North), CLIENT, &mut state); // into the room
         execute(Command::Go(Direction::South), CLIENT, &mut state); // out through the gate
-        assert_eq!(state.world.get_area(area2).unwrap().visit_count, 2);
+        assert_eq!(state.world.get_area(area2).unwrap().evolution.visit_count, 2);
     }
 
     // --- world validation ---
@@ -2740,5 +2797,171 @@ mod tests {
         assert_eq!(save.room_objects[&ROOM_ID][0].template_id, "scrap");
         assert_eq!(save.area_objects["0:0:2"][0].template_id, "gate");
         assert!(save.area_objects["0:0:1"].is_empty());
+    }
+
+    // --- game clock and area evolution ---
+
+    use crate::world::EvolutionStage;
+    use crate::world::object::FixturePermanence;
+
+    const GAME_DAY: u64 = crate::clock::GAME_SECS_PER_DAY;
+
+    fn area2() -> AreaRef { AreaRef { zone: HexCoord::new(0, 0), area_id: 2 } }
+
+    /// Moves the game clock so that "now" is `game_secs`.
+    fn set_game_time(state: &mut GameState, game_secs: u64) {
+        let unix_ms = unix_ms_now();
+        state.clock = GameClock { unix_ms, game_secs, real_minutes_per_game_day: 120, seen_ms: unix_ms };
+    }
+
+    /// Also sets Coherence to 0, so holds run at their configured length.
+    fn set_stage(state: &mut GameState, stage: EvolutionStage) {
+        state.world.zones_mut().for_each(|z| z.coherence = 0);
+        let evo = &mut state.world.get_area_mut(area2()).unwrap().evolution;
+        evo.stage = stage;
+        evo.stage_since = 0;
+    }
+
+    #[test]
+    fn time_command_shows_the_game_day() {
+        let mut state = make_state();
+        set_game_time(&mut state, 13 * GAME_DAY + 14 * 3600 + 20 * 60);
+        let (out, keep) = execute(Command::Time, CLIENT, &mut state);
+        assert!(out.starts_with("It is mid-afternoon on day 14 (14:2"), "got: {out}");
+        assert!(keep);
+    }
+
+    #[test]
+    fn pacing_back_and_forth_marks_an_area() {
+        let mut state = make_state();
+        for _ in 0..5 {
+            execute(Command::Go(Direction::North), CLIENT, &mut state);
+            execute(Command::Go(Direction::South), CLIENT, &mut state);
+        }
+        let changed = state.tick();
+        assert!(changed.contains(&(area2(), EvolutionStage::Marked)), "{changed:?}");
+        execute(Command::Go(Direction::North), CLIENT, &mut state);
+        let (out, _) = execute(Command::Look(None), CLIENT, &mut state);
+        assert!(out.contains("Footprints and broken stems"), "got: {out}");
+    }
+
+    #[test]
+    fn pristine_area_shows_no_stage_line() {
+        let mut state = make_state();
+        let (out, _) = execute(Command::Go(Direction::North), CLIENT, &mut state);
+        assert!(!out.contains("Footprints"), "got: {out}");
+    }
+
+    #[test]
+    fn neglected_area_slides_back_on_tick() {
+        let mut state = make_state();
+        set_stage(&mut state, EvolutionStage::Path);
+        set_game_time(&mut state, 4 * GAME_DAY);
+        assert!(state.tick().is_empty());
+        set_game_time(&mut state, 6 * GAME_DAY);
+        assert_eq!(state.tick(), vec![(area2(), EvolutionStage::Marked)]);
+    }
+
+    #[test]
+    fn permanent_fixture_holds_its_area() {
+        let mut state = make_state();
+        let gate = state.world.object_registry.get_mut("gate").unwrap();
+        gate.permanence = Some(FixturePermanence::Permanent);
+        gate.minimum_stage = Some(EvolutionStage::Footpath);
+        set_stage(&mut state, EvolutionStage::Trail);
+        set_game_time(&mut state, 500 * GAME_DAY);
+        state.tick();
+        assert_eq!(state.world.get_area(area2()).unwrap().evolution.stage, EvolutionStage::Footpath);
+    }
+
+    #[test]
+    fn built_road_is_not_a_floor() {
+        let mut state = make_state();
+        let gate = state.world.object_registry.get_mut("gate").unwrap();
+        gate.permanence = Some(FixturePermanence::Permanent);
+        gate.minimum_stage = Some(EvolutionStage::Road);
+        set_stage(&mut state, EvolutionStage::Road);
+        set_game_time(&mut state, 121 * GAME_DAY);
+        state.tick();
+        assert_eq!(state.world.get_area(area2()).unwrap().evolution.stage, EvolutionStage::Trail);
+    }
+
+    #[test]
+    fn degradable_fixture_sets_no_floor() {
+        let mut state = make_state();
+        let gate = state.world.object_registry.get_mut("gate").unwrap();
+        gate.permanence = Some(FixturePermanence::Degradable);
+        gate.minimum_stage = Some(EvolutionStage::Trail);
+        set_stage(&mut state, EvolutionStage::Path);
+        set_game_time(&mut state, 100 * GAME_DAY);
+        state.tick();
+        assert_eq!(state.world.get_area(area2()).unwrap().evolution.stage, EvolutionStage::Pristine);
+    }
+
+    #[test]
+    fn capture_world_saves_evolution_and_clock() {
+        let mut state = make_state();
+        execute(Command::Go(Direction::North), CLIENT, &mut state);
+        let mut save = WorldSave::default();
+        state.capture_world(&mut save);
+        assert_eq!(save.area_evolution["0:0:2"].visit_count, 1);
+        assert_eq!(save.clock, Some(state.clock));
+    }
+
+    #[test]
+    fn area_info_reports_stage_and_progress() {
+        let mut state = make_state();
+        for _ in 0..3 {
+            execute(Command::Go(Direction::North), CLIENT, &mut state);
+            execute(Command::Go(Direction::South), CLIENT, &mut state);
+        }
+        execute(Command::Go(Direction::North), CLIENT, &mut state);
+        let out = area_info(CLIENT, &state);
+        assert!(out.contains("Stage:       Pristine"), "got: {out}");
+        assert!(out.contains("4 total, 4 in the last 7 game days"), "got: {out}");
+        assert!(out.contains("Next stage:  Marked at 5 recent visits (1 to go)"), "got: {out}");
+        assert!(out.contains("Slide back:  —"), "got: {out}");
+    }
+
+    #[test]
+    fn area_info_shows_a_pending_slide() {
+        let mut state = make_state();
+        set_stage(&mut state, EvolutionStage::Footpath);
+        execute(Command::Go(Direction::North), CLIENT, &mut state);
+        set_game_time(&mut state, GAME_DAY);
+        let out = area_info(CLIENT, &state);
+        assert!(out.contains("Slide back:  traffic under 30; due day 11, 00:00"),
+            "pending even before the next tick; got: {out}");
+    }
+
+    #[test]
+    fn area_info_shows_an_area_held_by_a_fixture() {
+        let mut state = make_state();
+        let gate = state.world.object_registry.get_mut("gate").unwrap();
+        gate.permanence = Some(FixturePermanence::Permanent);
+        gate.minimum_stage = Some(EvolutionStage::Footpath);
+        set_stage(&mut state, EvolutionStage::Footpath);
+        execute(Command::Go(Direction::North), CLIENT, &mut state);
+        set_game_time(&mut state, 50 * GAME_DAY);
+        let out = area_info(CLIENT, &state);
+        assert!(out.contains("Stage:       Footpath"), "got: {out}");
+        assert!(out.contains("held here by a permanent fixture"), "got: {out}");
+    }
+
+    #[test]
+    fn zone_coherence_speeds_the_slide() {
+        let mut state = make_state();
+        set_stage(&mut state, EvolutionStage::Path);
+        state.world.zones_mut().for_each(|z| z.coherence = 100);
+        set_game_time(&mut state, 5 * GAME_DAY / 2);
+        assert_eq!(state.tick(), vec![(area2(), EvolutionStage::Marked)]);
+    }
+
+    #[test]
+    fn area_info_needs_an_outdoor_area() {
+        let mut state = make_state();
+        execute(Command::Go(Direction::North), CLIENT, &mut state);
+        execute(Command::Go(Direction::North), CLIENT, &mut state);
+        assert!(area_info(CLIENT, &state).contains("only works in an outdoor area"));
     }
 }

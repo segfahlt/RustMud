@@ -8,9 +8,10 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
+use rustmud::clock::{format_game_time, unix_ms_now, GameClock, TimeConfig};
 use rustmud::commands::{parse, Command};
 use rustmud::faction::Faction;
-use rustmud::game::{describe_location, execute, teleport, GameState};
+use rustmud::game::{area_info, describe_location, execute, teleport, GameState};
 use rustmud::login_guard::{LoginGuard, Verdict};
 use rustmud::persist::{
     backup_path, backup_world_save, character_name_taken, create_account, has_perm, hash_password, load_account,
@@ -27,6 +28,7 @@ const SOCKET_PATH:  &str = "/tmp/rustmud.sock";
 const ACCOUNTS_DIR: &str = "data/accounts";
 const CHARS_DIR:    &str = "data/characters";
 const SAVE_PATH:    &str = "data/save/state.json";
+const CLOCK_CONFIG: &str = "data/world/clock.json";
 const PLAYERS_DIR:  &str = "data/state/players";
 const AUTOSAVE_INTERVAL: Duration = Duration::from_secs(60);
 const MAX_PASSWORD_ATTEMPTS: u8 = 3;
@@ -208,6 +210,10 @@ async fn main() {
         eprintln!("Error loading world: {e}");
         std::process::exit(1);
     });
+    let time_cfg = TimeConfig::load(Path::new(CLOCK_CONFIG)).unwrap_or_else(|e| {
+        eprintln!("Error loading clock settings: {e}");
+        std::process::exit(1);
+    });
 
     let mut save = load_world_save(Path::new(SAVE_PATH)).unwrap_or_else(|e| {
         eprintln!("Error loading save file {SAVE_PATH}: {e}");
@@ -240,6 +246,9 @@ async fn main() {
             if let Some(objects) = save.area_objects.get(&key) {
                 area.objects = objects.clone();
             }
+            if let Some(evolution) = save.area_evolution.get(&key) {
+                area.evolution = evolution.clone();
+            }
         }
     }
     for (&room_id, room) in world.rooms.iter_mut() {
@@ -250,6 +259,22 @@ async fn main() {
 
     let mut state    = GameState::new(world);
     state.restore_generated_mobs(save.generated_mob_templates.clone());
+    let now_ms = unix_ms_now();
+    state.clock = match save.clock {
+        Some(c) if c.real_minutes_per_game_day == 0 => {
+            eprintln!("Error in save file {SAVE_PATH}: clock.real_minutes_per_game_day is 0.");
+            eprintln!("Refusing to start: repair the file and restart.");
+            std::process::exit(1);
+        }
+        Some(mut c) => {
+            c.observe(now_ms);
+            c.with_day_length(time_cfg.real_minutes_per_game_day, now_ms)
+        }
+        None => GameClock::start(now_ms, time_cfg.real_minutes_per_game_day),
+    };
+    state.time_cfg = time_cfg;
+    eprintln!("Game time: {} (one game day = {} real minutes).",
+        format_game_time(state.clock.now()), state.time_cfg.real_minutes_per_game_day);
     let mut sessions: HashMap<u32, SessionState> = HashMap::new();
 
     eprintln!("Game loop started. Connecting to gateway at {SOCKET_PATH}...");
@@ -266,6 +291,8 @@ async fn main() {
         AUTOSAVE_INTERVAL,
     );
     autosave.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut clock_tick = tokio::time::interval(Duration::from_secs(state.time_cfg.tick_seconds));
+    clock_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
     let (signal_tx, mut signal_rx) = tokio::sync::mpsc::channel::<Signal>(4);
     let (auth_done_tx, mut auth_rx) = tokio::sync::mpsc::channel::<AuthDone>(64);
@@ -308,6 +335,12 @@ async fn main() {
 
                 _ = autosave.tick() => {
                     do_save(&state, &sessions, &mut save, false);
+                }
+
+                _ = clock_tick.tick() => {
+                    for (area, stage) in state.tick() {
+                        eprintln!("Area {},{}:{} is now {stage:?}.", area.zone.q, area.zone.r, area.area_id);
+                    }
                 }
 
                 Some(signal) = signal_rx.recv() => {
@@ -898,25 +931,9 @@ async fn on_command(
                 format!("{output}\n{{c}}>{{/}} ")
             }
         }
-        Ok(Command::OFind(id)) => {
-            if !has_perm(&permissions, Permission::Admin)
-                && !has_perm(&permissions, Permission::Builder)
-            {
-                "Permission denied.\n\n{c}>{/} ".to_string()
-            } else {
-                let output = cmd_ofind(&id, state);
-                format!("{output}\n{{c}}>{{/}} ")
-            }
-        }
-        Ok(Command::MobGen(coords)) => {
-            if !has_perm(&permissions, Permission::Admin)
-                && !has_perm(&permissions, Permission::Builder)
-            {
-                "Permission denied.\n\n{c}>{/} ".to_string()
-            } else {
-                let output = cmd_mobgen(coords, client_id, state);
-                format!("{output}\n{{c}}>{{/}} ")
-            }
+        Ok(cmd @ (Command::OFind(_) | Command::MobGen(_) | Command::AreaInfo)) => {
+            let output = builder_report(cmd, &permissions, client_id, state);
+            format!("{output}\n{{c}}>{{/}} ")
         }
         Ok(Command::Quit) => {
             let (output, _) = execute(Command::Quit, client_id, state);
@@ -1239,6 +1256,18 @@ fn capitalize(s: &str) -> String {
     }
 }
 
+fn builder_report(cmd: Command, permissions: &HashSet<Permission>, client_id: u32, state: &GameState) -> String {
+    if !has_perm(permissions, Permission::Admin) && !has_perm(permissions, Permission::Builder) {
+        return "Permission denied.\n".to_string();
+    }
+    match cmd {
+        Command::OFind(id)      => cmd_ofind(&id, state),
+        Command::MobGen(coords) => cmd_mobgen(coords, client_id, state),
+        Command::AreaInfo       => area_info(client_id, state),
+        _                       => String::new(),
+    }
+}
+
 fn cmd_mobgen(coords: Option<(i32, i32, u32)>, client_id: u32, state: &GameState) -> String {
     use rand::SeedableRng;
     use rand::rngs::StdRng;
@@ -1400,6 +1429,32 @@ async fn send_outbox(state: &mut GameState, writer: &mut tokio::net::unix::Owned
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn state_with_player() -> GameState {
+        let mut world = World::new();
+        let mut zone = rustmud::world::Zone::new(HexCoord::new(0, 0), "Z", "");
+        zone.add_area(rustmud::world::Area { id: 1, name: "Here".to_string(), ..Default::default() });
+        world.add_zone(zone);
+        let mut state = GameState::new(world);
+        state.add_player(1, "p", "P", PlayerLocation::area(HexCoord::new(0, 0), 1));
+        state
+    }
+
+    #[test]
+    fn areainfo_is_refused_to_plain_players() {
+        let state = state_with_player();
+        let out = builder_report(Command::AreaInfo, &HashSet::from([Permission::Player]), 1, &state);
+        assert_eq!(out, "Permission denied.\n");
+    }
+
+    #[test]
+    fn areainfo_is_shown_to_builders_and_admins() {
+        let state = state_with_player();
+        for perm in [Permission::Builder, Permission::Admin] {
+            let out = builder_report(Command::AreaInfo, &HashSet::from([perm]), 1, &state);
+            assert!(out.contains("AREA INFO — Here"), "got: {out}");
+        }
+    }
 
     fn pool() -> AuthPool {
         AuthPool::new(tokio::sync::mpsc::channel(1).0)

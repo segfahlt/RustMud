@@ -1,0 +1,9 @@
+{
+  "real_minutes_per_game_day": 120,
+  "tick_seconds": 10,
+  "evolution": {
+    "window_game_days": 7,
+    "thresholds":     { "marked": 5, "path": 20, "footpath": 60, "trail": 150 },
+    "hold_game_days": { "marked": 2, "path": 5, "footpath": 10, "trail": 20, "road": 120 }
+  }
+}

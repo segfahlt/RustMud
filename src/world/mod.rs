@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 pub mod area;
+pub mod evolution;
 pub mod hex;
 pub mod loader;
 pub mod mob_gen;
@@ -20,6 +21,18 @@ pub use object::{FixturePermanence, ObjectInstance, ObjectRegistry, ObjectTempla
 pub use room::{Direction, Room};
 pub use worldmap::WorldMap;
 pub use zone::Zone;
+
+/// The lowest stage an Area may slide back to: the highest `minimum_stage` of its
+/// permanent fixtures. A built road is not a floor; roads decay without upkeep.
+pub fn fixture_floor(objects: &[ObjectInstance], registry: &ObjectRegistry) -> EvolutionStage {
+    objects.iter()
+        .filter_map(|o| registry.get(&o.template_id))
+        .filter(|t| matches!(t.permanence, Some(FixturePermanence::Permanent)))
+        .filter_map(|t| t.minimum_stage)
+        .filter(|&s| s != EvolutionStage::Road)
+        .max()
+        .unwrap_or_default()
+}
 
 pub struct World {
     zones:               HashMap<HexCoord, Zone>,
@@ -95,6 +108,24 @@ impl World {
 
     pub fn zones_mut(&mut self) -> impl Iterator<Item = &mut Zone> {
         self.zones.values_mut()
+    }
+
+    /// Applies every Area stage change due by game time `now`; returns the Areas that changed.
+    pub fn update_evolution(&mut self, now: u64, cfg: &evolution::EvolutionConfig)
+        -> Vec<(AreaRef, EvolutionStage)>
+    {
+        let registry = &self.object_registry;
+        let mut changed = Vec::new();
+        for zone in self.zones.values_mut() {
+            let (coord, coherence) = (zone.coord, zone.coherence);
+            for area in zone.areas_mut() {
+                let floor = fixture_floor(&area.objects, registry);
+                if let Some(stage) = area.evolution.update(now, coherence, floor, cfg) {
+                    changed.push((AreaRef { zone: coord, area_id: area.id }, stage));
+                }
+            }
+        }
+        changed
     }
 
     pub fn rooms(&self) -> &HashMap<u32, Room> {

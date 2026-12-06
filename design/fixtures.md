@@ -130,7 +130,7 @@ Every fixture is either **permanent** or **degradable**. This classification dri
 
 | Permanence | Devolution behavior | Examples |
 |---|---|---|
-| **Permanent** | Defines a devolution floor. The Area cannot devolve below `fixture.minimum_stage`. | Building entrance, well, constructed road marker, forge (bolted), permanent signage |
+| **Permanent** | Defines a devolution floor. The Area cannot devolve below `fixture.minimum_stage`. | Building entrance, well, forge (bolted), permanent signage |
 | **Degradable** | No floor. Removed or transitioned to a ruined state when the Area devolves past threshold. | Fire pit, lean-to, cache, rough trail marker, field-built camp structures |
 
 **The floor rule:** Before applying a devolution step, the game loop checks every permanent fixture in the Area. The highest `minimum_stage` among them is the floor. Devolution stops there regardless of traffic or time.
@@ -145,7 +145,7 @@ Every fixture is either **permanent** or **degradable**. This classification dri
 |---|---|---|---|
 | Building entrance / structure | Permanent | Trail | Established traffic route required to justify construction |
 | Well | Permanent | Footpath | Regular use needed to justify excavation |
-| Constructed road surface | Permanent | Road | Is the infrastructure |
+| Constructed road surface | Permanent (not a floor) | — | Slides back to Trail without maintenance, much more slowly than other stages (`design/game-clock.md`) |
 | Permanent signage / marker | Permanent | Path | Consistent enough passage to justify marker |
 | Forge (bolted, built structure) | Permanent | Trail | Infrastructure implies settlement |
 | Field-built camp | Degradable | — | No floor; devolves naturally |

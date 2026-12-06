@@ -125,6 +125,10 @@ When generating a new Area from an existing one, the new Area's zone is determin
 
 Areas evolve forward with traffic and devolve backward without it. Evolution and devolution are separate rates.
 
+Concrete thresholds, windows, hold periods and the game clock that drives them are in `design/game-clock.md`.
+In short: every arrival counts (pacing included), traffic alone reaches at most Trail, Road comes only from
+construction, and a Road slides back much more slowly than other stages but is not exempt.
+
 ```
 Pristine → Marked → Path → Footpath → Trail → Road
 ```
@@ -139,7 +143,7 @@ Pristine → Marked → Path → Footpath → Trail → Road
 | Road | Maintained infrastructure | Graded surface, structures nearby |
 
 **Evolution drivers (forward):**
-- `recent_visits` crossing a threshold for the current stage
+- `recent_visits` crossing a threshold for the current stage (up to Trail; Road requires construction)
 
 **Devolution drivers (backward):**
 - `recent_visits` falling below a threshold
@@ -152,13 +156,15 @@ Zone ecology and Coherence affect devolution rate but not directly the stage —
 
 An Area cannot devolve below the minimum evolution stage required by its most demanding permanent fixture. If a building exists in an Area, that Area is anchored at the stage that supports a building — it will not devolve beneath it regardless of traffic.
 
+Roads are the exception: a constructed road is not a floor. It slides back to Trail without traffic and maintenance, only much more slowly (see `design/game-clock.md`).
+
 This is enforced by the fixture itself, not by the Area. Before applying a devolution step, the system checks: does any permanent fixture in this Area require a minimum stage higher than the proposed new stage? If yes, devolution stops there.
 
 Fixtures are either **permanent** or **degradable**:
 
 | Permanence | Behavior on devolution | Examples |
 |---|---|---|
-| Permanent | Defines a devolution floor. Area cannot devolve below `fixture.minimum_stage`. | Building, well, constructed road surface, permanent marker |
+| Permanent | Defines a devolution floor. Area cannot devolve below `fixture.minimum_stage`. | Building, well, permanent marker |
 | Degradable | No floor. Devolves or disappears with the area naturally. | Fire pit, lean-to, cache, worn trail marker |
 
 Degradable fixtures below the area's new evolution stage are either removed or transitioned to a ruined/reclaimed description appropriate to the lower stage. This is narratively coherent — a fire pit gets reclaimed by vegetation, a lean-to rots and collapses. A building disappearing because nobody walked past it for a month is not.

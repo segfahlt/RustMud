@@ -44,6 +44,14 @@ pub struct CommandDef {
     pub parse:          fn(&str) -> Result<Command, ParseError>,
 }
 
+fn no_args(rest: &str, name: &str, cmd: Command) -> Result<Command, ParseError> {
+    if rest.is_empty() {
+        Ok(cmd)
+    } else {
+        Err(ParseError::MissingTarget(format!("{name} takes no arguments.")))
+    }
+}
+
 // --- Registry ---
 
 pub struct Registry(Vec<CommandDef>);
@@ -342,6 +350,20 @@ impl Registry {
                     let id = parts[2].parse::<u32>().map_err(|_| ParseError::MissingTarget("area_id must be a non-negative integer".to_string()))?;
                     Ok(Command::MobGen(Some((q, r, id))))
                 },
+            },
+            CommandDef {
+                name: "time", priority: 30, aliases: &[], full_word_only: false,
+                category: Category::Info,
+                usage: "time",
+                description: "Show the time of day and the game day.",
+                parse: |rest| no_args(rest, "time", Command::Time),
+            },
+            CommandDef {
+                name: "areainfo", priority: 30, aliases: &[], full_word_only: false,
+                category: Category::Admin,
+                usage: "areainfo",
+                description: "Show this area's evolution stage, traffic and timers. [Admin|Builder]",
+                parse: |rest| no_args(rest, "areainfo", Command::AreaInfo),
             },
             CommandDef {
                 name: "quit", priority: 10, aliases: &["exit"], full_word_only: false,
