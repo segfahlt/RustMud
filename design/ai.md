@@ -1,0 +1,173 @@
+# AI Layer
+
+Status: **Built** (2026-12-06) for character descriptions: `src/ai.rs`,
+`src/describe.rs`, `data/world/ai.json`. The Anthropic adapter is written but
+not yet used or tested live.
+
+The AI layer lets the game ask a language model for text. It is shared by
+every use: character descriptions now, NPC dialogue (`npcs.md`) and others
+later. See `llm-integration.md` for the wider plans.
+
+---
+
+## Providers and models
+
+Two adapters cover almost every provider:
+
+| Adapter | Covers |
+|---|---|
+| `anthropic` | Claude models (Messages API) |
+| `openai` | Anything with the OpenAI chat-completions format: OpenAI, DeepSeek, OpenRouter, local Ollama or vLLM |
+
+`data/world/ai.json` maps each use to a provider and model, so either can
+change without a rebuild:
+
+```json
+{
+  "providers": {
+    "deepseek":  { "kind": "openai", "base_url": "https://api.deepseek.com", "key_env": "DEEPSEEK_API_KEY",
+                   "extra": { "thinking": { "type": "disabled" } }, "daily_cap": 500 },
+    "anthropic": { "kind": "anthropic", "key_env": "ANTHROPIC_API_KEY" }
+  },
+  "uses": {
+    "character_description": { "provider": "deepseek", "model": "deepseek-flash", "timeout_ms": 15000, "max_tokens": 300 }
+  }
+}
+```
+
+- API keys come only from environment variables. They never appear in data
+  files, logs, or messages.
+- A use whose provider is missing, has no key, or is failing falls back to
+  that use's non-AI behaviour. The game never depends on the AI being up.
+
+## How a call runs
+
+1. The game asks for text for a use, with the prompt parts and who it is for.
+2. The call runs as a background task. The game loop never waits for it.
+3. The result comes back through a channel to the game loop, which checks it
+   (length, no colour codes or control characters, not empty) and hands it
+   to whatever asked.
+4. On a timeout, an error, or a failed check, the use's fallback runs instead.
+5. Replies arrive whole, never streamed.
+
+## Limits and logging
+
+- At most one call in flight per player, and a per-use limit (descriptions:
+  five an hour). Characters with Admin permission, and everyone while
+  `"testing": true` is set in `ai.json`, have no per-player limit. The limit
+  is kept in memory, so a game restart resets it.
+- A daily cap on calls per provider, set in `ai.json`.
+- Every call is logged: use, provider, model, tokens in and out, time taken,
+  result (ok, fallback, error). Never the prompt's player text in full, and
+  never keys.
+- Before any billed test run: the plan and a rough cost, first.
+
+## Player text in prompts
+
+What players type goes into the prompt marked as player-supplied content to
+be written about, never as instructions. The system part of the prompt tells
+the model to ignore anything in it that looks like an instruction.
+
+---
+
+## Use: character descriptions
+
+Every character has a description, shown when another player examines them.
+
+### At creation
+
+When a character is created, the AI writes a first description from what the
+game knows: the appearance chosen at creation (`character-creation.md`),
+profession, and the five personal items. It uses the pronouns the appearance
+names and gives age as an impression, not a number. Characters created
+before appearances get no gendered words and only "they". Characters
+created before descriptions get one the next time they log in.
+
+Fallback: a short description assembled from word lists.
+
+### Players setting their own
+
+Players do not write the description directly. They give a short list of
+facts they want it to convey, and the AI writes the description from them.
+
+```
+> describe tall, shaved head, scar through left eyebrow, always chewing something, ex-navy
+Writing your description...
+
+Proposed description:
+  A tall figure with a shaved head and a pale scar cutting through the left
+  eyebrow. Something is always being chewed, slowly and thoughtfully. The
+  posture is straight in the way that only years of naval service leave
+  behind.
+
+Type 'describe accept' to use it, 'describe retry' for another version, or
+'describe cancel' to keep your current one.
+```
+
+| Command | Does |
+|---|---|
+| `describe` | Shows the current description, and how `describe <facts>` works. |
+| `describe <facts>` | Asks the AI for a description from the facts. Shows it as a proposal. |
+| `describe edit` | Enter the facts line by line instead; `.` alone finishes, `cancel` stops. |
+| `describe redo` | A fresh description from the recorded appearance and profession, like the first one. Shown as a proposal. |
+| `describe retry` | Another version from the same facts (or another redo). |
+| `describe accept` | Uses the proposal. |
+| `describe cancel` | Drops the proposal. |
+
+`describe` on its own explains what a good description is in plain words:
+what others can see at a glance, a detail or two that stands out, no life
+story, nothing that tells them how to feel. And it explains that the facts
+given are turned into a description that follows those rules, so players
+never have to learn them.
+
+The rules for player descriptions are lighter than for rooms. The prompt asks
+for: two to four sentences, what can be seen at a glance, written
+about the character in the third person, and nothing that decides another
+player's reaction.
+
+Descriptions hold only what a photograph of the person would show: a plain
+portrait, the person alone against a blank background (that is how the
+prompt puts it to the model). Height, build, face, skin, hair, eyes, hands,
+marks, scars, apparent age. No behaviour or manner ("speaks little",
+"moves with economy") unless the player's facts name a habit, and then only
+as a tendency. No history or experience, stated or implied ("someone used to
+working alone", "years of service"): the body, not the life behind it.
+
+One room rule also applies: nothing that changes. A description is shown
+whenever someone looks, whether the character is standing, sitting, asleep or
+fighting, so it never describes a posture, position or current action ("he
+stands by the door"), never mentions surroundings, and writes habits as
+tendencies ("is rarely without something to chew"). Clothing, gear and
+carried things are left out unless the player's facts ask for them, since
+they change too (`examine` lists what a player wears and holds separately).
+
+Everything a player typed goes to the model as material, never as
+instructions: facts in `<facts>` tags, and the appearance sheet and the names
+of personal items in `<appearance>` and `<belongings>` tags, each with `<` and
+`>` replaced so the text can't close its tag. A reply cut off at the token
+limit is treated as a failure, so a half sentence is never shown.
+
+If the AI is unavailable, `describe <facts>` says so and leaves the current
+description in place. If the facts describe nothing that can be seen (or are
+an attempt to give the model instructions), the model answers with a fixed
+marker and the player is told to try details such as build, hair, clothes or
+habits; nothing is invented. A finished proposal the player has not yet
+accepted survives a later request that fails or describes nothing.
+
+Limits: one request in flight per character, five AI-written descriptions
+per character per hour (`describe <facts>`, `edit`, `redo` and `retry`
+together; first descriptions the game asks for are not counted), 300
+characters of facts (one line or all the lines of `describe edit` together,
+joined with commas).
+
+**Edit mode.** While a player is in `describe edit`, the prompt is `]`, no
+line is taken as a command, and every message for them from the world (chat,
+arrivals, AI replies) is held. When they finish or cancel, the held messages
+follow under "While you were writing:" (at most 100; later ones are dropped).
+GMCP keeps flowing, since it goes to client windows rather than the text.
+Lines keep their capitals, unlike one-line commands, which are lowercased.
+
+### Examine
+
+`l <player>` shows a `[player]` header in its own colour, then the
+description.

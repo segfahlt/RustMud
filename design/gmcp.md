@@ -103,3 +103,7 @@ Unknown messages are ignored.
 - `Comm.Channel.Start` / `.End`: IRE's markers for cutting chat out of the main
   window. Mudlet and Smudgy work from `Comm.Channel.Text` / `Comm.Channel`.
 - MSSP over GMCP: no client in hand asks for it.
+
+## Planned
+
+- `RustMud.Event.*` for world events: see `design/events.md`.

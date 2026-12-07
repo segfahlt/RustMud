@@ -12,6 +12,7 @@
         {
           "id": "east_gate",
           "names": ["gate", "east gate", "settlement gate"],
+          "short": "the East Gate",
           "category": "structural",
           "state_lines": {
             "default": "Firstfall's East Gate is visible to the west, set into the perimeter wall."

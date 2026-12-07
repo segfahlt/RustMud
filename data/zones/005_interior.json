@@ -12,6 +12,7 @@
         {
           "id": "west_gate",
           "names": ["gate", "west gate", "settlement gate"],
+          "short": "the West Gate",
           "category": "structural",
           "state_lines": {
             "default": "The West Gate of Firstfall stands to the east, wider than the other gates to allow equipment passage."

@@ -247,6 +247,9 @@ pub struct ObjectTemplate {
     pub room_look:   String,
     /// Full text shown on `examine <obj>`.
     pub description: String,
+    /// The quick glance shown on `look <obj>`; the description when absent.
+    #[serde(default)]
+    pub look:        Option<String>,
     /// Text shown on `read <obj>` (Data category). Falls back to description if absent.
     #[serde(default)]
     pub read:        Option<String>,
@@ -309,8 +312,10 @@ pub struct ObjectTemplate {
 }
 
 impl ObjectTemplate {
+    /// By template alone; prefer `ObjectInstance::matches`, which also knows
+    /// a name given to the one object.
     pub fn matches_name(&self, input: &str) -> bool {
-        !input.is_empty() && self.names.iter().any(|n| n.starts_with(input))
+        crate::names::name_matches(input, &self.names, &self.short)
     }
 
     pub fn is_stackable(&self) -> bool {
@@ -343,6 +348,17 @@ impl ObjectTemplate {
 // ---------------------------------------------------------------------------
 // ObjectInstance  (a single copy of a template that exists in the world)
 // ---------------------------------------------------------------------------
+
+/// The position of the object a player's words name best: a keyword match
+/// anywhere in the list beats a match on a word of a shown name, so "seal"
+/// finds the embossing seal, not a sealed vial listed before it.
+pub fn best_match<'a>(objects: impl IntoIterator<Item = &'a ObjectInstance>, input: &str,
+                      registry: &ObjectRegistry) -> Option<usize> {
+    objects.into_iter().enumerate()
+        .filter_map(|(i, o)| o.match_rank(input, registry).map(|r| (r, i)))
+        .min()
+        .map(|(_, i)| i)
+}
 
 /// A specific copy of an ObjectTemplate that exists in the world at runtime.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -410,6 +426,25 @@ impl ObjectInstance {
     pub fn with_condition(mut self, condition: Condition) -> Self {
         self.condition = condition;
         self
+    }
+
+    /// Whether a player's words name this object: its template's keywords, or
+    /// any part of the name shown, including a name given at creation.
+    pub fn matches(&self, input: &str, registry: &ObjectRegistry) -> bool {
+        self.match_rank(input, registry).is_some()
+    }
+
+    /// How well a player's words name this object: 0 for a keyword, 1 for
+    /// words of its shown name, None for no match. Lower wins.
+    pub fn match_rank(&self, input: &str, registry: &ObjectRegistry) -> Option<u8> {
+        let keywords = registry.get(&self.template_id).map_or(&[][..], |t| t.names.as_slice());
+        if crate::names::keyword_matches(input, keywords) {
+            Some(0)
+        } else if crate::names::words_match(input, self.short(registry)) {
+            Some(1)
+        } else {
+            None
+        }
     }
 
     pub fn short<'a>(&'a self, registry: &'a ObjectRegistry) -> &'a str {

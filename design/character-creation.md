@@ -8,11 +8,12 @@ Status: **Draft** — flow and professions defined, skill system pending class/s
 
 Character creation happens before the player enters the world. It establishes who they were on Earth and what they brought with them. It does not lock their future — the planet changes people. A military contractor can become a Synchronized mystic. A scientist can become a settler farmer. Profession is origin, not destiny.
 
-Creation is three steps:
+Creation is four steps:
 
 1. **Name** — who are you?
-2. **Profession** — what did you do on Earth?
-3. **Personal items** — what did you bring?
+2. **Appearance** — what do you look like?
+3. **Profession** — what did you do on Earth?
+4. **Personal items** — what did you bring?
 
 After creation, the arrival narrative plays and they wake in the cryo-bay.
 
@@ -23,6 +24,43 @@ After creation, the arrival narrative plays and they wake in the cryo-bay.
 Standard name validation: 3–24 letters only. Globally unique across all characters.
 
 No title, no prefix. Just a name. The world will give them a reputation in time.
+
+---
+
+## Step 1b — Appearance
+
+Built 2026-12-06 (`src/appearance.rs`). One sheet, filled in at random, that
+the player changes line by line and closes with `done`:
+
+```
+=== What do you look like? ===
+  1. Sex          female        (she/her)
+  2. Age          34
+  3. Height       average
+  4. Build        lean
+  5. Skin         olive
+  6. Hair colour  dark brown
+  7. Hair style   shoulder-length
+  8. Eyes         grey
+  9. Feature      (none)
+```
+
+- A number opens that line's choices; a number and a value sets it at once
+  (`2 34`, `4 stocky`, `9 scar across the chin`). `random` rolls everything
+  again. `back` from the profession list returns here.
+- Sex is female, male or other, and sets the pronouns (she/her, he/him,
+  they/them). Random rolls give only female or male; other is chosen.
+- Age is 18 to 80. Feature is optional free text, up to 60 characters.
+- Height, build, skin, hair colour, hair style and eyes drive no game logic,
+  only the description, so they take any words up to 30 characters
+  ("towering", "one blue, one green"). Their lists are suggestions, chosen
+  by number, and what random rolls draw from. Brackets and colour codes are
+  refused. Sex stays a fixed choice because it sets pronouns.
+- `restart` at the summary keeps the appearance.
+- Stored in the character file (`appearance`). It is the background for every
+  AI-written description: the first one, and those written from
+  `describe <facts>`, where the player's facts win. Characters made before
+  this have none.
 
 ---
 

@@ -182,7 +182,7 @@ The breadcrumb uses `>` as the separator. No trailing punctuation. Title-cased. 
 
 The **description** sets the space and atmosphere. It does not describe fixtures in detail — at most a sensory hint that a fixture exists ("heat rolling from the north wall"). The **fixture state line** is where the fixture announces itself. The player can then `look at <fixture>` for more.
 
-Fixture state lines are single sentences written to the same standard as room descriptions: concrete, sensory, present tense, no interpretation. They change based on the fixture's current state — a cold forge and a running forge have different lines. Coherence fixtures have state lines that change with global threat level.
+Fixture state lines are single sentences written to the same standard as room descriptions: concrete, sensory, present tense, no interpretation. They change based on the fixture's current state — a cold forge and a running forge have different lines. Coherence fixtures have state lines that change with the Coherence density of their region.
 
 ---
 

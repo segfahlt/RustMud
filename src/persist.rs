@@ -75,6 +75,9 @@ pub struct CharacterFile {
     /// Profession chosen at creation; None for characters made before professions existed.
     #[serde(default)]
     pub profession: Option<String>,
+    /// Chosen at creation; None for characters made before appearances existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appearance: Option<crate::appearance::Appearance>,
 }
 
 // --- Player state (one file per character in data/state/players/) ---
@@ -99,6 +102,8 @@ pub struct CharacterSave {
     pub preferred_page_width:  Option<u16>,
     #[serde(default)]
     pub locker:     Vec<ObjectInstance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 // --- World save (data/save/state.json) ---
@@ -680,6 +685,7 @@ mod tests {
             preferred_page_length: Some(30),
             preferred_page_width:  None,
             locker:     vec![make_obj("rope")],
+            description: Some("A tall figure.".into()),
         }
     }
 

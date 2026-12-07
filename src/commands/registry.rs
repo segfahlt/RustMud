@@ -1,5 +1,5 @@
 use crate::world::{Direction, HexCoord, PlayerLocation};
-use super::{Command, OHelpQuery, ParseError};
+use super::{Command, DescribeArg, OHelpQuery, ParseError, MAX_FACTS_CHARS};
 
 // --- Category ---
 
@@ -53,6 +53,23 @@ fn parse_pref(rest: &str) -> Result<Command, ParseError> {
     Ok(Command::Pref { name, value })
 }
 
+fn parse_describe(rest: &str) -> Result<Command, ParseError> {
+    let arg = match rest.to_lowercase().as_str() {
+        ""       => DescribeArg::Show,
+        "edit"   => DescribeArg::Edit,
+        "redo"   => DescribeArg::Redo,
+        "retry"  => DescribeArg::Retry,
+        "accept" => DescribeArg::Accept,
+        "cancel" => DescribeArg::Cancel,
+        _ if rest.chars().count() > MAX_FACTS_CHARS => {
+            return Err(ParseError::MissingTarget(format!(
+                "Keep it to a short list of facts, at most {MAX_FACTS_CHARS} characters.")));
+        }
+        _        => DescribeArg::Facts(rest.to_string()),
+    };
+    Ok(Command::Describe(arg))
+}
+
 fn target(rest: &str, missing: &str, cmd: fn(String) -> Command) -> Result<Command, ParseError> {
     if rest.is_empty() {
         Err(ParseError::MissingTarget(missing.to_string()))
@@ -80,14 +97,14 @@ impl Registry {
                 name: "look", priority: 10, aliases: &[], full_word_only: false,
                 category: Category::Info,
                 usage: "look [direction | at <thing>]",
-                description: "Look around, peek in a direction, or look at something.",
+                description: "Look around, peek in a direction, or glance at something.",
                 parse: parse_look,
             },
             CommandDef {
                 name: "examine", priority: 10, aliases: &[], full_word_only: false,
                 category: Category::Items,
                 usage: "examine <thing>",
-                description: "Examine something closely.",
+                description: "Look closely: what it's made of, condition, contents.",
                 parse: parse_examine,
             },
             CommandDef {
@@ -403,6 +420,13 @@ impl Registry {
                 parse: parse_pref,
             },
             CommandDef {
+                name: "describe", priority: 30, aliases: &[], full_word_only: false,
+                category: Category::Info,
+                usage: "describe [<facts> | edit | redo | retry | accept | cancel]",
+                description: "Show your description, or have a new one written for you.",
+                parse: parse_describe,
+            },
+            CommandDef {
                 name: "areainfo", priority: 30, aliases: &[], full_word_only: false,
                 category: Category::Admin,
                 usage: "areainfo",
@@ -532,14 +556,16 @@ fn parse_look(rest: &str) -> Result<Command, ParseError> {
             return Ok(Command::LookIn(container.to_string()));
         }
     }
-    // Strip optional "at " prefix: `look at forge` → examine "forge"
+    if rest == "at" {
+        return Err(ParseError::MissingTarget("Look at what?".to_string()));
+    }
     let target = rest.strip_prefix("at ").unwrap_or(rest).trim();
     if target.is_empty() {
         return Ok(Command::Look(None));
     }
     match prefix_match_direction(target) {
         Some(dir) => Ok(Command::Look(Some(dir))),
-        None      => Ok(Command::Examine(target.to_string())),
+        None      => Ok(Command::LookAt(target.to_string())),
     }
 }
 

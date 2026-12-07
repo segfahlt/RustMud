@@ -62,16 +62,12 @@ impl Equipment {
         removed
     }
 
-    /// Returns the slot containing the first item whose name matches `input`.
+    /// Returns the slot holding the item `input` names best.
     pub fn find_equipped(&self, input: &str, registry: &ObjectRegistry) -> Option<EquipSlot> {
-        for slot in EquipSlot::all() {
-            if let Some(obj) = self.slot(slot) {
-                if registry.get(&obj.template_id).map(|t| t.matches_name(input)).unwrap_or(false) {
-                    return Some(slot);
-                }
-            }
-        }
-        None
+        let held: Vec<(EquipSlot, &ObjectInstance)> = EquipSlot::all().into_iter()
+            .filter_map(|s| self.slot(s).as_ref().map(|o| (s, o)))
+            .collect();
+        crate::world::object::best_match(held.iter().map(|(_, o)| *o), input, registry).map(|i| held[i].0)
     }
 }
 
@@ -97,6 +93,10 @@ pub struct Player {
     pub locker_open:  bool,
     /// Profession id from data/world/creation.json; None for characters made before professions.
     pub profession:   Option<String>,
+    /// What others see when they examine this character.
+    pub description:  Option<String>,
+    /// From the character file; None for characters made before appearances.
+    pub appearance:   Option<crate::appearance::Appearance>,
 }
 
 impl Player {
@@ -114,6 +114,8 @@ impl Player {
             locker:       vec![],
             locker_open:  false,
             profession:   None,
+            description:  None,
+            appearance:   None,
         }
     }
 }

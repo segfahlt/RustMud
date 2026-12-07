@@ -37,11 +37,17 @@ pub struct MobSpawnFile {
 pub struct FixtureFile {
     pub id:       String,
     pub names:    Vec<String>,
+    /// The name players see, e.g. "a large data terminal"; heads `examine`
+    /// output and inventory lists like any item's short name.
+    pub short:    String,
     pub category: super::object::ObjectCategory,
     #[serde(default)]
     pub state_lines: Option<HashMap<String, String>>,
     /// Shown on `examine <fixture>`. Becomes ObjectTemplate.description.
     pub examine:  String,
+    /// The quick glance shown on `look <fixture>`.
+    #[serde(default)]
+    pub look:     Option<String>,
     #[serde(default)]
     pub read:     Option<String>,
     #[serde(default)]
@@ -60,13 +66,13 @@ pub struct FixtureFile {
 
 impl FixtureFile {
     fn into_template(self) -> ObjectTemplate {
-        let short = self.names.first().cloned().unwrap_or_default();
         ObjectTemplate {
             id:          self.id,
             names:       self.names,
-            short,
+            short:       self.short,
             room_look:   String::new(),
             description: self.examine,
+            look:        self.look,
             read:        self.read,
             category:    self.category,
             weight:      Weight::default(),
@@ -492,6 +498,7 @@ mod tests {
         let json = r#"{
             "id": "test_gate",
             "names": ["gate", "test gate"],
+            "short": "a test gate",
             "category": "structural",
             "state_lines": { "default": "A gate stands here." },
             "examine": "A solid gate.",
@@ -503,6 +510,7 @@ mod tests {
         assert!(tmpl.category.is_fixture());
         assert!(tmpl.state_lines.is_some());
         assert_eq!(tmpl.description, "A solid gate.");
+        assert_eq!(tmpl.short, "a test gate");
     }
 
     fn scratch_data(name: &str, zones: &[(&str, &str)]) -> PathBuf {
@@ -543,7 +551,7 @@ mod tests {
 
     #[test]
     fn duplicate_fixture_ids_across_files_are_rejected() {
-        let fixture = r#"{ "id": "door", "names": ["door"], "category": "structural",
+        let fixture = r#"{ "id": "door", "names": ["door"], "short": "a door", "category": "structural",
                            "state_lines": { "default": "A door." }, "examine": "A door." }"#;
         let a = format!(r#"{{ "q": 0, "r": 0, "name": "A", "description": "D",
             "areas": [ {{ "id": 1, "name": "A", "description": ".", "fixtures": [{fixture}] }} ] }}"#);

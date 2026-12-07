@@ -15,13 +15,30 @@ pub enum OHelpQuery {
     Desc(String),    // description substring → list
 }
 
+// --- DescribeArg ---
+
+#[derive(Debug, PartialEq)]
+pub enum DescribeArg {
+    Show,
+    Facts(String),
+    Edit,
+    Redo,
+    Retry,
+    Accept,
+    Cancel,
+}
+
+/// Longest list of facts `describe` takes.
+pub const MAX_FACTS_CHARS: usize = 300;
+
 // --- Command ---
 // The parsed result of a player's input.
 // Variants carry typed arguments — no raw strings past the parser.
 
 pub enum Command {
     Look(Option<Direction>),    // look | look <dir>
-    Examine(String),            // look at <thing> | examine <thing>
+    Examine(String),            // examine <thing>: a careful look
+    LookAt(String),             // look [at] <thing>: a glance
     Go(Direction),
     Enter(Direction),           // enter <dir> — enter a fixture when area exit also exists
     Get(String),                // get <thing>
@@ -43,6 +60,7 @@ pub enum Command {
     WorldMap,                   // wmap | worldmap
     Time,                       // time
     Pref { name: Option<String>, value: Option<String> },  // pref [<name> [<value>]]
+    Describe(DescribeArg),                                   // describe [<facts>|retry|accept|cancel]
     Say(String),                 // say <message>            — current location only
     Yell(String),                // yell <message>            — current location + adjacent areas
     Whisper { target: String, text: String },  // whisper <player> <message> — same location, private
@@ -115,9 +133,9 @@ pub fn parse(input: &str) -> Result<Command, ParseError> {
     let rest = rest.trim();
 
     let def = registry().find(&verb.to_lowercase())?;
-    // Chat keeps the player's own capitalisation; everything else matches
-    // against lowercase names and directions.
-    if def.category == Category::Communication {
+    // Chat and description facts keep the player's own capitalisation;
+    // everything else matches against lowercase names and directions.
+    if def.category == Category::Communication || def.name == "describe" {
         (def.parse)(rest)
     } else {
         (def.parse)(&rest.to_lowercase())
@@ -192,8 +210,10 @@ mod tests {
     #[test] fn parse_look_northeast() { assert!(matches!(parse("look northeast"),Ok(Command::Look(Some(Direction::NorthEast))))); }
 
     // --- examine (via look at) ---
-    #[test] fn parse_look_at_thing()  { assert!(matches!(parse("look at forge"), Ok(Command::Examine(_)))); }
-    #[test] fn parse_look_target()    { assert!(matches!(parse("look forge"),    Ok(Command::Examine(_)))); }
+    #[test] fn parse_look_at_thing()  { assert!(matches!(parse("look at forge"), Ok(Command::LookAt(t)) if t == "forge")); }
+    #[test] fn parse_look_target()    { assert!(matches!(parse("look forge"),    Ok(Command::LookAt(_)))); }
+    #[test] fn parse_l_target()       { assert!(matches!(parse("l forge"),       Ok(Command::LookAt(_)))); }
+    #[test] fn parse_look_at_nothing() { assert!(matches!(parse("look at"),       Err(ParseError::MissingTarget(_)))); }
     #[test] fn parse_examine()        { assert!(matches!(parse("examine forge"), Ok(Command::Examine(_)))); }
     #[test] fn parse_examine_prefix() { assert!(matches!(parse("ex forge"),      Ok(Command::Examine(_)))); }
 
@@ -319,6 +339,28 @@ mod tests {
     #[test] fn parse_pref_set()       { assert_eq!(pref_parts("pref pagelength 30"), Some((Some("pagelength".into()), Some("30".into())))); }
     #[test] fn parse_pref_extra_args() { assert!(matches!(parse("pref pagelength 30 40"), Err(ParseError::MissingTarget(_)))); }
     #[test] fn parse_pre_is_pref()    { assert_eq!(pref_parts("pre"), Some((None, None))); }
+
+    // --- describe ---
+    fn describe_arg(input: &str) -> Option<DescribeArg> {
+        match parse(input) { Ok(Command::Describe(a)) => Some(a), _ => None }
+    }
+    #[test] fn parse_describe_bare()  { assert_eq!(describe_arg("describe"), Some(DescribeArg::Show)); }
+    #[test] fn parse_describe_facts() {
+        assert_eq!(describe_arg("describe tall, shaved head"), Some(DescribeArg::Facts("tall, shaved head".into())));
+        assert_eq!(describe_arg("describe Tattoo reading 'MOM'"),
+                   Some(DescribeArg::Facts("Tattoo reading 'MOM'".into())), "facts keep their case");
+    }
+    #[test] fn parse_describe_words() {
+        assert_eq!(describe_arg("describe retry"),  Some(DescribeArg::Retry));
+        assert_eq!(describe_arg("describe ACCEPT"), Some(DescribeArg::Accept));
+        assert_eq!(describe_arg("des cancel"),      Some(DescribeArg::Cancel));
+        assert_eq!(describe_arg("describe edit"),   Some(DescribeArg::Edit));
+        assert_eq!(describe_arg("describe redo"),   Some(DescribeArg::Redo));
+    }
+    #[test] fn parse_describe_too_long() {
+        let long = format!("describe {}", "x".repeat(MAX_FACTS_CHARS + 1));
+        assert!(matches!(parse(&long), Err(ParseError::MissingTarget(_))));
+    }
 
     // --- time / areainfo ---
     #[test] fn parse_time()            { assert!(matches!(parse("time"),          Ok(Command::Time))); }

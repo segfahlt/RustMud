@@ -29,7 +29,7 @@ Making the world feel real and characters worth playing.
 - [x] Objects: items that exist in rooms and can be picked up
 - [x] Inventory: players carry items, `get`/`drop`/`inventory` commands, stacks, containers
 - [x] Equipment: wear slots, `wield`/`wear`/`remove`/`equipment` commands
-- [x] Character creation: profession, five personal Earth items, personal locker in Cargo Bay 3 with the profession kit
+- [x] Character creation: appearance sheet, profession, five personal Earth items, personal locker in Cargo Bay 3 with the profession kit
 - [ ] Profession starting skills (needs the skill system)
 - [ ] Character stats: strength, dexterity, constitution, etc.
 - [ ] Character advancement: experience points, levels
@@ -38,7 +38,29 @@ Making the world feel real and characters worth playing.
 - [ ] `score` / `stats` command: display character info
 - [ ] Room descriptions: time-of-day variations, weather
 - [ ] Zone flags: indoor/outdoor, safe, no-magic, etc.
+- [ ] Speed walking: a string of moves in one command, e.g. `nneeseene`. Two options: guess when input looks like a path, or require a command such as `speed nneeseene`.
+  - Guessing collides with real words and command prefixes: "news", "seen" and "sense" are made only of direction letters.
+  - The name `sw` is already southwest, so it can't be the speed-walk command.
+  - Diagonals (`ne`, `nw`, `se`, `sw`) are ambiguous inside a run: is "ne" north then east, or northeast? It needs a rule, or separators such as `n.e` or `ne,n`.
+  - Counts such as `3n2e` are worth supporting.
+  - Stop at the first refused move, and say where and why.
 - [ ] Intro screen for brand-new players on first sign-in, skippable: the basics (history, why they are where they are, how to get going). Today a new character is just dropped in a room with nothing to orient them.
+
+---
+
+## Events, NPCs and World Events
+
+See `design/events.md` and `design/npcs.md`.
+
+- [ ] Event core: action events with before and after, one dispatch path, queue with a limit, contained failures, event log
+- [ ] Core NPCs: placed from data, examine, `talk`, `ask`
+- [ ] Mobile NPCs: routes, roaming, chance encounters, gifts
+- [ ] World event engine: definitions, scheduler on the game clock, phases, place lines, modifiers, persistence, admin commands, `events`
+- [ ] First world event: a celestial event
+- [ ] Online scripting on the event system, written and edited through OLC; world events are its first big user
+- [ ] Quests as scripts: saved per-player script state, a quest log (`quests` command and GMCP)
+- [ ] NPC dialogue through the AI layer: see Phase 7
+- [ ] Invasions (after combat)
 
 ---
 
@@ -106,25 +128,33 @@ Letting the world grow without redeploying.
 
 ## Phase 7 — LLM / AI Integration
 
-Using language models to make the world feel alive and infinitely variable. This is exploratory — design will evolve.
+Using language models to make the world feel alive and variable. All AI work lives here. See `design/ai.md` (built) and `design/llm-integration.md` (wider plans).
 
-**Ideas under consideration:**
+**Built:**
 
-- **Dynamic NPC dialogue**: instead of static keyword-response trees, NPCs use an LLM to respond contextually to player input. Personality and lore defined in the mob file; the model fills in the conversation.
-- **Procedural room descriptions**: a base description is stored in the zone file; at render time an LLM adds time-of-day, weather, and ambient detail variation so no two visits feel identical.
-- **Dynamic quest generation**: LLM proposes quests based on world state, player level, and recent history. Quests are validated against world data before being offered.
-- **Lore oracle**: a `lore` or `think` command lets players ask in-character questions; an LLM answers based on a curated world-lore context document.
-- **Mob behavior narration**: combat actions and mob deaths are described with varied, evocative prose rather than fixed templates.
-- **Content moderation**: player-generated content (vendor stand names, character descriptions) runs through a moderation check before persistence.
+- [x] AI layer core: Anthropic and OpenAI-compatible adapters, per-use provider and model in `data/world/ai.json`, background calls with timeout and fallback, per-player and daily limits, call logging (2026-12-06)
+- [x] Character descriptions: written at creation from the appearance sheet, profession and personal items; `describe` with facts, `edit`, `redo`, `retry`, `accept`, `cancel` (2026-12-06)
+
+**Planned:**
+
+- [ ] NPC dialogue: `talk <npc> <text>` answered in character from the NPC's persona, history with the player and context (`design/npcs.md`, phase 3)
+- [ ] Varied room descriptions: a base description in the zone file, with time-of-day, weather and event detail added
+- [ ] Quest drafting: AI drafts quest scripts for a builder to review and edit through OLC (quests are scripts: `design/events.md`)
+- [ ] Lore oracle: a `lore` or `think` command answered in character from a curated lore document
+- [ ] Combat narration: varied prose for attacks and deaths instead of fixed templates
+- [ ] Moderation of player-written text (vendor stand names and the like) before it is saved
+
+**Settled:**
+
+- Replies arrive whole, never streamed.
+- Provider and model are chosen per use in `ai.json`.
+- Players' text goes into prompts as material, never as instructions.
 
 **Open questions:**
-- Streaming output vs. buffered (MUDs are line-oriented; streaming needs care)
-- Latency budget: LLM calls add 0.5–3s; which interactions can afford that?
-- Cost control: per-call vs. cached responses for high-volume descriptions
-- Model selection: local (ollama) for low-latency/cost vs. API (Claude/GPT) for quality
-- Context injection: how much world state goes in the prompt? How is it kept fresh?
 
-See `design/llm-integration.md` for design as it develops.
+- Latency budget: calls take about a second; which interactions can afford that?
+- Cost control: per-call vs. cached responses for high-volume text such as room variations
+- Context injection: how much world state goes in a prompt, and how is it kept fresh?
 
 ---
 

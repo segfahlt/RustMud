@@ -8,7 +8,7 @@ use crate::creation::CreationConfig;
 use crate::clock::{describe_time, format_game_time, unix_ms_now, GameClock, TimeConfig};
 use crate::faction::Faction;
 use crate::pager;
-use crate::world::object::{Bulk, EquipSlot, Material, ObjectCategory, ObjectFlag, ObjectTemplate, Weight};
+use crate::world::object::{best_match, Bulk, EquipSlot, Material, ObjectCategory, ObjectFlag, ObjectTemplate, Weight};
 use crate::world::AreaRef;
 use crate::mob::{MobCore, MonsterInstance, Player};
 use crate::world::MonsterTemplate;
@@ -18,6 +18,9 @@ use crate::world::{Area, Direction, ExitDestination, HexCoord, ObjectInstance, O
 use crate::world::mob_gen;
 use crate::world::evolution::stage_line;
 use crate::world::fixture_floor;
+
+/// Most messages kept for a player while they edit; later ones are dropped.
+const MAX_HELD: usize = 100;
 
 pub struct GameState {
     pub world:    World,
@@ -42,6 +45,19 @@ pub struct GameState {
     pub gmcp_views: HashMap<u32, crate::gmcp::View>,
     /// Clients whose connection asked for GMCP; nothing is built for the rest.
     pub gmcp_clients: std::collections::HashSet<u32>,
+    pub ai: crate::ai::AiConfig,
+    /// AI calls waiting for the main loop to start them.
+    pub ai_queue: Vec<crate::ai::AiRequest>,
+    /// Characters with an AI call in flight; at most one each.
+    pub ai_busy: std::collections::HashSet<String>,
+    /// `describe` proposals waiting for accept, retry or cancel, by character id.
+    pub proposals: HashMap<String, crate::describe::Proposal>,
+    /// When each character last asked for descriptions (unix ms), for the rate limit.
+    pub describe_times: HashMap<String, Vec<u64>>,
+    /// Players typing facts line by line for `describe edit`, with the lines so far.
+    pub editing: HashMap<u32, Vec<String>>,
+    /// Messages for players who are editing, delivered when they finish.
+    pub held: HashMap<u32, Vec<String>>,
 }
 
 impl GameState {
@@ -60,6 +76,13 @@ impl GameState {
             gmcp_out: Vec::new(),
             gmcp_views: HashMap::new(),
             gmcp_clients: std::collections::HashSet::new(),
+            ai: crate::ai::AiConfig::default(),
+            ai_queue: Vec::new(),
+            ai_busy: std::collections::HashSet::new(),
+            proposals: HashMap::new(),
+            describe_times: HashMap::new(),
+            editing: HashMap::new(),
+            held: HashMap::new(),
         };
         state.spawn_initial_mobs();
         state
@@ -140,21 +163,8 @@ impl GameState {
             PlayerLocation::Area { zone_q, zone_r, area_id } => {
                 let area_ref = AreaRef { zone: HexCoord::new(zone_q, zone_r), area_id };
                 let area = self.world.get_area(area_ref)?;
-                for (dir, dest) in &area.exits {
-                    exits.insert(dir.to_string(), gmcp_place_id(PlayerLocation::area(dest.zone, dest.area_id)));
-                }
-                // Area exits win over gateways, as they do when walking. Only directions a
-                // gateway names are listed (one with no direction accepts any, which a map
-                // cannot draw), and each leads wherever walking that way really goes.
-                for obj in &area.objects {
-                    let Some(tmpl) = self.world.object_registry.get(&obj.template_id) else { continue };
-                    let Some(dir) = tmpl.direction.as_deref().and_then(|d| d.parse::<Direction>().ok()) else { continue };
-                    if area.exits.contains_key(&dir) || !is_valid_direction(dir, true) {
-                        continue;
-                    }
-                    if let Some(room_id) = self.world.find_gateway(area_ref, dir) {
-                        exits.insert(dir.to_string(), gmcp_place_id(PlayerLocation::room(room_id)));
-                    }
+                for (dir, to) in area_exits(&self.world, area_ref) {
+                    exits.insert(dir.to_string(), gmcp_place_id(to));
                 }
                 let zone = self.world.get_zone_name(area_ref.zone).unwrap_or_default().to_string();
                 let mut desc = area.description.clone();
@@ -187,14 +197,27 @@ impl GameState {
         self.world.update_evolution(now, &self.time_cfg.evolution)
     }
 
-    fn push_outbox(&mut self, client_id: u32, text: String) {
+    pub(crate) fn push_outbox(&mut self, client_id: u32, text: String) {
         self.outbox.push((client_id, text));
     }
 
     /// Drains and returns all messages queued for delivery to clients other
     /// than the acting player. Called by the connection layer after execute().
     pub fn take_outbox(&mut self) -> Vec<(u32, String)> {
-        std::mem::take(&mut self.outbox)
+        let mut out = std::mem::take(&mut self.outbox);
+        if !self.editing.is_empty() {
+            out.retain(|(id, text)| {
+                if !self.editing.contains_key(id) {
+                    return true;
+                }
+                let held = self.held.entry(*id).or_default();
+                if held.len() < MAX_HELD {
+                    held.push(text.clone());
+                }
+                false
+            });
+        }
+        out
     }
 
     /// Case-insensitive lookup of an online player's client_id by display name.
@@ -349,11 +372,29 @@ impl GameState {
         let Some(mut p) = self.players.remove(&from) else { return false };
         p.core.id = to;
         self.players.insert(to, p);
+        // The new connection is not in edit mode; what was held for the old one
+        // goes to it now.
+        self.editing.remove(&from);
+        for text in self.held.remove(&from).unwrap_or_default() {
+            self.push_outbox(to, text);
+        }
         true
     }
 
+    /// Drops the AI-description state kept for a character, so a deleted
+    /// character's limits and proposals never pass to a new one.
+    pub fn forget_character(&mut self, character_id: &str) {
+        self.proposals.remove(character_id);
+        self.describe_times.remove(character_id);
+        self.ai_busy.remove(character_id);
+    }
+
     pub fn remove_player(&mut self, client_id: u32) {
-        self.players.remove(&client_id);
+        if let Some(p) = self.players.remove(&client_id) {
+            self.proposals.remove(&p.character_id);
+        }
+        self.editing.remove(&client_id);
+        self.held.remove(&client_id);
         self.more.remove(&client_id);
     }
 
@@ -413,6 +454,7 @@ impl GameState {
             preferred_page_length: p.preferred_page_length,
             preferred_page_width:  p.preferred_page_width,
             locker:     p.locker.clone(),
+            description: p.description.clone(),
         })
     }
 
@@ -435,6 +477,7 @@ impl GameState {
         p.preferred_page_length = cs.preferred_page_length;
         p.preferred_page_width  = cs.preferred_page_width;
         p.locker    = cs.locker.clone();
+        p.description = cs.description.clone();
     }
 
     /// Snapshot for a reboot-refresh: the player is sent to `home` at full health,
@@ -479,6 +522,8 @@ pub fn execute(cmd: Command, client_id: u32, state: &mut GameState) -> (String, 
         Command::Look(None)      => (describe_location(client_id, state), true),
         Command::Look(Some(dir)) => (look_direction(dir, client_id, state), true),
         Command::Examine(target) => (cmd_examine(&target, client_id, state), true),
+        Command::LookAt(target)  => (cmd_look_at(&target, client_id, state), true),
+        Command::Describe(arg)   => (crate::describe::cmd_describe(arg, client_id, state), true),
         Command::Go(dir)         => (go_direction(dir, client_id, state), true),
         Command::Enter(dir)      => (enter_fixture(dir, client_id, state), true),
         Command::Get(target)     => (cmd_get(&target, client_id, state), true),
@@ -530,7 +575,11 @@ pub fn describe_location(client_id: u32, state: &GameState) -> String {
                 Some(area) => {
                     let zone_name = state.world.get_zone_name(area_ref.zone).unwrap_or("Unknown");
                     let mob_lines = state.mob_lines_at(player.core.location);
-                    render_area(area, zone_name, &state.world.object_registry, &mob_lines)
+                    let mut dirs: Vec<String> = area_exits(&state.world, area_ref).into_iter()
+                        .map(|(d, _)| d.to_string())
+                        .collect();
+                    dirs.sort();
+                    render_area(area, zone_name, &state.world.object_registry, &mob_lines, &dirs)
                 }
                 None => "(You are nowhere. This is a bug.)\n".to_string(),
             }
@@ -546,14 +595,33 @@ pub fn describe_location(client_id: u32, state: &GameState) -> String {
     }
 }
 
-fn render_area(area: &Area, zone_name: &str, registry: &crate::world::ObjectRegistry, mob_lines: &[String]) -> String {
-    let exits = if area.exits.is_empty() {
-        "none".to_string()
-    } else {
-        let mut dirs: Vec<String> = area.exits.keys().map(|d| d.to_string()).collect();
-        dirs.sort();
-        dirs.join(", ")
-    };
+/// Every way out of an outdoor area that walking really takes: its exits to
+/// other areas, then gateways into buildings. An area exit wins over a gateway
+/// the same way, as it does when walking. Only gateways that name a direction
+/// are listed (one with no direction accepts any), and never up or down, which
+/// can't be walked outdoors.
+fn area_exits(world: &World, area_ref: AreaRef) -> Vec<(Direction, PlayerLocation)> {
+    let Some(area) = world.get_area(area_ref) else { return vec![] };
+    let mut exits: Vec<(Direction, PlayerLocation)> = area.exits.iter()
+        .map(|(dir, dest)| (*dir, PlayerLocation::area(dest.zone, dest.area_id)))
+        .collect();
+    for obj in &area.objects {
+        let Some(tmpl) = world.object_registry.get(&obj.template_id) else { continue };
+        let Some(dir) = tmpl.direction.as_deref().and_then(|d| d.parse::<Direction>().ok()) else { continue };
+        if exits.iter().any(|(d, _)| *d == dir) || !is_valid_direction(dir, true) {
+            continue;
+        }
+        if let Some(room_id) = world.find_gateway(area_ref, dir) {
+            exits.push((dir, PlayerLocation::room(room_id)));
+        }
+    }
+    exits
+}
+
+fn render_area(area: &Area, zone_name: &str, registry: &crate::world::ObjectRegistry, mob_lines: &[String],
+    dirs: &[String]) -> String
+{
+    let exits = if dirs.is_empty() { "none".to_string() } else { dirs.join(", ") };
 
     let header = format!("{{Y}}[ {} > {} ]{{/}}", zone_name, area.name);
     let mut out = format!("{}\n{}", header, area.description);
@@ -766,7 +834,20 @@ fn enter_fixture(dir: Direction, client_id: u32, state: &mut GameState) -> Strin
     }
 }
 
+/// How closely a player looks: `look <thing>` glances, `examine <thing>`
+/// adds what a careful look turns up.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Depth { Glance, Close }
+
 fn cmd_examine(target: &str, client_id: u32, state: &GameState) -> String {
+    inspect(target, client_id, state, Depth::Close)
+}
+
+fn cmd_look_at(target: &str, client_id: u32, state: &GameState) -> String {
+    inspect(target, client_id, state, Depth::Glance)
+}
+
+fn inspect(target: &str, client_id: u32, state: &GameState, depth: Depth) -> String {
     let loc = match state.players.get(&client_id) {
         Some(p) => p.core.location,
         None    => return String::new(),
@@ -790,21 +871,190 @@ fn cmd_examine(target: &str, client_id: u32, state: &GameState) -> String {
         }
     };
 
-    if let Some(obj) = objects.iter().find(|o| {
-        registry.get(&o.template_id).map(|t| t.matches_name(target)).unwrap_or(false)
-    }) {
-        return format!("{}\n{}", obj.description(registry), open_line(obj, client_id, state));
+    let shown = |obj: &ObjectInstance, place: Found| {
+        let tmpl = registry.get(&obj.template_id);
+        let text = match (depth, tmpl.and_then(|t| t.look.as_deref())) {
+            (Depth::Glance, Some(look)) => look,
+            _ => obj.description(registry),
+        };
+        let mut out = format!("{}{text}\n{}", found_header(obj.short(registry), place), open_line(obj, client_id, state));
+        if depth == Depth::Close {
+            out.push_str(&close_details(obj, place, client_id, state));
+        }
+        out
+    };
+
+    let mut seen: Vec<(&ObjectInstance, Found)> = objects.iter().map(|o| (o, Found::Here)).collect();
+    if let Some(p) = state.players.get(&client_id) {
+        seen.extend(p.inventory.iter().map(|o| (o, Found::Carried)));
+        seen.extend(EquipSlot::all().into_iter()
+            .filter_map(|s| p.equipment.slot(s).as_ref())
+            .map(|o| (o, Found::Worn)));
+    }
+    if let Some(i) = best_match(seen.iter().map(|(o, _)| *o), target, registry) {
+        let (obj, place) = seen[i];
+        return shown(obj, place);
     }
 
-    if let Some(p) = state.players.get(&client_id) {
-        if let Some(obj) = p.inventory.iter().find(|o| {
-            registry.get(&o.template_id).map(|t| t.matches_name(target)).unwrap_or(false)
-        }) {
-            return format!("{}\n{}", obj.description(registry), open_line(obj, client_id, state));
+    let wanted = target.to_lowercase();
+    let person = state.players.values()
+        .filter(|p| p.core.location == loc && !wanted.is_empty())
+        .filter(|p| p.core.name.to_lowercase().starts_with(&wanted))
+        .min_by_key(|p| (p.core.name.to_lowercase() != wanted, p.core.name.to_lowercase()));
+    if let Some(p) = person {
+        let desc = p.description.as_deref().map_or_else(
+            || "Nothing about them stands out.".to_string(),
+            crate::color::escape_player_text);
+        let mut out = format!("{}{desc}\n", found_header(&p.core.name, Found::Player));
+        if depth == Depth::Close {
+            out.push_str(&equipment_seen(p, registry));
         }
+        return out;
+    }
+
+    let creature = state.monsters.values()
+        .filter(|m| !m.dead && m.core.location == loc)
+        .filter_map(|m| state.world.mob_registry.get(&m.template_id).map(|t| (m, t)))
+        .find(|(_, t)| t.matches_name(target));
+    if let Some((m, t)) = creature {
+        let mut out = format!("{}{}\n", found_header(&t.short, Found::Creature), t.description);
+        if depth == Depth::Close {
+            out.push_str(&format!("{{c}}It looks {}.{{/}}\n", health_word(m.core.health, m.core.max_health)));
+        }
+        return out;
     }
 
     format!("You don't see any '{}' here.\n", target)
+}
+
+/// What a careful look at an object adds: what it is made of, its size and
+/// weight and condition, and the contents of an open container. Fixtures
+/// have their own detailed text instead.
+fn close_details(obj: &ObjectInstance, place: Found, client_id: u32, state: &GameState) -> String {
+    let Some(tmpl) = state.world.object_registry.get(&obj.template_id) else { return String::new() };
+    if tmpl.state_lines.is_some() {
+        return String::new();
+    }
+    let size = format!("{} and {}, in {} condition", bulk_word(&tmpl.bulk), weight_word(&tmpl.weight), obj.condition.label());
+    let mut out = match tmpl.material {
+        crate::world::object::Material::Unknown => format!("{{c}}{}.{{/}}\n", capitalize(&size)),
+        ref m => format!("{{c}}Made of {}; {size}.{{/}}\n", material_word(m)),
+    };
+    // Like `look in`: only what the player has on them; a container on the
+    // floor has to be picked up first.
+    let theirs = matches!(place, Found::Carried | Found::Worn);
+    if theirs && tmpl.is_container() && open_line(obj, client_id, state) != "It is closed.\n" {
+        let registry = &state.world.object_registry;
+        if obj.contents.is_empty() {
+            out.push_str("It is empty.\n");
+        } else {
+            out.push_str("Inside:\n");
+            for inner in &obj.contents {
+                let name = plain_name(inner.short(registry));
+                if inner.quantity > 1 {
+                    out.push_str(&format!("  {name} x{}\n", inner.quantity));
+                } else {
+                    out.push_str(&format!("  {name}\n"));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A name with its colour codes removed and any braces a player typed kept
+/// escaped, so it is safe inside a coloured line.
+fn plain_name(name: &str) -> String {
+    crate::color::escape_player_text(&crate::color::colorize(name, false))
+}
+
+fn material_word(m: &crate::world::object::Material) -> &'static str {
+    use crate::world::object::Material::*;
+    match m {
+        Metal        => "metal",
+        Composite    => "composite",
+        Fabric       => "fabric",
+        Organic      => "organic material",
+        AlienOrganic => "alien organic material",
+        Electronic   => "electronics",
+        Paper        => "paper",
+        Ceramic      => "ceramic",
+        Crystal      => "crystal",
+        Unknown      => "something unfamiliar",
+    }
+}
+
+fn bulk_word(b: &crate::world::object::Bulk) -> &'static str {
+    use crate::world::object::Bulk::*;
+    match b {
+        Tiny   => "pocket-sized",
+        Small  => "small",
+        Medium => "mid-sized",
+        Large  => "large",
+        Huge   => "huge",
+    }
+}
+
+fn weight_word(w: &crate::world::object::Weight) -> &'static str {
+    use crate::world::object::Weight::*;
+    match w {
+        Tiny   => "almost weightless",
+        Light  => "light",
+        Medium => "of some weight",
+        Heavy  => "heavy",
+    }
+}
+
+fn health_word(health: u32, max: u32) -> &'static str {
+    match health * 100 / max.max(1) {
+        100..   => "unhurt",
+        75..=99 => "lightly hurt",
+        40..=74 => "wounded",
+        15..=39 => "badly wounded",
+        _       => "close to death",
+    }
+}
+
+/// What another player can see someone wearing and holding.
+fn equipment_seen(p: &Player, registry: &crate::world::ObjectRegistry) -> String {
+    let mut held = Vec::new();
+    let mut worn = Vec::new();
+    for slot in EquipSlot::all() {
+        if let Some(obj) = p.equipment.slot(slot) {
+            let name = plain_name(obj.short(registry));
+            match slot {
+                EquipSlot::MainHand | EquipSlot::OffHand => held.push(name),
+                _ => worn.push(name),
+            }
+        }
+    }
+    let mut out = String::new();
+    if !worn.is_empty() {
+        out.push_str(&format!("{{c}}Wearing:{{/}} {}\n", worn.join(", ")));
+    }
+    if !held.is_empty() {
+        out.push_str(&format!("{{c}}Holding:{{/}} {}\n", held.join(", ")));
+    }
+    if out.is_empty() {
+        out.push_str("{c}Nothing worn or held.{/}\n");
+    }
+    out
+}
+
+/// Where `examine` found what it shows. Several places are searched, so the
+/// answer names the thing and, in its own colour, where it is.
+#[derive(Clone, Copy)]
+enum Found { Here, Carried, Worn, Creature, Player }
+
+fn found_header(name: &str, place: Found) -> String {
+    let (color, label) = match place {
+        Found::Here     => ("C", "here"),
+        Found::Carried  => ("G", "carried"),
+        Found::Worn     => ("Y", "worn"),
+        Found::Creature => ("R", "creature"),
+        Found::Player   => ("M", "player"),
+    };
+    format!("{{{color}}}{} [{label}]{{/}}\n", capitalize(&plain_name(name)))
 }
 
 fn cmd_read(target: &str, client_id: u32, state: &GameState) -> String {
@@ -817,9 +1067,9 @@ fn cmd_read(target: &str, client_id: u32, state: &GameState) -> String {
 
     // Search inventory first, then the current location.
     let inventory = state.players.get(&client_id).map_or(&[][..], |p| p.inventory.as_slice());
-    let tmpl = inventory.iter().chain(location_objects(loc, &state.world)).find_map(|o| {
-        registry.get(&o.template_id).filter(|t| t.matches_name(target)).map(|t| (o, t))
-    });
+    let all: Vec<&ObjectInstance> = inventory.iter().chain(location_objects(loc, &state.world)).collect();
+    let tmpl = best_match(all.iter().copied(), target, registry)
+        .and_then(|i| registry.get(&all[i].template_id).map(|t| (all[i], t)));
 
     match tmpl {
         None => format!("You don't see any '{}' here.\n", target),
@@ -841,11 +1091,8 @@ fn cmd_consume(target: &str, client_id: u32, state: &mut GameState) -> String {
         None    => return String::new(),
     };
 
-    let found = player.inventory.iter().enumerate().find_map(|(idx, obj)| {
-        registry.get(&obj.template_id).and_then(|tmpl| {
-            if tmpl.matches_name(target) { Some((idx, tmpl.clone())) } else { None }
-        })
-    });
+    let found = best_match(&player.inventory, target, registry)
+        .and_then(|idx| registry.get(&player.inventory[idx].template_id).map(|t| (idx, t.clone())));
 
     let (idx, tmpl) = match found {
         None => return format!("You aren't carrying any '{}'.\n", target),
@@ -899,12 +1146,10 @@ fn cmd_get(target: &str, client_id: u32, state: &mut GameState) -> String {
                 None    => return "(You are nowhere.)\n".to_string(),
             };
             let registry = &state.world.object_registry;
-            area.objects.iter().enumerate().find_map(|(idx, obj)| {
-                registry.get(&obj.template_id).and_then(|tmpl| {
-                    if tmpl.matches_name(name) {
-                        Some((idx, obj.clone(), tmpl.short.clone(), tmpl.is_stackable()))
-                    } else { None }
-                })
+            best_match(&area.objects, name, registry).and_then(|idx| {
+                let obj = &area.objects[idx];
+                registry.get(&obj.template_id)
+                    .map(|tmpl| (idx, obj.clone(), tmpl.short.clone(), tmpl.is_stackable()))
             })
         }
         PlayerLocation::Room { room_id } => {
@@ -913,12 +1158,10 @@ fn cmd_get(target: &str, client_id: u32, state: &mut GameState) -> String {
                 None    => return "(You are nowhere.)\n".to_string(),
             };
             let registry = &state.world.object_registry;
-            room.objects.iter().enumerate().find_map(|(idx, obj)| {
-                registry.get(&obj.template_id).and_then(|tmpl| {
-                    if tmpl.matches_name(name) {
-                        Some((idx, obj.clone(), tmpl.short.clone(), tmpl.is_stackable()))
-                    } else { None }
-                })
+            best_match(&room.objects, name, registry).and_then(|idx| {
+                let obj = &room.objects[idx];
+                registry.get(&obj.template_id)
+                    .map(|tmpl| (idx, obj.clone(), tmpl.short.clone(), tmpl.is_stackable()))
             })
         }
     };
@@ -1052,12 +1295,10 @@ fn cmd_drop(target: &str, client_id: u32, state: &mut GameState) -> String {
             None    => return String::new(),
         };
         let registry = &state.world.object_registry;
-        let result = player.inventory.iter().enumerate().find_map(|(idx, obj)| {
-            registry.get(&obj.template_id).and_then(|tmpl| {
-                if tmpl.matches_name(name) {
-                    Some((idx, obj.clone(), tmpl.short.clone(), tmpl.is_stackable()))
-                } else { None }
-            })
+        let result = best_match(&player.inventory, name, registry).and_then(|idx| {
+            let obj = &player.inventory[idx];
+            registry.get(&obj.template_id)
+                .map(|tmpl| (idx, obj.clone(), tmpl.short.clone(), tmpl.is_stackable()))
         });
         (player.core.location, result)
     };
@@ -1177,16 +1418,22 @@ impl ContainerError {
 fn find_container(container: &str, client_id: u32, state: &GameState) -> Result<(ContainerAt, ObjectTemplate), ContainerError> {
     let registry = &state.world.object_registry;
     let Some(player) = state.players.get(&client_id) else { return Err(ContainerError::Missing) };
-    let named = |obj: &ObjectInstance| registry.get(&obj.template_id).filter(|t| t.matches_name(container));
+    let named = |obj: &ObjectInstance| registry.get(&obj.template_id).filter(|_| obj.matches(container, registry));
     let floor = location_objects(player.core.location, &state.world);
+    let best_container = |objs: &'_ [ObjectInstance]| objs.iter().enumerate()
+        .filter_map(|(i, o)| {
+            let t = registry.get(&o.template_id).filter(|t| t.is_container())?;
+            Some((o.match_rank(container, registry)?, i, t))
+        })
+        .min_by_key(|(rank, i, _)| (*rank, *i))
+        .map(|(_, i, t)| (i, t));
 
     // A container wins over anything else of the same name, so carried
     // lockpicks do not hide the locker from `open lock`.
-    if let Some((idx, tmpl)) = player.inventory.iter().enumerate()
-        .find_map(|(i, o)| named(o).filter(|t| t.is_container()).map(|t| (i, t))) {
+    if let Some((idx, tmpl)) = best_container(&player.inventory) {
         return Ok((ContainerAt::Carried(idx), tmpl.clone()));
     }
-    if let Some(t) = floor.iter().filter_map(named).find(|t| t.is_container()) {
+    if let Some((_, t)) = best_container(floor) {
         return if t.is_personal() {
             Ok((ContainerAt::Locker, t.clone()))
         } else {
@@ -1225,7 +1472,7 @@ fn container_holds(item: &str, container: &str, client_id: u32, state: &GameStat
         return true;
     }
     let registry = &state.world.object_registry;
-    contents(player, at).iter().any(|o| registry.get(&o.template_id).is_some_and(|t| t.matches_name(item)))
+    contents(player, at).iter().any(|o| o.matches(item, registry))
 }
 
 fn container_label(at: ContainerAt, tmpl: &ObjectTemplate) -> String {
@@ -1277,10 +1524,11 @@ fn cmd_put_in(item: &str, container: &str, client_id: u32, state: &mut GameState
     let Some(player) = state.players.get_mut(&client_id) else { return String::new() };
     let con_idx = match at { ContainerAt::Carried(i) => Some(i), ContainerAt::Locker => None };
 
-    let item_idx = player.inventory.iter().enumerate().position(|(idx, obj)| {
-        Some(idx) != con_idx
-            && registry.get(&obj.template_id).map(|t| t.matches_name(item)).unwrap_or(false)
-    });
+    let item_idx = player.inventory.iter().enumerate()
+        .filter(|(idx, _)| Some(*idx) != con_idx)
+        .filter_map(|(idx, obj)| obj.match_rank(item, registry).map(|r| (r, idx)))
+        .min()
+        .map(|(_, idx)| idx);
     let Some(item_idx) = item_idx else {
         return format!("You aren't carrying any '{}'.\n", item);
     };
@@ -1369,9 +1617,7 @@ fn take_from(take: Take, container: &str, client_id: u32, state: &mut GameState)
             return format!("{} holds items 1 to {}.\n", capitalize(&label), count),
         Take::Nth(n) => vec![contents_mut(player, at).remove(n - 1)],
         Take::First(name) => {
-            let idx = contents(player, at).iter().position(|obj| {
-                registry.get(&obj.template_id).map(|t| t.matches_name(name)).unwrap_or(false)
-            });
+            let idx = best_match(contents(player, at), name, registry);
             match idx {
                 Some(i) => vec![contents_mut(player, at).remove(i)],
                 None    => return format!("There's no '{}' in {}.\n", name, label),
@@ -1689,11 +1935,8 @@ fn cmd_wield(target: &str, client_id: u32, state: &mut GameState) -> String {
         None    => return String::new(),
     };
 
-    let found = player.inventory.iter().enumerate().find_map(|(idx, obj)| {
-        registry.get(&obj.template_id).and_then(|tmpl| {
-            if tmpl.matches_name(target) { Some((idx, tmpl.clone())) } else { None }
-        })
-    });
+    let found = best_match(&player.inventory, target, registry)
+        .and_then(|idx| registry.get(&player.inventory[idx].template_id).map(|t| (idx, t.clone())));
 
     let (idx, tmpl) = match found {
         None => return format!("You aren't carrying any '{}'.\n", target),
@@ -1730,11 +1973,8 @@ fn cmd_wear(target: &str, client_id: u32, state: &mut GameState) -> String {
         None    => return String::new(),
     };
 
-    let found = player.inventory.iter().enumerate().find_map(|(idx, obj)| {
-        registry.get(&obj.template_id).and_then(|tmpl| {
-            if tmpl.matches_name(target) { Some((idx, tmpl.clone())) } else { None }
-        })
-    });
+    let found = best_match(&player.inventory, target, registry)
+        .and_then(|idx| registry.get(&player.inventory[idx].template_id).map(|t| (idx, t.clone())));
 
     let (idx, tmpl) = match found {
         None => return format!("You aren't carrying any '{}'.\n", target),
@@ -2022,6 +2262,7 @@ mod tests {
             short:        String::new(),
             room_look:    String::new(),
             description:  String::new(),
+            look:        None,
             read:         None,
             category:     ObjectCategory::Structural,
             weight:       Default::default(),
@@ -2188,6 +2429,20 @@ mod tests {
         state.world.object_registry.get_mut("gate").unwrap().direction = Some("down".into());
         assert_eq!(state.room_info(at).unwrap()["exits"], serde_json::json!({ "south": "area:0:0:1" }),
             "outdoors nobody can walk up or down, so the map is not told they can");
+    }
+
+    #[test]
+    fn the_exits_line_lists_a_gateway_that_names_its_direction() {
+        let mut state = make_state();
+        execute(Command::Go(Direction::North), CLIENT, &mut state);
+        let (out, _) = execute(Command::Look(None), CLIENT, &mut state);
+        assert!(out.contains("Exits:{/} south\n"), "a gate with no direction is not listed: {out}");
+        state.world.object_registry.get_mut("gate").unwrap().direction = Some("north".into());
+        let (out, _) = execute(Command::Look(None), CLIENT, &mut state);
+        assert!(out.contains("Exits:{/} north, south\n"), "{out}");
+        state.world.object_registry.get_mut("gate").unwrap().direction = Some("down".into());
+        let (out, _) = execute(Command::Look(None), CLIENT, &mut state);
+        assert!(out.contains("Exits:{/} south\n"), "nobody walks down outdoors: {out}");
     }
 
     #[test]
@@ -2631,6 +2886,7 @@ mod tests {
             short: "a note".to_string(),
             room_look: "A note lies here.".to_string(),
             description: "A scrap of paper.".to_string(),
+            look:        None,
             read: Some("The note says: meet me at dawn.".to_string()),
             category: ObjectCategory::Data,
             weight: Default::default(), bulk: Default::default(),
@@ -2648,6 +2904,7 @@ mod tests {
             short: "a photograph".to_string(),
             room_look: String::new(),
             description: "A faded photograph.".to_string(),
+            look:        None,
             read: None,
             category: ObjectCategory::Data,
             weight: Default::default(), bulk: Default::default(),
@@ -2665,6 +2922,7 @@ mod tests {
             short: "a knife".to_string(),
             room_look: "A knife lies here.".to_string(),
             description: "A plain knife.".to_string(),
+            look:        None,
             read: None,
             category: ObjectCategory::Weapon,
             weight: Default::default(), bulk: Default::default(),
@@ -2719,6 +2977,7 @@ mod tests {
             id: "relic".to_string(), names: vec!["relic".to_string()],
             short: "an alien relic".to_string(), room_look: "An alien relic rests here.".to_string(),
             description: "A pulsing fragment of alien origin.".to_string(), read: None,
+            look:        None,
             category: ObjectCategory::Quest,
             weight: Default::default(), bulk: Default::default(), material: Default::default(),
             flags: vec![], value: 0,
@@ -2730,6 +2989,7 @@ mod tests {
             id: "pass".to_string(), names: vec!["pass".to_string(), "access pass".to_string()],
             short: "an access pass".to_string(), room_look: "An access pass sits here.".to_string(),
             description: "A Corporate access pass, biometrically encoded.".to_string(), read: None,
+            look:        None,
             category: ObjectCategory::Bonded,
             weight: Default::default(), bulk: Default::default(), material: Default::default(),
             flags: vec![ObjectFlag::Bonded], value: 50,
@@ -2741,6 +3001,7 @@ mod tests {
             id: "nodrop_key".to_string(), names: vec!["key".to_string()],
             short: "a key".to_string(), room_look: "A key rests here.".to_string(),
             description: "A key.".to_string(), read: None,
+            look:        None,
             category: ObjectCategory::Tool,
             weight: Default::default(), bulk: Default::default(), material: Default::default(),
             flags: vec![ObjectFlag::NoDrop], value: 0,
@@ -2847,6 +3108,7 @@ mod tests {
             id: "bag".to_string(), names: vec!["bag".to_string()],
             short: "a canvas bag".to_string(), room_look: String::new(),
             description: "A sturdy canvas bag.".to_string(), read: None,
+            look:        None,
             category: ObjectCategory::Container,
             weight: Default::default(), bulk: Default::default(), material: Default::default(),
             flags: vec![], value: 10,
@@ -2858,6 +3120,7 @@ mod tests {
             id: "pebble".to_string(), names: vec!["pebble".to_string()],
             short: "a pebble".to_string(), room_look: String::new(),
             description: "A small smooth pebble.".to_string(), read: None,
+            look:        None,
             category: ObjectCategory::Component,
             weight: Default::default(), bulk: Default::default(), material: Default::default(),
             flags: vec![], value: 0,
@@ -2880,6 +3143,7 @@ mod tests {
             id: "locker".to_string(), names: vec!["locker".to_string()],
             short: "a cargo locker".to_string(), room_look: String::new(),
             description: "A tall steel locker.".to_string(), read: None,
+            look:        None,
             category: ObjectCategory::Structural,
             weight: Default::default(), bulk: Default::default(), material: Default::default(),
             flags: vec![ObjectFlag::Personal], value: 0,
@@ -2916,7 +3180,7 @@ mod tests {
             "personal_items": [{"id":"p","group":"","label":"Pebble","blurb":"","template_id":"pebble"}]
         }"#).unwrap();
         let mut draft = crate::creation::Draft::new("Tester");
-        for input in ["1", "1"] {
+        for input in ["done", "1", "1"] {
             draft.input(input, &state.creation, &state.world.object_registry);
         }
         state.outfit_new_character(CLIENT, &draft);
@@ -3008,13 +3272,13 @@ mod tests {
     fn examining_a_closeable_container_says_whether_it_is_open() {
         let mut state = make_state_with_locker();
         make_closeable(&mut state, "locker");
-        let (out, _) = execute(Command::Examine("locker".into()), CLIENT, &mut state);
-        assert_eq!(out, "A tall steel locker.\nIt is closed.\n");
+        let (out, _) = execute(Command::LookAt("locker".into()), CLIENT, &mut state);
+        assert!(out.ends_with("\nA tall steel locker.\nIt is closed.\n"), "{out}");
         execute(Command::Open("locker".into()), CLIENT, &mut state);
-        let (out, _) = execute(Command::Examine("locker".into()), CLIENT, &mut state);
-        assert_eq!(out, "A tall steel locker.\nIt is open.\n");
-        let (out, _) = execute(Command::Examine("bag".into()), CLIENT, &mut state);
-        assert_eq!(out, "A sturdy canvas bag.\n", "a bag with no lid says nothing about it");
+        let (out, _) = execute(Command::LookAt("locker".into()), CLIENT, &mut state);
+        assert!(out.ends_with("\nA tall steel locker.\nIt is open.\n"), "{out}");
+        let (out, _) = execute(Command::LookAt("bag".into()), CLIENT, &mut state);
+        assert!(out.ends_with("\nA sturdy canvas bag.\n"), "a bag with no lid says nothing about it: {out}");
     }
 
     #[test]
@@ -3293,12 +3557,171 @@ mod tests {
     }
 
     #[test]
+    fn things_answer_to_any_part_of_their_visible_name() {
+        let mut state = make_state_with_container();
+        let (out, _) = execute(Command::LookAt("canvas".into()), CLIENT, &mut state);
+        assert!(out.ends_with("\nA sturdy canvas bag.\n"), "a word that is not a keyword: {out}");
+        let (out, _) = execute(Command::Drop("canvas bag".into()), CLIENT, &mut state);
+        assert!(out.contains("You drop a canvas bag"), "{out}");
+        let (out, _) = execute(Command::Get("canv".into()), CLIENT, &mut state);
+        assert!(out.contains("You pick up a canvas bag"), "{out}");
+        state.players.get_mut(&CLIENT).unwrap().inventory.iter_mut()
+            .find(|o| o.template_id == "pebble").unwrap().custom_name = Some("a pebble called 'Old-Rocky'".into());
+        for name in ["rocky", "old-rocky", "pebble called"] {
+            let (out, _) = execute(Command::LookAt(name.into()), CLIENT, &mut state);
+            assert!(out.ends_with("\nA small smooth pebble.\n"), "{name}: {out}");
+        }
+        let (out, _) = execute(Command::Examine("a".into()), CLIENT, &mut state);
+        assert!(out.contains("You don't see any 'a' here."), "an article alone names nothing: {out}");
+    }
+
+    #[test]
+    fn examine_names_what_it_found_and_where() {
+        let mut state = make_state_with_container();
+        let mut terminal = state.world.object_registry["gate"].clone();
+        terminal.id = "roster".into();
+        terminal.names = vec!["roster".into()];
+        terminal.short = "a large data terminal".into();
+        terminal.connects_to_room = None;
+        terminal.state_lines = Some(HashMap::from([("default".to_string(),
+            "A large data terminal displays the landing roster.".to_string())]));
+        state.world.object_registry.insert("roster".into(), terminal);
+        state.world.get_area_mut(AreaRef { zone: HexCoord::new(0, 0), area_id: 1 }).unwrap()
+            .objects.push(ObjectInstance::new("roster"));
+        let (out, _) = execute(Command::Examine("term".into()), CLIENT, &mut state);
+        assert!(out.starts_with("{C}A large data terminal [here]{/}\n"), "a fixture answers to its name: {out}");
+        let (out, _) = execute(Command::Examine("displays".into()), CLIENT, &mut state);
+        assert!(out.contains("You don't see any"), "but not to every word of its room line: {out}");
+        let (out, _) = execute(Command::Examine("peb".into()), CLIENT, &mut state);
+        assert!(out.starts_with("{G}A pebble [carried]{/}\n"), "{out}");
+        state.players.get_mut(&CLIENT).unwrap().inventory.retain(|o| o.template_id != "pebble");
+        state.players.get_mut(&CLIENT).unwrap().equipment.main_hand = Some(ObjectInstance::new("pebble"));
+        let (out, _) = execute(Command::Examine("peb".into()), CLIENT, &mut state);
+        assert!(out.starts_with("{Y}A pebble [worn]{/}\n"), "{out}");
+    }
+
+    #[test]
+    fn a_name_a_player_wrote_cannot_colour_other_text() {
+        let mut state = make_state_with_container();
+        state.players.get_mut(&CLIENT).unwrap().inventory.iter_mut()
+            .find(|o| o.template_id == "pebble").unwrap().custom_name =
+            Some(crate::color::escape_player_text("a pebble called '{R}Red'"));
+        let (out, _) = execute(Command::LookAt("pebble".into()), CLIENT, &mut state);
+        assert!(out.starts_with("{G}A pebble called '{{R}Red' [carried]{/}"), "{out}");
+        let item = state.players.get_mut(&CLIENT).unwrap().inventory.iter()
+            .position(|o| o.template_id == "pebble").unwrap();
+        let pebble = state.players.get_mut(&CLIENT).unwrap().inventory.remove(item);
+        state.players.get_mut(&CLIENT).unwrap().equipment.main_hand = Some(pebble);
+        state.add_player(7, "brin-id", "Brin", start_loc());
+        let (out, _) = execute(Command::Examine("tester".into()), 7, &mut state);
+        assert!(out.contains("Holding:{/} a pebble called '{{R}Red'"), "{out}");
+    }
+
+    #[test]
+    fn look_glances_and_examine_looks_closely() {
+        let mut state = make_state_with_container();
+        let mut terminal = state.world.object_registry["gate"].clone();
+        terminal.id = "roster".into();
+        terminal.names = vec!["roster".into()];
+        terminal.connects_to_room = None;
+        terminal.state_lines = Some(HashMap::from([("default".to_string(), "A terminal hums.".to_string())]));
+        terminal.look = Some("A list of every arrival.".into());
+        terminal.description = "The roster has 640 entries.".into();
+        state.world.object_registry.insert("roster".into(), terminal);
+        state.world.get_area_mut(AreaRef { zone: HexCoord::new(0, 0), area_id: 1 }).unwrap()
+            .objects.push(ObjectInstance::new("roster"));
+        let (out, _) = execute(Command::LookAt("roster".into()), CLIENT, &mut state);
+        assert!(out.ends_with("\nA list of every arrival.\n"), "a fixture's glance: {out}");
+        let (out, _) = execute(Command::Examine("roster".into()), CLIENT, &mut state);
+        assert!(out.ends_with("\nThe roster has 640 entries.\n"), "its own detail, nothing added: {out}");
+
+        let (out, _) = execute(Command::LookAt("bag".into()), CLIENT, &mut state);
+        assert!(out.ends_with("\nA sturdy canvas bag.\n"), "no look line: the description: {out}");
+        let (out, _) = execute(Command::Examine("bag".into()), CLIENT, &mut state);
+        assert!(out.contains("A sturdy canvas bag.\n{c}Small and light, in good condition.{/}\n"), "{out}");
+        assert!(out.contains("Inside:\n") || out.contains("It is empty."), "a carried bag shows its contents: {out}");
+        execute(Command::Drop("bag".into()), CLIENT, &mut state);
+        let (out, _) = execute(Command::Examine("bag".into()), CLIENT, &mut state);
+        assert!(out.starts_with("{C}A canvas bag [here]{/}") && !out.contains("Inside") && !out.contains("pick up"),
+            "a bag on the floor: no contents, and no stray refusal: {out}");
+        state.world.object_registry.get_mut("bag").unwrap().material = crate::world::object::Material::Fabric;
+        let (out, _) = execute(Command::Examine("bag".into()), CLIENT, &mut state);
+        assert!(out.contains("{c}Made of fabric; small and light, in good condition.{/}"), "{out}");
+    }
+
+    #[test]
+    fn examine_finds_a_creature_here() {
+        let mut state = make_state();
+        let tmpl: MonsterTemplate = serde_json::from_value(serde_json::json!({
+            "id": "murththex", "names": ["murththex"], "short": "a murththex",
+            "description": "A low, many-legged scavenger.", "room_look": "A murththex scavenges here.",
+            "health_min": 5, "health_max": 5,
+            "combat": { "attack": 1, "defense": 1, "damage_min": 1, "damage_max": 2, "xp_value": 1 },
+        })).unwrap();
+        state.world.mob_registry.insert(tmpl.id.clone(), tmpl.clone());
+        state.monsters.insert(900, MonsterInstance::spawn(900, &tmpl, start_loc()));
+        let (out, _) = execute(Command::LookAt("mur".into()), CLIENT, &mut state);
+        assert_eq!(out, "{R}A murththex [creature]{/}\nA low, many-legged scavenger.\n");
+        let (out, _) = execute(Command::Examine("mur".into()), CLIENT, &mut state);
+        assert!(out.ends_with("scavenger.\n{c}It looks unhurt.{/}\n"), "examine adds its condition: {out}");
+        state.monsters.get_mut(&900).unwrap().dead = true;
+        let (out, _) = execute(Command::Examine("mur".into()), CLIENT, &mut state);
+        assert!(out.contains("You don't see any 'mur' here."), "a dead one is gone: {out}");
+        state.monsters.get_mut(&900).unwrap().dead = false;
+        execute(Command::Go(Direction::North), CLIENT, &mut state);
+        let (out, _) = execute(Command::Examine("mur".into()), CLIENT, &mut state);
+        assert!(out.contains("You don't see any 'mur' here."), "only creatures in the same place: {out}");
+    }
+
+    #[test]
+    fn other_players_can_be_examined() {
+        let mut state = make_state();
+        state.add_player(7, "brin-id", "Brin", start_loc());
+        state.players.get_mut(&7).unwrap().description = Some("A wiry figure.".into());
+        let (out, _) = execute(Command::LookAt("bri".into()), CLIENT, &mut state);
+        assert_eq!(out, "{M}Brin [player]{/}\nA wiry figure.\n");
+        let (out, _) = execute(Command::Examine("bri".into()), CLIENT, &mut state);
+        assert!(out.ends_with("A wiry figure.\n{c}Nothing worn or held.{/}\n"), "{out}");
+        let (out, _) = execute(Command::Examine("tester".into()), 7, &mut state);
+        assert!(out.contains("Nothing about them stands out."), "{out}");
+        execute(Command::Go(Direction::North), CLIENT, &mut state);
+        let (out, _) = execute(Command::Examine("brin".into()), CLIENT, &mut state);
+        assert!(out.contains("You don't see any 'brin' here."), "only players in the same place: {out}");
+        execute(Command::Go(Direction::South), CLIENT, &mut state);
+        state.add_player(8, "the-id", "The", start_loc());
+        let (out, _) = execute(Command::LookAt("the".into()), CLIENT, &mut state);
+        assert!(out.starts_with("{M}The [player]{/}"), "a name that is also an article: {out}");
+        state.add_player(9, "theo-id", "Theo", start_loc());
+        state.add_player(10, "thea-id", "Thea", start_loc());
+        for _ in 0..5 {
+            let (out, _) = execute(Command::LookAt("the".into()), CLIENT, &mut state);
+            assert!(out.starts_with("{M}The [player]{/}"), "an exact name wins: {out}");
+            let (out, _) = execute(Command::LookAt("thE".into()), CLIENT, &mut state);
+            assert!(out.starts_with("{M}The [player]{/}"), "{out}");
+        }
+        state.remove_player(8);
+        let (out, _) = execute(Command::LookAt("the".into()), CLIENT, &mut state);
+        assert!(out.starts_with("{M}Thea [player]{/}"), "then the first by name, every time: {out}");
+    }
+
+    #[test]
+    fn a_description_survives_a_save() {
+        let mut state = make_state();
+        state.players.get_mut(&CLIENT).unwrap().description = Some("A tall figure.".into());
+        let snap = state.snapshot_character(CLIENT).unwrap();
+        state.players.get_mut(&CLIENT).unwrap().description = None;
+        state.restore_saved(CLIENT, &snap);
+        assert_eq!(state.players[&CLIENT].description.as_deref(), Some("A tall figure."));
+    }
+
+    #[test]
     fn reading_data_uses_the_items_own_description() {
         let mut state = make_state();
         state.world.object_registry.insert("letter".to_string(), ObjectTemplate {
             id: "letter".to_string(), names: vec!["letter".to_string()],
             short: "a letter".to_string(), room_look: String::new(),
             description: "A letter.".to_string(), read: None,
+            look:        None,
             category: ObjectCategory::Data,
             weight: Default::default(), bulk: Default::default(), material: Default::default(),
             flags: vec![], value: 0,
@@ -3388,6 +3811,7 @@ mod tests {
             id: "scrap".to_string(), names: vec!["scrap".to_string(), "scrap metal".to_string()],
             short: "scrap metal".to_string(), room_look: "Some scrap metal lies here.".to_string(),
             description: "Salvaged metal fragments.".to_string(), read: None,
+            look:        None,
             category: ObjectCategory::Component,
             weight: Default::default(), bulk: Default::default(), material: Default::default(),
             flags: vec![ObjectFlag::Stackable, ObjectFlag::Salvaged], value: 2,
@@ -3471,6 +3895,7 @@ mod tests {
             id: "knife".to_string(), names: vec!["knife".to_string()],
             short: "a hunting knife".to_string(), room_look: String::new(),
             description: "A sturdy hunting knife.".to_string(), read: None,
+            look:        None,
             category: ObjectCategory::Weapon,
             weight: Default::default(), bulk: Default::default(), material: Default::default(),
             flags: vec![], value: 10, equip_slot: None, health_restore: 0, consume_message: None, capacity: 0,
@@ -3481,6 +3906,7 @@ mod tests {
             id: "baton".to_string(), names: vec!["baton".to_string()],
             short: "a stun baton".to_string(), room_look: String::new(),
             description: "A Corporate-issue stun baton.".to_string(), read: None,
+            look:        None,
             category: ObjectCategory::Weapon,
             weight: Default::default(), bulk: Default::default(), material: Default::default(),
             flags: vec![], value: 30, equip_slot: None, health_restore: 0, consume_message: None, capacity: 0,
@@ -3491,6 +3917,7 @@ mod tests {
             id: "vest".to_string(), names: vec!["vest".to_string()],
             short: "a corporate vest".to_string(), room_look: String::new(),
             description: "Standard Corporate body armor.".to_string(), read: None,
+            look:        None,
             category: ObjectCategory::Armor,
             weight: Default::default(), bulk: Default::default(), material: Default::default(),
             flags: vec![], value: 50, equip_slot: Some(EquipSlot::Body), health_restore: 0, consume_message: None, capacity: 0,
@@ -3501,6 +3928,7 @@ mod tests {
             id: "gloves".to_string(), names: vec!["gloves".to_string()],
             short: "work gloves".to_string(), room_look: String::new(),
             description: "Worn leather work gloves.".to_string(), read: None,
+            look:        None,
             category: ObjectCategory::Armor,
             weight: Default::default(), bulk: Default::default(), material: Default::default(),
             flags: vec![], value: 5, equip_slot: Some(EquipSlot::Hands), health_restore: 0, consume_message: None, capacity: 0,
@@ -3602,6 +4030,7 @@ mod tests {
             id: "ration".to_string(), names: vec!["ration".to_string(), "ration bar".to_string()],
             short: "a ration bar".to_string(), room_look: String::new(),
             description: "A compressed food block.".to_string(), read: None,
+            look:        None,
             category: ObjectCategory::Consumable,
             weight: Default::default(), bulk: Default::default(), material: Default::default(),
             flags: vec![], value: 5,
@@ -3613,6 +4042,7 @@ mod tests {
             id: "stimpak".to_string(), names: vec!["stimpak".to_string()],
             short: "a stimpak".to_string(), room_look: String::new(),
             description: "An auto-injector loaded with coagulant and stimulant compounds.".to_string(),
+            look:        None,
             read: None, category: ObjectCategory::Consumable,
             weight: Default::default(), bulk: Default::default(), material: Default::default(),
             flags: vec![], value: 40,
@@ -3625,6 +4055,7 @@ mod tests {
             id: "rock".to_string(), names: vec!["rock".to_string()],
             short: "a rock".to_string(), room_look: String::new(),
             description: "A grey rock.".to_string(), read: None,
+            look:        None,
             category: ObjectCategory::Component,
             weight: Default::default(), bulk: Default::default(), material: Default::default(),
             flags: vec![], value: 0,
@@ -3713,6 +4144,7 @@ mod tests {
             id: id.to_string(), names: vec![id.to_string()],
             short: format!("a {id}"), room_look: String::new(),
             description: String::new(), read: None,
+            look:        None,
             category: ObjectCategory::Component,
             weight: Default::default(), bulk: Default::default(), material: Default::default(),
             flags: vec![], value: 0,
@@ -3720,6 +4152,25 @@ mod tests {
             state_lines: None, permanence: None, minimum_stage: None,
             connects_to_room: None, direction: None, coherence_driven: false, persist_state: false,
         }
+    }
+
+    #[test]
+    fn a_keyword_beats_a_word_of_another_name() {
+        let mut state = make_state_with_container();
+        let mut vial = plain_template("vial", 0);
+        vial.short = "a sealed vial of Earth soil".into();
+        let mut stamp = plain_template("stamp", 0);
+        stamp.names = vec!["seal".into()];
+        stamp.short = "a notary's embossing stamp".into();
+        state.world.object_registry.insert("vial".into(), vial);
+        state.world.object_registry.insert("stamp".into(), stamp);
+        let inv = &mut state.players.get_mut(&CLIENT).unwrap().inventory;
+        inv.push(ObjectInstance::new("vial"));
+        inv.push(ObjectInstance::new("stamp"));
+        let (out, _) = execute(Command::Drop("seal".into()), CLIENT, &mut state);
+        assert!(out.contains("embossing stamp"), "the keyword wins though the vial comes first: {out}");
+        let (out, _) = execute(Command::Drop("seal".into()), CLIENT, &mut state);
+        assert!(out.contains("sealed vial"), "with no keyword left, a word of the name: {out}");
     }
 
     #[test]
@@ -3995,6 +4446,29 @@ mod tests {
         assert_eq!(p.core.location, loc);
         assert_eq!(p.inventory[0].template_id, "scrap");
         assert_eq!(state.client_for_character("tester"), Some(7));
+    }
+
+    #[test]
+    fn a_takeover_ends_edit_mode_and_delivers_what_was_held() {
+        let mut state = make_state();
+        state.editing.insert(CLIENT, vec!["tall".into()]);
+        state.push_outbox(CLIENT, "Brin waves.\n".into());
+        assert!(state.take_outbox().is_empty());
+        assert!(state.transfer_player(CLIENT, 7));
+        assert!(state.editing.is_empty() && state.held.is_empty());
+        assert_eq!(state.take_outbox(), vec![(7, "Brin waves.\n".to_string())]);
+    }
+
+    #[test]
+    fn forgetting_a_character_drops_its_description_state() {
+        let mut state = make_state();
+        state.describe_times.insert("gone".into(), vec![1, 2, 3]);
+        state.ai_busy.insert("gone".into());
+        state.proposals.insert("gone".into(), crate::describe::Proposal { facts: None, text: None });
+        state.describe_times.insert("kept".into(), vec![1]);
+        state.forget_character("gone");
+        assert!(state.proposals.is_empty() && state.ai_busy.is_empty());
+        assert_eq!(state.describe_times.keys().collect::<Vec<_>>(), vec!["kept"]);
     }
 
     #[test]

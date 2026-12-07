@@ -143,7 +143,7 @@ fn default_detection_range() -> u8 { 1 }
 
 impl MonsterTemplate {
     pub fn matches_name(&self, input: &str) -> bool {
-        self.names.iter().any(|n| n.starts_with(input))
+        crate::names::name_matches(input, &self.names, &self.short)
     }
 }
 

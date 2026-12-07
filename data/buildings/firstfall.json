@@ -254,6 +254,7 @@
         {
           "id": "orientation_screen",
           "names": ["screen", "orientation screen", "presentation"],
+          "short": "an orientation screen",
           "category": "structural",
           "state_lines": {
             "default": "The orientation screen cycles through slides of a colony that no longer exists.",
@@ -403,11 +404,12 @@
         {
           "id": "landing_roster",
           "names": ["roster", "landing roster", "manifest", "records"],
+          "short": "a large data terminal",
           "category": "structural",
           "state_lines": {
             "default": "A large data terminal displays the Perihelion landing roster."
           },
-          "look": "The landing roster lists every arrival from the Perihelion by name, transit number, declared skills, and assigned status. Your name is in there. So are the names of people you haven't seen since cryo.",
+          "look": "The landing roster lists every arrival from the Perihelion by name, transit number, declared skills, and assigned status.",
           "examine": "The roster has 640 entries. Current colony population: 94 confirmed. Status of remaining 546: flagged, deceased, missing, or unknown. The column for 'missing' is the longest. Someone has added a hand-written note at the bottom: 'The numbers don't add up. They never did.'"
         }
       ],
@@ -433,16 +435,18 @@
         {
           "id": "coffee_urn",
           "names": ["coffee", "urn", "coffee urn"],
+          "short": "a large coffee urn",
           "category": "environmental",
           "state_lines": {
             "default": "A large coffee urn sits on the counter, steaming."
           },
-          "look": "Real coffee, Earth-grown, from the pre-landing stock. Nobody knows how much is left. The urn is always running. Whoever refills it has never been identified.",
+          "look": "A large steel urn of real coffee, Earth-grown, from the pre-landing stock. The gauge on its side reads low, but never empty.",
           "examine": "The label on the urn says: MERIDIAN COLONY SUPPLY, COFFEE BLEND 3, NOT FOR TRADE. Someone has scratched out NOT FOR TRADE and written SHARE IT."
         },
         {
           "id": "canteen_notice_board",
           "names": ["notice board", "notice", "board", "canteen board"],
+          "short": "a notice board",
           "category": "structural",
           "state_lines": {
             "default": "A notice board covers most of the south wall."
@@ -490,12 +494,13 @@
         {
           "id": "forge",
           "names": ["forge", "anvil", "furnace"],
+          "short": "a forge",
           "category": "crafting_station",
           "state_lines": {
             "default": "The forge burns low, banked for the night.",
             "active": "The forge is running hot. Someone is working."
           },
-          "look": "This is a proper forge, not a field improvisation. Someone spec'd this correctly, sourced the firebrick, built it to last. The anvil beside it shows years of use that predates this colony.",
+          "look": "A firebrick forge built to last, not a field improvisation. The anvil beside it is worn smooth by use older than the colony.",
           "examine": "The forge was built in the first two weeks after landing, according to the date scratched into the firebrick on the south face. Before the barracks were finished. Before the water system was stable. Someone decided this came first."
         }
       ],
@@ -637,11 +642,12 @@
         {
           "id": "wall_garden",
           "names": ["garden", "wall garden", "plants", "planters"],
+          "short": "the wall planters",
           "category": "environmental",
           "state_lines": {
             "default": "Cultivated planters line the inner settlement wall, something green and alien growing between the familiar."
           },
-          "look": "Rows of planters hold Earth stock and other things. The non-Earth specimens have been carefully labeled in a hand that belongs to someone with botanical training. The labels are in Latin, then a second name in a script that doesn't match any Earth language.",
+          "look": "Rows of planters hold Earth stock and stranger things. The non-Earth specimens carry neat labels: a Latin name, then a second name in a script that matches no Earth language.",
           "examine": "The alien specimens are tagged with care: growth rates, soil conditions, water requirements. A third column is marked 'INTERACTION', and the entries there are brief and careful. One reads: 'responds to sustained proximity.' Another: 'do not touch after dark.'"
         }
       ],
@@ -668,11 +674,12 @@
         {
           "id": "devotional_focus",
           "names": ["focus", "devotional focus", "altar", "shrine"],
+          "short": "a devotional focus",
           "category": "coherence",
           "state_lines": {
             "default": "The focal point is simple, with no iconography, just a clear surface and the direction it points."
           },
-          "look": "The devotional focus is oriented toward The Eye. It ignores the compass and the settlement and points at the thing on the horizon. The Orthodox don't worship it. They pay attention to it. They say the distinction matters.",
+          "look": "The devotional focus is oriented toward The Eye, ignoring the compass and the settlement to point at the thing on the horizon.",
           "examine": "Up close: the surface of the focal point has been marked by many hands, small impressions worn smooth. It isn't damage. It's touch, repeated and deliberate, from people who wanted to leave something here, or take something away. There is no inscription. There doesn't need to be."
         }
       ],

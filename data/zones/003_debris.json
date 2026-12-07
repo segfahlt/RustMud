@@ -12,6 +12,7 @@
         {
           "id": "north_gate",
           "names": ["gate", "north gate", "settlement gate"],
+          "short": "the North Gate",
           "category": "structural",
           "state_lines": {
             "default": "The North Gate of Firstfall stands to the south, gate frame amber in the alien light."

@@ -12,6 +12,7 @@
         {
           "id": "shuttle_hatch",
           "names": ["hatch", "shuttle hatch", "ramp", "shuttle"],
+          "short": "the shuttle hatch",
           "category": "structural",
           "state_lines": {
             "default": "The shuttle's disembarkation hatch stands open at the edge of the dock."

@@ -24,6 +24,7 @@ use rustmud::world::loader::{flush_room_id_sequence, load_world};
 use rustmud::world::mob_gen;
 use rustmud::world::{restore_floor, AreaRef, HexCoord, PlayerLocation, World};
 use rustmud::creation::{CreationConfig, Draft, Outcome};
+use rustmud::ai::{AiConfig, AiReply, DailyCounts};
 
 const SOCKET_PATH:  &str = "/tmp/rustmud.sock";
 const ACCOUNTS_DIR: &str = "data/accounts";
@@ -225,6 +226,10 @@ async fn main() {
         eprintln!("Error loading character creation settings: {e}");
         std::process::exit(1);
     });
+    let ai_cfg = AiConfig::load(Path::new(rustmud::ai::CONFIG_PATH)).unwrap_or_else(|e| {
+        eprintln!("Error loading {}: {e}", rustmud::ai::CONFIG_PATH);
+        std::process::exit(1);
+    });
     let creation_errors = creation.validate(&world.object_registry);
     if !creation_errors.is_empty() {
         for e in &creation_errors {
@@ -278,6 +283,11 @@ async fn main() {
 
     let mut state    = GameState::new(world);
     state.creation   = creation;
+    state.ai         = ai_cfg.clone();
+    if ai_cfg.testing {
+        eprintln!("AI testing mode is on: per-player AI limits are off ({}).", rustmud::ai::CONFIG_PATH);
+    }
+    let ai = AiRunner::new(ai_cfg);
     state.restore_generated_mobs(save.generated_mob_templates.clone());
     let now_ms = unix_ms_now();
     state.clock = match save.clock {
@@ -317,6 +327,7 @@ async fn main() {
     let (signal_tx, mut signal_rx) = tokio::sync::mpsc::channel::<Signal>(4);
     let (auth_done_tx, mut auth_rx) = tokio::sync::mpsc::channel::<AuthDone>(64);
     let auth_tx = AuthPool::new(auth_done_tx);
+    let (ai_tx, mut ai_rx) = tokio::sync::mpsc::channel::<AiReply>(64);
 
     'outer: loop {
         let stream = tokio::select! {
@@ -395,6 +406,11 @@ async fn main() {
                     send_gmcp(&mut state, &mut writer).await;
                 }
 
+                Some(reply) = ai_rx.recv() => {
+                    rustmud::describe::on_reply(&mut state, reply);
+                    send_outbox(&mut state, &mut writer).await;
+                }
+
                 result = lines.next_line() => {
                     match result {
                         Ok(Some(line)) => {
@@ -408,6 +424,7 @@ async fn main() {
                     }
                 }
             }
+            ai.start(&mut state, &ai_tx);
         }
 
         eprintln!("Gateway disconnected. Reconnecting...");
@@ -418,6 +435,9 @@ async fn main() {
         state.gmcp_views.clear();
         state.gmcp_clients.clear();
         state.gmcp_out.clear();
+        state.editing.clear();
+        state.held.clear();
+        state.proposals.clear();
         sessions.clear();
         auth_tx.cancel_all();
         auth_tx.ips.lock().unwrap().clear();
@@ -953,6 +973,7 @@ async fn on_delete_confirm(
         return back_to_select(client_id, note, account_id, state, writer).await;
     }
     let destroyed = purge_bound(&character.id, state);
+    state.forget_character(&character.id);
     eprintln!("Character '{}' deleted by account '{account_id}'; {destroyed} bound item(s) destroyed", character.id);
     let note = format!("{} has been deleted.\n", character.name);
     back_to_select(client_id, &note, account_id, state, writer).await
@@ -1083,6 +1104,7 @@ async fn finish_character(
         permissions,
         faction:       Faction::default(),
         profession:    profession.as_ref().map(|p| p.id.clone()),
+        appearance:    Some(draft.appearance.clone()),
     }).unwrap_or_else(|e| eprintln!("Could not write character: {e}"));
 
     match load_account(Path::new(ACCOUNTS_DIR), &account_id) {
@@ -1112,6 +1134,7 @@ async fn finish_character(
     match restore_character(client_id, &char_id, state, sessions, writer, true).await {
         Ok(s) => {
             state.outfit_new_character(client_id, &draft);
+            rustmud::describe::ensure_description(state, client_id);
             save_player(client_id, &char_id, state);
             send(writer, GatewayMsg::Authenticated { client_id, character_id: char_id }).await;
             Some(s)
@@ -1134,6 +1157,11 @@ async fn on_command(
     writer:       &mut tokio::net::unix::OwnedWriteHalf,
     signal_tx:    &tokio::sync::mpsc::Sender<Signal>,
 ) -> Option<SessionState> {
+    if let Some(text) = rustmud::describe::edit_input(state, client_id, &input) {
+        let text = state.page(client_id, text);
+        send(writer, GatewayMsg::Output { client_id, text }).await;
+        return Some(SessionState::Playing { account_id, character_id, permissions });
+    }
     if let Some(text) = state.more_input(client_id, &input) {
         send(writer, GatewayMsg::Output { client_id, text }).await;
         return Some(SessionState::Playing { account_id, character_id, permissions });
@@ -1203,7 +1231,8 @@ async fn on_command(
                 state.remove_player(client_id);
                 return None;
             }
-            format!("{output}\n{{c}}>{{/}} ")
+            let prompt = if state.editing.contains_key(&client_id) { rustmud::describe::EDIT_PROMPT } else { "{c}>{/} " };
+            format!("{output}\n{prompt}")
         }
         Err(e) => format!("{e}\n\n{{c}}>{{/}} "),
     };
@@ -1315,6 +1344,10 @@ async fn restore_character(
         p.is_admin        = has_perm(&permissions, Permission::Admin);
         p.faction         = char_file.as_ref().map(|f| f.faction).unwrap_or_default();
         p.profession      = char_file.as_ref().and_then(|f| f.profession.clone());
+        p.appearance      = char_file.as_ref().and_then(|f| f.appearance.clone());
+    }
+    if !is_new {
+        rustmud::describe::ensure_description(state, client_id);
     }
 
     let loc_desc = describe_location(client_id, state);
@@ -1700,6 +1733,30 @@ async fn send_gmcp(state: &mut GameState, writer: &mut tokio::net::unix::OwnedWr
     }
 }
 
+/// Runs queued AI calls in the background; each reply comes back on the
+/// channel the main loop listens to.
+struct AiRunner {
+    client: reqwest::Client,
+    cfg:    Arc<AiConfig>,
+    counts: Arc<Mutex<DailyCounts>>,
+}
+
+impl AiRunner {
+    fn new(cfg: AiConfig) -> Self {
+        AiRunner { client: reqwest::Client::new(), cfg: Arc::new(cfg), counts: Arc::default() }
+    }
+
+    fn start(&self, state: &mut GameState, tx: &tokio::sync::mpsc::Sender<AiReply>) {
+        for req in std::mem::take(&mut state.ai_queue) {
+            let (client, cfg, counts, tx) = (self.client.clone(), self.cfg.clone(), self.counts.clone(), tx.clone());
+            tokio::spawn(async move {
+                let reply = rustmud::ai::call(&client, &cfg, &counts, req).await;
+                let _ = tx.send(reply).await;
+            });
+        }
+    }
+}
+
 /// Delivers any messages a command queued for players other than the actor
 /// (comms channels, room broadcasts) and clears the queue.
 async fn send_outbox(state: &mut GameState, writer: &mut tokio::net::unix::OwnedWriteHalf) {
@@ -1712,6 +1769,25 @@ async fn send_outbox(state: &mut GameState, writer: &mut tokio::net::unix::Owned
 mod tests {
     use super::*;
     use rustmud::creation::Step;
+
+    #[tokio::test]
+    async fn the_ai_runner_sends_every_queued_request_back_as_a_reply() {
+        let runner = AiRunner::new(AiConfig::default());
+        let mut state = GameState::new(World::new());
+        for character_id in ["a", "b"] {
+            state.ai_queue.push(rustmud::ai::AiRequest {
+                use_name: "missing".into(), client_id: 1, character_id: character_id.into(),
+                purpose: rustmud::ai::Purpose::InitialDescription, system: String::new(), user: String::new(),
+            });
+        }
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        runner.start(&mut state, &tx);
+        assert!(state.ai_queue.is_empty());
+        let mut got = [rx.recv().await.unwrap(), rx.recv().await.unwrap()];
+        got.sort_by(|x, y| x.character_id.cmp(&y.character_id));
+        assert_eq!(got[0].character_id, "a");
+        assert_eq!(got[1].result, Err("use not configured".to_string()), "no network call for an unknown use");
+    }
 
     #[test]
     fn quit_leaves_from_any_login_prompt() {
@@ -1769,7 +1845,8 @@ mod tests {
         kept.step = Step::Confirm;
         let d = named_draft(Some(Box::new(kept)), "Avah".into());
         assert_eq!((d.name.as_str(), d.profession, &d.step), ("Avah", Some(2), &Step::Confirm));
-        assert_eq!(*named_draft(None, "Bo".into()), Draft::new("Bo"));
+        let fresh = named_draft(None, "Bo".into());
+        assert_eq!((fresh.name.as_str(), fresh.profession, &fresh.step), ("Bo", None, &Step::Appearance));
     }
 
     #[test]

@@ -115,12 +115,12 @@ Special to The Eye. Interact with the planet's biotic network in ways that are f
 
 | Example | Location | Behavior |
 |---------|---------|---------|
-| Wall Garden | Settler Quarter | Living, responsive to Coherence state. Grows differently when threat level is high. Bonded characters perceive things here. |
+| Wall Garden | Settler Quarter | Living, responsive to Coherence state. Grows differently where the local Coherence is dense. Bonded characters perceive things here. |
 | Orthodox focus | Orthodox Hall | Amplifies Coherence signal. Bonding-related interactions that deepen with character's bonding level. |
 | Symbiont pod | Future (wilderness) | A naturally occurring Coherence node. Used for deliberate bonding advancement. |
 | Coherence-dead zone marker | Impact Center (future) | The inverse — suppresses signal, useful for certain Corporate research. |
 
-Coherence fixtures are not scripted trigger-and-effect systems. They are living fixtures that the game loop updates based on global state (threat level, character bonding depth, faction actions). Their descriptions change. Their available interactions change. They respond to the world.
+Coherence fixtures are not scripted trigger-and-effect systems. They are living fixtures that the game loop updates based on the Coherence density where they stand (regional, never global: see `lore/coherence-field.md`), character bonding depth, and faction actions. Their descriptions change. Their available interactions change. They respond to the world.
 
 ---
 
@@ -229,10 +229,15 @@ Fixtures are defined in zone JSON under an optional `fixtures` array on each roo
 
 ### Base Fixture Schema
 
+`short` is required: the name players see, as with any item, e.g. "a large data
+terminal". It heads `examine` output. A fixture answers to its keywords, to any
+word of its `short`, and to any word of the line it shows in the room.
+
 ```json
 {
   "id": "fabrication_bench",
   "names": ["bench", "fabrication bench", "workbench"],
+  "short": "a fabrication bench",
   "category": "crafting_station",
   "permanence": "permanent",
   "minimum_stage": "Trail",
@@ -446,7 +451,7 @@ Fixtures are an optional array on each room in the zone JSON:
 
 ### Coherence Fixture — Full Example
 
-The Wall Garden demonstrates how a Coherence fixture uses state lines tied to global game state rather than player action:
+The Wall Garden demonstrates how a Coherence fixture uses state lines tied to the Coherence density of its region rather than player action:
 
 ```json
 {
@@ -470,7 +475,7 @@ The Wall Garden demonstrates how a Coherence fixture uses state lines tied to gl
 }
 ```
 
-State for Coherence fixtures is derived from global threat level at render time, not stored — so `persist_state: false` and `coherence_driven: true` tells the renderer to map threat level to state_lines keys instead of reading stored state.
+State for Coherence fixtures is derived from the Coherence density of the fixture's own region at render time, not stored — so `persist_state: false` and `coherence_driven: true` tells the renderer to map that density, in bands (`calm`, `elevated`, `active`, `critical`), to state_lines keys instead of reading stored state.
 
 ---
 
@@ -569,9 +574,10 @@ pub struct Fixture {
 
 impl Fixture {
     // Called by the room renderer — picks state line for current state
-    pub fn state_line(&self, global: &GlobalState) -> &str {
+    pub fn state_line(&self, coherence: CoherenceBand) -> &str {
+        // `coherence` is the band for the region this fixture stands in.
         let key = if self.state.coherence_driven {
-            global.coherence_threat_level.as_str()  // "calm" / "elevated" / "active" / "critical"
+            coherence.as_str()  // "calm" / "elevated" / "active" / "critical"
         } else {
             self.state.current.as_str()
         };
@@ -585,7 +591,7 @@ impl Fixture {
 
 Room render order in the `look` / entry handler:
 1. Room name + description
-2. `for fixture in room.fixtures` → `fixture.state_line(global)` (skip if empty)
+2. `for fixture in room.fixtures` → `fixture.state_line(region_band)` (skip if empty)
 3. `for obj in room.objects` → `obj.room_look_line()`
 4. Exit list
 

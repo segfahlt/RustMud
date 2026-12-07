@@ -132,7 +132,7 @@ struct LlmContext {
 ## Open Questions
 
 - **Local vs. API**: Running ollama locally eliminates latency and cost concerns but caps quality. Use local for high-frequency low-stakes (descriptions, combat narration), API for high-stakes (dialogue, lore, quests)?
-- **Streaming**: Claude/OpenAI support streaming. MUD protocol is line-oriented. We could stream word by word with a small buffer, or buffer the full response and send at once. Streaming feels more natural for dialogue.
+- **Streaming**: decided 2026-12-06: no. Replies are buffered and sent whole, after they are checked (see `npcs.md`).
 - **Moderation**: Player input goes into prompts. Need input sanitization and a content filter on output before it hits the wire.
 - **Async integration**: LLM calls must not block the game loop. They need to be spawned as tasks with results sent back via channel. The player sees `"(thinking...)"` or a typing indicator while the call is in flight.
 - **Persistence of generated content**: Do we cache generated room descriptions to disk? Generated quest text? What's the staleness policy?
