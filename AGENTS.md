@@ -23,6 +23,13 @@ See `docs/architecture.md` for the full picture (IPC, sessions, persistence, reb
 - Monster templates come from data files or from `world/mob_gen.rs`, which generates new creature types
   when players arrive in an area; generated templates are saved in `data/save/state.json`
 
+### Core Subsystems
+- **Event core** (`events.rs`): action events with before/after hooks, bounded queue, `presence` and `Talk` listeners, and `eventlog`
+- **NPCs** (`npcs.rs`, `world/npc_template.rs`): data-driven NPCs loaded from `data/npcs/`, `talk`/`ask` interactions, and per-character `NpcHistory`
+- **Clock & evolution** (`clock.rs`, `world/evolution.rs`): persistent in-game clock and traffic-driven area evolution
+- **Creation, appearance & AI** (`creation.rs`, `appearance.rs`, `describe.rs`, `ai.rs`): multi-step character creation, personal lockers, and async background LLM calls (Anthropic/OpenAI via `key_env`, daily caps)
+- **Client protocol & auth** (`gmcp.rs`, `pager.rs`, `prefs.rs`, `login_guard.rs`): GMCP messaging, NAWS-aware output paging, player preferences, and login throttling
+
 ### Module Layout
 ```
 src/
@@ -40,8 +47,20 @@ src/
     admin.rs          builder/admin reports: ofind, mobgen, areainfo, eventlog
     test_support.rs   fixtures shared by the game tests
   persist.rs          accounts, characters, per-player state, world save; atomic writes and backups
+  login_guard.rs      login rate-limiting and failure backoff
+  creation.rs         character creation flow, professions, personal lockers
+  appearance.rs       character appearance sheets and formatting
+  describe.rs         player `describe` command and AI description proposals
+  ai.rs               async LLM provider client (Anthropic/OpenAI), config, daily caps
+  events.rs           event core, listeners (presence, talk), eventlog
+  npcs.rs             NPC state, dialogue (`talk`/`ask`), per-player NPC history
+  clock.rs            in-game clock and time formatting
+  gmcp.rs             GMCP payload builders and routing
+  pager.rs            NAWS-aware terminal output paging
+  prefs.rs            per-player preferences (`pref`)
+  names.rs            name matching and disambiguation helpers
   color.rs            {tag} colour codes → ANSI; escape_player_text() for player-typed text
-  telnet.rs           LineDecoder: strips telnet negotiation, caps line length
+  telnet.rs           LineDecoder: strips telnet negotiation, NAWS/GMCP framing, caps line length
   faction.rs          Faction enum
   bin/
     gateway.rs        durable connection manager — holds all TCP clients
@@ -68,9 +87,11 @@ src/
     zone.rs           Zone
     area.rs           Area (objects, spawns, visit counters)
     room.rs           Direction (+ FromStr), Room
-    object.rs         ObjectTemplate, ObjectInstance, categories, flags
+    object.rs         ObjectTemplate, ObjectInstance, categories, flags, 12 equip slots
+    npc_template.rs   NpcTemplate, Topic, Persona: the data/npcs file format
     mob_template.rs   MonsterTemplate, MobRegistry
     mob_gen.rs        procedural creature generation
+    evolution.rs      traffic-driven area evolution stages
     worldmap.rs       ASCII world map (wmap)
     loader.rs         load_world(), LoadError, ZoneFile/AreaFile/BuildingFile/RoomFile
   mob/
@@ -80,9 +101,11 @@ src/
 data/
   zones/              outdoor zones, one JSON file each (NNN_slug.json)
   buildings/          building interiors (room clusters)
-  world/map.txt       world map
+  objects/            shared object templates (clothing, weapons, accessories)
+  npcs/               NPC definitions, one JSON file per NPC
+  world/              world map (`map.txt`) and global configs (`ai.json`, `clock.json`, `creation.json`)
   state/              runtime: last_room_id, players/<id>.json (+ .bak)
-  accounts/, characters/, save/   runtime, gitignored
+  accounts/, characters/, save/, wiped/   runtime, gitignored
 ```
 
 ### Networking Architecture
@@ -94,8 +117,8 @@ Two separate binaries communicate over a Unix domain socket at `/tmp/rustmud.soc
 **Start order**: start `gateway` first, then `rustmud`. The game retries the Unix socket connection automatically.
 
 **IPC protocol**: newline-delimited JSON. Messages are tagged with `"type"`:
-- Gateway → Game (`GameMsg`): `connect`, `input`, `disconnect`
-- Game → Gateway (`GatewayMsg`): `output`, `broadcast`, `disconnect`, `authenticated`, `disconnect_all`, `shutdown`
+- Gateway → Game (`GameMsg`): `connect`, `input`, `disconnect`, `window_size`, `gmcp_ready`, `gmcp`
+- Game → Gateway (`GatewayMsg`): `output`, `gmcp`, `broadcast`, `disconnect`, `authenticated`, `disconnect_all`, `shutdown`
 
 **Reboot procedure**: `reboot` in game (Dev), or stop `rustmud` with Ctrl+C / SIGTERM and start it again. Players see `[Game is rebooting. Please wait...]` and are restored when the game reconnects.
 

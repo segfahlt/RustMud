@@ -23,8 +23,12 @@ The overworld uses a hex coordinate system. Each **zone** (one hex cell) contain
 ### Building interiors (room networks)
 Buildings are networks of **rooms** loaded from separate JSON files. Fixture objects in areas act as gateways — entering them moves the player into the room cluster. Rooms connect to each other and back to area fixtures via directional exits.
 
-### World continuity
-Floor objects persist across reboots. Items dropped in an area or room are saved on shutdown and restored on startup, so the world state survives restarts.
+### World continuity & live systems
+- **Persistence:** Floor objects, per-player state, generated mob templates, area evolution, and the in-game clock persist across reboots with atomic writes and backups.
+- **Character creation & appearance:** Guided creation with appearance sheets, professions, personal Earth items, personal lockers, and optional AI-assisted character descriptions (`describe`).
+- **NPCs & events:** Data-driven NPCs (`talk` / `ask`) with per-player memory, backed by an action event core (`presence` and `Talk` listeners, `eventlog`).
+- **Dynamic world:** Traffic-driven area evolution, an in-game clock (`time`), and procedural creature generation (`world/mob_gen.rs`).
+- **Client support:** Telnet NAWS window-size negotiation, output paging (`pref`), and GMCP (`Room.Info`, `Char.Items`, etc.).
 
 ## Object System
 
@@ -54,11 +58,11 @@ Objects are defined as **templates** (blueprints in JSON data files) and instant
 
 ### Flags
 
-`STACKABLE` · `NO_DROP` · `NO_SELL` · `NO_GIVE` · `NO_TRADE` · `BONDED` · `TWO_HANDED` · `LIGHT_SOURCE` · `PERISHABLE` · `RESTRICTED` · `HIDDEN` · `QUEST` · `EARTH_ORIGIN` · `CORPORATE_ISSUE` · `SETTLER_MADE` · `ALIEN_MADE` · `SALVAGED`
+`STACKABLE` · `NO_DROP` · `NO_SELL` · `NO_GIVE` · `NO_TRADE` · `BONDED` · `TWO_HANDED` · `LIGHT_SOURCE` · `PERISHABLE` · `RESTRICTED` · `HIDDEN` · `QUEST` · `PERSONAL` · `CLOSEABLE` · `EARTH_ORIGIN` · `CORPORATE_ISSUE` · `SETTLER_MADE` · `ALIEN_MADE` · `SALVAGED`
 
 ### Equipment slots
 
-`main_hand` · `off_hand` · `body` · `head` · `hands` · `feet`
+`main_hand` · `off_hand` · `head` · `neck` · `torso` (`body` accepted) · `back` · `waist` · `hands` · `ring` (either ring finger, two rings at once; `ring_right` names the right one) · `legs` · `feet`
 
 ### Item behaviours
 
@@ -70,22 +74,30 @@ Objects are defined as **templates** (blueprints in JSON data files) and instant
 ## Commands
 
 ### Movement and navigation
+`north` (`n`) · `south` (`s`) · `east` (`e`) · `west` (`w`) · `up` (`u`) · `down` (`d`) · `ne` · `nw` · `se` · `sw`
 `look` · `look <dir>` · `examine <thing>` · `go <dir>` · `enter <dir>` · `wmap`
 
 ### Items
 `get <item>` · `drop <item>` · `get <n> <item>` · `drop <n> <item>`
 `put <item> in <container>` · `get <item> from <container>` · `look in <container>`
+`open <container>` · `close <container>`
 `read <item>` · `eat <item>` · `drink <item>` · `use <item>`
 
 ### Equipment
-`wield <weapon>` · `wear <armor>` · `remove <item>` · `equipment` · `inventory`
+`wield <weapon>` · `equip <item>` (alias `wear`) · `remove <item>` (aliases `unwield`, `unequip`) · `equipment` (`eq`) · `inventory` (`i`, `inv`)
 
-### Information
+### Communication & NPCs
+`say <msg>` · `yell <msg>` (`shout`) · `whisper <player> <msg>` · `tell <player> <msg>` · `gossip <msg>` · `ooc <msg>` · `faction <msg>`
+`talk [to] <npc> [text]` · `ask <npc> [about] <topic>` · `ask <npc> self`
+
+### Information & Session
 `help` · `help <command>` · `ohelp` · `ohelp -list` · `ohelp <name>` · `ohelp -desc <text>`
+`time` · `describe` · `pref` · `quit` (`exit`)
 
 ### Admin / Builder
 `ofind <template_id>` — locate every instance of an object across floors, online players, and offline character saves
 `teleport <room_id>` · `teleport <q> <r> <area_id>`
+`mobgen` · `areainfo` · `eventlog`
 `shutdown` · `reboot` · `reboot refresh`
 
 ## Building and Running
@@ -122,10 +134,13 @@ Type `help` for available commands.
 data/
   zones/           # Outdoor hex world — committed to git
   buildings/       # Interior room clusters — committed to git
-  world/           # World map and global config
+  objects/         # Shared object templates (clothing, weapons, accessories) — committed to git
+  npcs/            # NPC definitions — committed to git
+  world/           # World map (`map.txt`) and global config (`ai.json`, `clock.json`, `creation.json`)
   state/           # Runtime — room ID sequence; players/ holds per-player save files (gitignored)
   accounts/        # Runtime — gitignored
   characters/      # Runtime — gitignored
+  wiped/           # Accounts archived by hand before a wipe (gitignored; the game never writes here)
   save/            # Runtime — gitignored (world state)
     state.json
 ```
