@@ -21,7 +21,7 @@ After creation, the arrival narrative plays and they wake in the cryo-bay.
 
 ## Step 1 — Name
 
-Standard name validation: 3–24 letters only. Globally unique across all characters.
+Standard name validation: 3–24 ASCII letters (A–Z) only, so lookalike letters from other alphabets cannot impersonate a name. Globally unique across all characters.
 
 No title, no prefix. Just a name. The world will give them a reputation in time.
 

@@ -258,6 +258,9 @@ pub fn room_items(state: &GameState, loc: PlayerLocation) -> Vec<Item> {
             Item { id: o.id.clone(), name: item_name(o, state), attrib: a }
         })
         .collect();
+    items.extend(crate::npcs::here(state, loc).map(|t| Item {
+        id: format!("npc-{}", t.id), name: colorize(&t.short, false), attrib: "m".into(),
+    }));
     let mut mobs: Vec<Item> = state.monsters.values()
         .filter(|m| !m.dead && m.core.location == loc)
         .filter_map(|m| state.world.mob_registry.get(&m.template_id).map(|t| (m, t)))

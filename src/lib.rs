@@ -10,6 +10,7 @@ pub mod describe;
 pub mod events;
 pub mod gmcp;
 pub mod names;
+pub mod npcs;
 pub mod login_guard;
 pub mod mob;
 pub mod pager;

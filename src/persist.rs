@@ -104,6 +104,9 @@ pub struct CharacterSave {
     pub locker:     Vec<ObjectInstance>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// What each NPC remembers of this character, by NPC id.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub npc_history: HashMap<String, crate::npcs::NpcHistory>,
 }
 
 // --- World save (data/save/state.json) ---
@@ -686,6 +689,9 @@ mod tests {
             preferred_page_width:  None,
             locker:     vec![make_obj("rope")],
             description: Some("A tall figure.".into()),
+            npc_history: HashMap::from([("priya".to_string(), crate::npcs::NpcHistory {
+                first_met: 100, last_met: 200, times_talked: 2, topics: vec!["gate".into()],
+            })]),
         }
     }
 
@@ -789,7 +795,7 @@ mod tests {
         let mut save = sample_player(1);
         save.inventory = vec![bag, bound("ann"), bound("bob")];
         save.locker = vec![bound("ann")];
-        save.equipment.body = Some(bound("ann"));
+        save.equipment.torso = Some(bound("ann"));
         write_player_save(&d.players, "bob", &save).unwrap();
         save.health = 12;
         write_player_save(&d.players, "bob", &save).unwrap();
@@ -803,7 +809,7 @@ mod tests {
             assert_eq!(kept.health, health, "{file}: the backup stays the previous version");
             assert_eq!(kept.inventory.len(), 2, "{file}: the bag and Bob's own bound item stay");
             assert_eq!(kept.inventory[0].contents.len(), 1, "{file}: the bag keeps its pebble");
-            assert!(kept.locker.is_empty() && kept.equipment.body.is_none(), "{file}");
+            assert!(kept.locker.is_empty() && kept.equipment.torso.is_none(), "{file}");
         }
         assert_eq!(remove_bound_from_saves(&d.players, "ann").removed, 0, "nothing left");
         fs::remove_dir_all(&d.root).unwrap();

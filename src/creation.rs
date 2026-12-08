@@ -146,14 +146,15 @@ impl CreationConfig {
                 errors.push(format!("template '{t}' is missing"));
             }
         }
-        let mut slots = Vec::new();
+        let mut worn = Equipment::default();
         for id in &self.worn_at_start {
             match registry.get(id).map(|t| t.equip_slot) {
-                None                                => errors.push(format!("worn_at_start: unknown template '{id}'")),
-                Some(None)                          => errors.push(format!("worn_at_start: '{id}' cannot be worn")),
-                Some(Some(slot)) if slots.contains(&slot) =>
-                    errors.push(format!("worn_at_start: two items for the {} slot", slot.label())),
-                Some(Some(slot))                    => slots.push(slot),
+                None             => errors.push(format!("worn_at_start: unknown template '{id}'")),
+                Some(None)       => errors.push(format!("worn_at_start: '{id}' cannot be worn")),
+                Some(Some(slot)) => match worn.free_position(slot) {
+                    Some(at) => *worn.slot_mut(at) = Some(ObjectInstance::new(id.as_str())),
+                    None     => errors.push(format!("worn_at_start: too many items for the {} slot", slot.kind())),
+                },
             }
         }
         for k in &self.every_locker {
@@ -678,7 +679,7 @@ pub fn build_locker(draft: &Draft, character_id: &str, cfg: &CreationConfig, reg
 pub fn starting_equipment(cfg: &CreationConfig, registry: &ObjectRegistry) -> Equipment {
     let mut worn = Equipment::default();
     for id in &cfg.worn_at_start {
-        if let Some(slot) = registry.get(id).and_then(|t| t.equip_slot) {
+        if let Some(slot) = registry.get(id).and_then(|t| t.equip_slot).and_then(|s| worn.free_position(s)) {
             *worn.slot_mut(slot) = Some(ObjectInstance::new(id.as_str()));
         }
     }
@@ -1014,14 +1015,14 @@ mod tests {
     fn new_characters_wake_dressed_and_every_locker_gets_the_common_items() {
         let mut reg = registry();
         let mut suit = template("suit", false);
-        suit.equip_slot = Some(crate::world::object::EquipSlot::Body);
+        suit.equip_slot = Some(crate::world::object::EquipSlot::Torso);
         reg.insert("suit".into(), suit);
         let mut cfg = config();
         cfg.worn_at_start = vec!["suit".into()];
         cfg.every_locker = vec![KitItem { template_id: "chip".into(), quantity: 2 }];
         assert!(cfg.validate(&reg).is_empty(), "{:?}", cfg.validate(&reg));
         let worn = starting_equipment(&cfg, &reg);
-        assert_eq!(worn.body.as_ref().map(|o| o.template_id.as_str()), Some("suit"));
+        assert_eq!(worn.torso.as_ref().map(|o| o.template_id.as_str()), Some("suit"));
         let mut d = at_profession("Bo");
         run(&mut d, &["2", "3 1", "skip"]);
         let locker = build_locker(&d, "bo", &cfg, &reg);
@@ -1045,10 +1046,10 @@ mod tests {
         let cfg = CreationConfig::load(Path::new("data/world/creation.json")).unwrap();
         for p in &cfg.professions {
             assert!(p.kit.iter().any(|k| world.object_registry[&k.template_id].equip_slot
-                == Some(crate::world::object::EquipSlot::Body)), "{} has no body clothing", p.id);
+                == Some(crate::world::object::EquipSlot::Torso)), "{} has no torso clothing", p.id);
         }
         let worn = starting_equipment(&cfg, &world.object_registry);
-        assert!(worn.body.is_some(), "everyone wakes in the ship suit");
+        assert!(worn.torso.is_some(), "everyone wakes in the ship suit");
     }
 
     #[test]

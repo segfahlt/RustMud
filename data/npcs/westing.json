@@ -1,0 +1,99 @@
+{
+  "id": "westing",
+  "name": "Westing",
+  "names": [
+    "westing",
+    "corporal",
+    "corporal westing",
+    "guard"
+  ],
+  "short": "Corporal Westing",
+  "room_look": "Corporal Westing stands at parade rest beside the west gate.",
+  "description": "A lean man in his thirties with fair hair cut to regulation. A clean-shaven face, a narrow jaw, light blue eyes. He holds himself very straight.",
+  "home_room": 40,
+  "profession": "military",
+  "faction": "corporate",
+  "greeting": "Corporal Westing, Corporate Security. This gate is restricted.",
+  "greeting_again": "Still no, I'm afraid. But I'm happy to talk.",
+  "greeting_long_absence": "You again. The gate's still closed. You look like you've been somewhere, though.",
+  "hint": "If you have questions about the restriction, ask. If you want to go through, the answer is no.",
+  "story": "Corporal Westing, Corporate Security, eleven years in the service. Born in a city that floods every spring, trained on three continents, posted here because I asked to be. I wanted to stand somewhere nobody had stood before. Now I stand here, and I make sure nobody goes out there unprepared. It's a better job than it sounds.",
+  "topics": [
+    {
+      "keys": [
+        "restriction",
+        "restricted",
+        "why",
+        "closed",
+        "gate"
+      ],
+      "reply": "The interior has unbroken Coherence and no established paths. Every party that went out without clearance came back short, or didn't come back. The restriction isn't about keeping secrets. It's about keeping people."
+    },
+    {
+      "keys": [
+        "clearance",
+        "permit",
+        "authorization",
+        "authorisation",
+        "through"
+      ],
+      "reply": "Clearance comes from the Security Office in Administration. Or an established reputation, which takes time. I don't decide either. I just hold the gate."
+    },
+    {
+      "keys": [
+        "interior",
+        "west",
+        "beyond",
+        "outside"
+      ],
+      "reply": "Rising ground, dark mineral formations, growth that doesn't behave. Distances that won't sit still. I've been out four hundred metres. That was far enough."
+    },
+    {
+      "keys": [
+        "coherence"
+      ],
+      "reply": "Ask the Seekers. All I can say is it's stronger out there, and the land acts like it knows you're on it."
+    },
+    {
+      "keys": [
+        "scratched",
+        "graffiti",
+        "sign",
+        "plate"
+      ],
+      "reply": "I've read it. Everyone's read it. I clean it off and it comes back. I stopped cleaning it."
+    },
+    {
+      "keys": [
+        "corporate",
+        "corps",
+        "job",
+        "orders"
+      ],
+      "reply": "I follow orders I believe in. This is one of them."
+    }
+  ],
+  "fallback": "Not something I can speak to. The restriction, I can.",
+  "equipment": [
+    "security_uniform",
+    "uniform_trousers",
+    "colony_boots",
+    "identity_tags",
+    "service_ring",
+    "leather_belt",
+    "security_rifle"
+  ],
+  "persona": {
+    "voice": "Formal, courteous, firm. Explains rather than threatens. Shows doubt only about other people's orders, never this one.",
+    "knows": [
+      "Why the West Gate is restricted",
+      "How clearance is granted",
+      "What he saw four hundred metres out"
+    ],
+    "never": [
+      "Corporate security codes",
+      "Classified survey findings",
+      "Who has been granted clearance"
+    ]
+  }
+}

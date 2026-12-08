@@ -48,7 +48,7 @@ pub enum EvolutionStage {
 
 /// Runtime player position — either in an outdoor Area or inside a Room cluster.
 /// Copy because all inner types are Copy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum PlayerLocation {
     Area { zone_q: i32, zone_r: i32, area_id: u32 },

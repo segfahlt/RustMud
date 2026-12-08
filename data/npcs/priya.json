@@ -1,0 +1,103 @@
+{
+  "id": "priya",
+  "name": "Priya",
+  "names": [
+    "priya",
+    "guard",
+    "gate guard"
+  ],
+  "short": "Gate Guard Priya",
+  "room_look": "Gate Guard Priya leans against the guard post, watching the gate.",
+  "description": "A woman in her forties with dark hair cropped short, grey just starting at the temples. Shadows sit under her eyes. She stands with her weight on one hip, and her gaze keeps returning to the gate.",
+  "home_room": 10,
+  "profession": "military",
+  "faction": "colonist",
+  "greeting": "First day? Keep to the marked paths and you'll see a second one.",
+  "greeting_again": "Still here. Good. That's how it starts.",
+  "greeting_long_absence": "Thought we'd lost you. Glad we didn't. Plenty of people stop coming back.",
+  "hint": "Ask me about the gates, work, or what's outside if you want the short version.",
+  "story": "Priya. Back on Earth I was a corrections officer, if you can believe it. Twelve years of locked doors. Signed on because the pay was triple and the brochure had beaches. The beaches are real. Nobody swims at them. I've had this gate since the second month. I like it. I see everyone who comes in, and I notice who stops coming back.",
+  "topics": [
+    {
+      "keys": [
+        "gate",
+        "gates"
+      ],
+      "reply": "Four gates. This one stays staffed day and night, it's the one the shuttles use. North is where the work is. East closes at dark. West is Corporate's, and they don't let people through."
+    },
+    {
+      "keys": [
+        "work",
+        "job",
+        "jobs",
+        "money"
+      ],
+      "reply": "Runner Kade at the North Gate hires people for resource runs. Pay's fair. The risk is real. Tell him I sent you."
+    },
+    {
+      "keys": [
+        "outside",
+        "safe",
+        "danger",
+        "paths"
+      ],
+      "reply": "About a kilometre and a half out, north and east, the ground's been walked enough that it stays quiet. Past that you're on your own. Stay on the beaten paths."
+    },
+    {
+      "keys": [
+        "eye"
+      ],
+      "reply": "You'll stop looking at it after a while. Most people do. Then one day you notice you always know where it is."
+    },
+    {
+      "keys": [
+        "maren",
+        "old maren"
+      ],
+      "reply": "Maren sits in the intake lobby, just north of here. Talk to her before you talk to anyone in a Corporate uniform."
+    },
+    {
+      "keys": [
+        "corporate",
+        "corps"
+      ],
+      "reply": "They built the wall and they run the shuttles. Be polite. Read anything before you sign it."
+    },
+    {
+      "keys": [
+        "firstfall",
+        "port meridian",
+        "name"
+      ],
+      "reply": "Corporate calls it Port Meridian. Nobody else does. Ask someone who's been here a year why it's called Firstfall."
+    }
+  ],
+  "fallback": "Can't help you with that. Gates, work, the ground outside, those I know.",
+  "equipment": [
+    "security_jacket",
+    "cargo_trousers",
+    "colony_boots",
+    "fingerless_mitts",
+    "identity_tags",
+    {
+      "id": "hip_holster",
+      "contents": [
+        "service_pistol"
+      ]
+    }
+  ],
+  "persona": {
+    "voice": "Practical, tired, decent. Short sentences. Dry humour. Never cruel to new arrivals.",
+    "knows": [
+      "The four gates and who staffs them",
+      "Which paths outside are safe",
+      "Who in Firstfall hires",
+      "Which settlers can be trusted"
+    ],
+    "never": [
+      "Corporate security codes",
+      "What lies past the West Gate",
+      "Anything she only half knows, stated as fact"
+    ]
+  }
+}

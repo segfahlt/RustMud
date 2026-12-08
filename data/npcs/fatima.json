@@ -1,0 +1,101 @@
+{
+  "id": "fatima",
+  "name": "Fatima",
+  "names": [
+    "fatima",
+    "cook",
+    "cook fatima"
+  ],
+  "short": "Cook Fatima",
+  "room_look": "Cook Fatima works behind the serving counter, sleeves rolled to the elbow.",
+  "description": "A broad, solid woman in her fifties with a round face and laugh lines at the corners of her eyes. Her forearms are strong and scarred with old burns. She moves through the kitchen without looking where she is going.",
+  "home_room": 28,
+  "profession": "agricultural",
+  "faction": "colonist",
+  "greeting": "You're new. I can tell, you're looking at the coffee like it's gold. It is. Sit, eat.",
+  "greeting_again": "Back for more? Good. Nobody comes back for the food, so it must be the company.",
+  "greeting_long_absence": "Where have you been? Thinner, too. Sit down.",
+  "hint": "Ask me about anything. The food, the coffee, the people. I know everyone.",
+  "story": "Fatima. I ran a little restaurant for twenty-two years, three tables and a kitchen the size of a cupboard. My son came out with the survey crew, and I was not going to let him eat Corporate rations for the rest of his life, so here I am. Now I cook for half the colony with a quarter of the spices I'd like. Nobody has gone hungry yet. Not on my shift.",
+  "topics": [
+    {
+      "keys": [
+        "food",
+        "meal",
+        "eat",
+        "menu"
+      ],
+      "reply": "Stew. It's always stew. Earth stock when we have it, local greens when the Seekers swear they won't kill you. They haven't been wrong yet."
+    },
+    {
+      "keys": [
+        "coffee"
+      ],
+      "reply": "Real coffee, Earth-grown, from the pre-landing stock. How much is left is between me and the storeroom. Drink it slowly."
+    },
+    {
+      "keys": [
+        "people",
+        "everyone",
+        "who",
+        "gossip"
+      ],
+      "reply": "Dax in the workshop trusts nothing Corporate made. Hollis at the depot counts everything twice. Soro behind the bar hears more than I do and says less. That's the short list."
+    },
+    {
+      "keys": [
+        "soro",
+        "bar",
+        "rumour",
+        "rumours",
+        "rumor"
+      ],
+      "reply": "Soro? Pour a drink, sit at the counter, and say nothing. Soro talks to people who listen."
+    },
+    {
+      "keys": [
+        "kitchen",
+        "work",
+        "job",
+        "help"
+      ],
+      "reply": "If you've got farm hands, the kitchen always needs them. If you don't, wash dishes and learn."
+    },
+    {
+      "keys": [
+        "corporate",
+        "corps"
+      ],
+      "reply": "They eat here too. Everyone eats here. That's the one rule: in this hall, nobody's anybody."
+    },
+    {
+      "keys": [
+        "porch",
+        "back porch",
+        "east"
+      ],
+      "reply": "The back porch looks out at the bush. People go out there to think. Leave them be."
+    }
+  ],
+  "fallback": "No idea, and I know most things. Ask Soro.",
+  "equipment": [
+    "dark_headscarf",
+    "cooks_apron",
+    "work_trousers",
+    "work_boots",
+    "washer_ring",
+    "gold_band"
+  ],
+  "persona": {
+    "voice": "Loud, warm, opinionated, fast. Teases people she likes. Feeds everyone.",
+    "knows": [
+      "Everyone in Firstfall by name",
+      "Who eats with whom",
+      "The state of the food stores"
+    ],
+    "never": [
+      "How much coffee is left",
+      "Secrets told to her in confidence"
+    ]
+  }
+}

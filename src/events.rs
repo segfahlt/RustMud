@@ -22,13 +22,32 @@ pub enum EventKind {
     Leave,
     Login,
     Logout,
+    /// A player speaks to an NPC; `text` is empty for a greeting.
+    Talk,
 }
 
 impl EventKind {
     /// Whether a listener may refuse this kind before it happens.
     pub fn can_refuse(self) -> bool {
-        matches!(self, EventKind::Leave)
+        matches!(self, EventKind::Leave | EventKind::Talk)
     }
+}
+
+/// The thing an event acts on.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Target {
+    /// By template id.
+    Npc(String),
+}
+
+/// What a listener hears: everything of its kinds, or only what happens to
+/// one thing or in one place. Attached listeners are offered an event before
+/// listeners that hear everything, so the one acted on answers first.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Attach {
+    Everywhere,
+    Target(Target),
+    Place(PlayerLocation),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,15 +70,27 @@ pub enum Route {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Event {
-    pub kind:  EventKind,
-    pub actor: Option<Actor>,
-    pub place: PlayerLocation,
-    pub route: Route,
+    pub kind:   EventKind,
+    pub actor:  Option<Actor>,
+    pub place:  PlayerLocation,
+    pub route:  Route,
+    pub target: Option<Target>,
+    pub text:   String,
 }
 
 impl Event {
     pub fn new(kind: EventKind, actor: Option<Actor>, place: PlayerLocation) -> Self {
-        Event { kind, actor, place, route: Route::Unseen }
+        Event { kind, actor, place, route: Route::Unseen, target: None, text: String::new() }
+    }
+
+    pub fn on(mut self, target: Target) -> Self {
+        self.target = Some(target);
+        self
+    }
+
+    pub fn saying(mut self, text: impl Into<String>) -> Self {
+        self.text = text.into();
+        self
     }
 
     pub fn player(kind: EventKind, client_id: u32, place: PlayerLocation) -> Self {
@@ -91,6 +122,10 @@ pub enum Audience {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Message { to: Audience, text: String },
+    /// An NPC speaks aloud to everyone in a place.
+    NpcSay { npc: String, place: PlayerLocation, text: String },
+    /// An NPC remembers talking with a player, and the topic if one matched.
+    Remember { player: u32, npc: String, topic: Option<String> },
     Raise(Event),
 }
 
@@ -105,12 +140,21 @@ impl Actions {
     pub fn raise(&mut self, ev: Event) {
         self.0.push(Action::Raise(ev));
     }
+
+    pub fn npc_say(&mut self, npc: &str, place: PlayerLocation, text: impl Into<String>) {
+        self.0.push(Action::NpcSay { npc: npc.to_string(), place, text: text.into() });
+    }
+
+    pub fn remember(&mut self, player: u32, npc: &str, topic: Option<String>) {
+        self.0.push(Action::Remember { player, npc: npc.to_string(), topic });
+    }
 }
 
 pub trait Listener {
     fn name(&self) -> &'static str;
     /// The kinds this listener hears; it is offered nothing else.
     fn kinds(&self) -> &'static [EventKind];
+    fn attached(&self) -> Attach { Attach::Everywhere }
     /// Lower runs first; equal priorities run in the order registered.
     fn priority(&self) -> i32 { 0 }
     fn before(&self, _ev: &Event, _state: &GameState) -> Verdict { Verdict::Allow }
@@ -136,11 +180,12 @@ pub struct LogEntry {
     pub outcome:   Outcome,
 }
 
-/// The registered listeners, indexed by kind, and the recent-event log.
+/// The registered listeners, indexed by kind and by what they are attached
+/// to, so an event only visits listeners that could care; and the log.
 #[derive(Default)]
 pub struct Events {
     listeners: Vec<Box<dyn Listener>>,
-    by_kind:   HashMap<EventKind, Vec<usize>>,
+    by_kind:   HashMap<(EventKind, Attach), Vec<usize>>,
     pub log:   VecDeque<LogEntry>,
 }
 
@@ -153,8 +198,9 @@ impl Events {
 
     pub fn register(&mut self, listener: Box<dyn Listener>) {
         let idx = self.listeners.len();
+        let attach = listener.attached();
         for &kind in listener.kinds() {
-            let list = self.by_kind.entry(kind).or_default();
+            let list = self.by_kind.entry((kind, attach.clone())).or_default();
             list.push(idx);
             let listeners = &self.listeners;
             let priority = |i: usize| if i == idx { listener.priority() } else { listeners[i].priority() };
@@ -164,8 +210,16 @@ impl Events {
         self.listeners.push(listener);
     }
 
-    fn for_kind(&self, kind: EventKind) -> &[usize] {
-        self.by_kind.get(&kind).map_or(&[], Vec::as_slice)
+    /// The listeners offered `ev`, in order: those attached to its target,
+    /// then to its place, then those that hear everywhere.
+    fn offered(&self, ev: &Event) -> Vec<usize> {
+        let mut keys = Vec::with_capacity(3);
+        if let Some(t) = &ev.target {
+            keys.push((ev.kind, Attach::Target(t.clone())));
+        }
+        keys.push((ev.kind, Attach::Place(ev.place)));
+        keys.push((ev.kind, Attach::Everywhere));
+        keys.iter().flat_map(|k| self.by_kind.get(k).into_iter().flatten().copied()).collect()
     }
 
     fn record(&mut self, game_time: u64, event: &Event, actor: &str, outcome: Outcome) {
@@ -213,7 +267,7 @@ pub fn allow(state: &mut GameState, ev: &Event) -> Result<(), String> {
     let who = actor_name(state, ev);
     let mut problems = Vec::new();
     let mut refusal = None;
-    for &i in state.events.for_kind(ev.kind) {
+    for i in state.events.offered(ev) {
         let listener = &state.events.listeners[i];
         let name = listener.name();
         let (verdict, problem) = guarded(ev, name, || listener.before(ev, state));
@@ -251,7 +305,7 @@ pub fn happened(state: &mut GameState, events: impl IntoIterator<Item = Event>) 
         handled += 1;
         let mut problems = Vec::new();
         let mut actions = Vec::new();
-        for &i in state.events.for_kind(ev.kind) {
+        for i in state.events.offered(&ev) {
             let listener = &state.events.listeners[i];
             let mut act = Actions::default();
             let (done, problem) = guarded(&ev, listener.name(), || listener.after(&ev, state, &mut act));
@@ -266,8 +320,10 @@ pub fn happened(state: &mut GameState, events: impl IntoIterator<Item = Event>) 
         state.events.record(now, &ev, &who, Outcome::Done);
         for action in actions {
             match action {
-                Action::Message { to, text } => deliver(state, to, text),
-                Action::Raise(next) => queue.push_back(next),
+                Action::Message { to, text }            => deliver(state, to, text),
+                Action::NpcSay { npc, place, text }     => crate::npcs::say(state, &npc, place, &text),
+                Action::Remember { player, npc, topic } => crate::npcs::remember(state, player, &npc, topic, now),
+                Action::Raise(next)                     => queue.push_back(next),
             }
         }
     }
@@ -324,6 +380,7 @@ impl Listener for Presence {
             (EventKind::Leave, Route::Unseen)                 => format!("{name} is gone."),
             (EventKind::Login, _)                             => format!("{name} arrives."),
             (EventKind::Logout, _)                            => format!("{name} leaves."),
+            (EventKind::Talk, _)                              => return,
         };
         act.message(Audience::Place { place: ev.place, except: Some(id) }, format!("{line}\n"));
     }
@@ -370,7 +427,11 @@ pub fn log_report(state: &GameState, count: usize) -> String {
             Outcome::ListenerFailed(name)      => format!("{{R}}listener {name} failed{{/}}"),
             Outcome::ListenerSlow { name, ms } => format!("{{Y}}listener {name} slow ({ms} ms){{/}}"),
         };
-        out.push_str(&format!("  {}  {:?}{route}  {who}  {}  {outcome}\n",
+        let to = match &e.event.target {
+            Some(Target::Npc(id)) => format!(" to {id}"),
+            None                  => String::new(),
+        };
+        out.push_str(&format!("  {}  {:?}{route}{to}  {who}  {}  {outcome}\n",
             crate::clock::format_game_time(e.game_time), e.event.kind, place_label(e.event.place)));
     }
     out

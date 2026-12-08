@@ -602,7 +602,7 @@ async fn on_username(
     if !is_valid_username(&input) {
         send(writer, GatewayMsg::Output {
             client_id,
-            text: "Username must be 3–24 letters or numbers. Try again: ".to_string(),
+            text: "Username must be 3–24 letters (A–Z) or numbers. Try again: ".to_string(),
         }).await;
         return Some(SessionState::NeedUsername);
     }
@@ -848,7 +848,7 @@ async fn on_char_select(
     if lower == "n" {
         send(writer, GatewayMsg::Output {
             client_id,
-            text: "Character name (letters only, 3–24 chars): ".to_string(),
+            text: "Character name (letters A–Z only, 3–24 chars): ".to_string(),
         }).await;
         return Some(SessionState::NeedCharName { account_id, draft: None });
     }
@@ -1020,7 +1020,7 @@ async fn on_char_name(
     if !is_valid_char_name(&input) {
         send(writer, GatewayMsg::Output {
             client_id,
-            text: "Name must be 3–24 letters only. Try again: ".to_string(),
+            text: "Name must be 3–24 letters (A–Z) only. Try again: ".to_string(),
         }).await;
         return Some(SessionState::NeedCharName { account_id, draft });
     }
@@ -1425,21 +1425,41 @@ fn location_display_name(loc: PlayerLocation, world: &World) -> String {
 // ofind
 // ---------------------------------------------------------------------------
 
+/// One entry per copy of `id` in `objects`, at any depth: " x3" for a
+/// stack, " (in bag)" naming the container that holds it.
 fn count_in_objects(objects: &[rustmud::world::ObjectInstance], id: &str) -> Vec<String> {
-    let mut hits = Vec::new();
-    for obj in objects {
-        if obj.template_id == id {
-            let qty = if obj.quantity > 1 { format!(" x{}", obj.quantity) } else { String::new() };
-            hits.push(qty);
+    fn walk(objects: &[rustmud::world::ObjectInstance], id: &str, inside: Option<&str>, hits: &mut Vec<String>) {
+        for obj in objects {
+            if obj.template_id == id {
+                let qty = if obj.quantity > 1 { format!(" x{}", obj.quantity) } else { String::new() };
+                hits.push(match inside {
+                    Some(c) => format!("{qty} (in {c})"),
+                    None    => qty,
+                });
+            }
+            walk(&obj.contents, id, Some(&obj.template_id), hits);
         }
-        for nested in &obj.contents {
-            if nested.template_id == id {
-                let qty = if nested.quantity > 1 { format!(" x{}", nested.quantity) } else { String::new() };
-                hits.push(format!("{} (in {})", qty, nested.template_id));
+    }
+    let mut hits = Vec::new();
+    walk(objects, id, None, &mut hits);
+    hits
+}
+
+/// What one character holds of `id`: carried, in their locker, and worn.
+fn holder_lines(name: &str, inventory: &[rustmud::world::ObjectInstance], locker: &[rustmud::world::ObjectInstance],
+                equipment: &rustmud::mob::Equipment, id: &str) -> Vec<String> {
+    let mut lines: Vec<String> = count_in_objects(inventory, id).into_iter()
+        .map(|h| format!("    {:<16} inventory{}", name, h))
+        .collect();
+    lines.extend(count_in_objects(locker, id).into_iter().map(|h| format!("    {:<16} locker{}", name, h)));
+    for slot in rustmud::world::object::EquipSlot::all() {
+        if let Some(obj) = equipment.slot(slot) {
+            for h in count_in_objects(std::slice::from_ref(obj), id) {
+                lines.push(format!("    {:<16} equipment [{}]{}", name, slot.label(), h));
             }
         }
     }
-    hits
+    lines
 }
 
 fn cmd_ofind(id: &str, state: &GameState) -> String {
@@ -1484,17 +1504,7 @@ fn cmd_ofind(id: &str, state: &GameState) -> String {
     let mut online_lines: Vec<String> = Vec::new();
     for player in state.players.values() {
         let name = capitalize(&player.character_id);
-        let inv_hits = count_in_objects(&player.inventory, id);
-        for h in inv_hits {
-            online_lines.push(format!("    {:<16} inventory{}", name, h));
-        }
-        for slot in rustmud::world::object::EquipSlot::all() {
-            if let Some(obj) = player.equipment.slot(slot) {
-                if obj.template_id == id {
-                    online_lines.push(format!("    {:<16} equipment [{}]", name, slot.label()));
-                }
-            }
-        }
+        online_lines.extend(holder_lines(&name, &player.inventory, &player.locker, &player.equipment, id));
     }
     online_lines.sort();
     if !online_lines.is_empty() {
@@ -1515,17 +1525,7 @@ fn cmd_ofind(id: &str, state: &GameState) -> String {
     for (char_id, cs) in &player_saves {
         if online_ids.contains(char_id.as_str()) { continue; }
         let name = capitalize(char_id);
-        let inv_hits = count_in_objects(&cs.inventory, id);
-        for h in inv_hits {
-            offline_lines.push(format!("    {:<16} inventory{}", name, h));
-        }
-        for slot in rustmud::world::object::EquipSlot::all() {
-            if let Some(obj) = cs.equipment.slot(slot) {
-                if obj.template_id == id {
-                    offline_lines.push(format!("    {:<16} equipment [{}]", name, slot.label()));
-                }
-            }
-        }
+        offline_lines.extend(holder_lines(&name, &cs.inventory, &cs.locker, &cs.equipment, id));
     }
     offline_lines.sort();
     if !offline_lines.is_empty() {
@@ -1534,7 +1534,21 @@ fn cmd_ofind(id: &str, state: &GameState) -> String {
         out.push('\n');
     }
 
-    let total: usize = floor_lines.len() + online_lines.len() + offline_lines.len();
+    // --- NPCs ---
+    let empty: [rustmud::world::ObjectInstance; 0] = [];
+    let mut npc_lines: Vec<String> = Vec::new();
+    for npc in &state.npcs {
+        let name = state.world.npc_templates.get(&npc.id).map_or(npc.id.clone(), |t| t.name.clone());
+        npc_lines.extend(holder_lines(&name, &empty, &empty, &npc.equipment, id));
+    }
+    npc_lines.sort();
+    if !npc_lines.is_empty() {
+        out.push_str("  NPCs\n");
+        for l in &npc_lines { out.push_str(l); out.push('\n'); }
+        out.push('\n');
+    }
+
+    let total: usize = floor_lines.len() + online_lines.len() + offline_lines.len() + npc_lines.len();
     if total == 0 {
         out.push_str("  No instances found.\n");
     } else {
@@ -1703,14 +1717,14 @@ fn quits_before_playing(current: &SessionState, input: &str, cfg: &CreationConfi
     input.trim().eq_ignore_ascii_case("quit") && !writing && !matches!(current, SessionState::Playing { .. })
 }
 
+// ASCII only: a Cyrillic "А" looks exactly like a Latin "A", so any Unicode
+// letter would let one player pass as another under a different save file.
 fn is_valid_username(s: &str) -> bool {
-    let len = s.len();
-    len >= 3 && len <= 24 && s.chars().all(|c| c.is_alphanumeric()) && !s.eq_ignore_ascii_case("quit")
+    (3..=24).contains(&s.len()) && s.chars().all(|c| c.is_ascii_alphanumeric()) && !s.eq_ignore_ascii_case("quit")
 }
 
 fn is_valid_char_name(s: &str) -> bool {
-    let len = s.len();
-    len >= 3 && len <= 24 && s.chars().all(|c| c.is_alphabetic()) && !s.eq_ignore_ascii_case("quit")
+    (3..=24).contains(&s.len()) && s.chars().all(|c| c.is_ascii_alphabetic()) && !s.eq_ignore_ascii_case("quit")
 }
 
 /// The draft a name applies to: a new one, or the kept draft of a player
@@ -1796,6 +1810,27 @@ mod tests {
     use super::*;
     use rustmud::creation::Step;
 
+    #[test]
+    fn ofind_looks_inside_worn_containers() {
+        let mut state = GameState::new(World::new());
+        state.add_player(1, "zzofindtest", "Zzofindtest", PlayerLocation::room(1));
+        let mut pack = rustmud::world::ObjectInstance::new("pack");
+        pack.contents.push(rustmud::world::ObjectInstance::new("pistol"));
+        state.players.get_mut(&1).unwrap().equipment.back = Some(pack);
+        let out = cmd_ofind("pistol", &state);
+        assert!(out.contains("Zzofindtest      equipment [back] (in pack)"), "{out}");
+        assert!(cmd_ofind("pack", &state).contains("Zzofindtest      equipment [back]\n"));
+        let mut bag = rustmud::world::ObjectInstance::new("bag");
+        bag.contents.push(rustmud::world::ObjectInstance::new("pistol"));
+        state.players.get_mut(&1).unwrap().locker.push(bag);
+        let out = cmd_ofind("pistol", &state);
+        assert!(out.contains("Zzofindtest      locker (in bag)"), "lockers, at any depth: {out}");
+        let mut npc_gear = rustmud::mob::Equipment::default();
+        npc_gear.waist = Some(rustmud::world::ObjectInstance::new("pistol"));
+        state.npcs.push(rustmud::npcs::NpcInstance { id: "priya".into(), location: PlayerLocation::room(10), equipment: npc_gear });
+        assert!(cmd_ofind("pistol", &state).contains("  NPCs\n    priya            equipment [waist]"), "NPC gear");
+    }
+
     #[tokio::test]
     async fn the_ai_runner_sends_every_queued_request_back_as_a_reply() {
         let runner = AiRunner::new(AiConfig::default());
@@ -1862,6 +1897,14 @@ mod tests {
     fn quit_is_not_a_name() {
         assert!(!is_valid_username("Quit") && !is_valid_char_name("QUIT"));
         assert!(is_valid_username("quitter") && is_valid_char_name("Quinn"));
+    }
+
+    #[test]
+    fn names_are_ascii_so_lookalikes_cannot_pass() {
+        assert!(is_valid_char_name("Ash") && is_valid_username("ash42"));
+        assert!(!is_valid_char_name("\u{0410}sh"), "Cyrillic A");
+        assert!(!is_valid_username("\u{0430}sh42"), "Cyrillic a");
+        assert!(!is_valid_char_name("Zoë") && !is_valid_username("café99"));
     }
 
     #[test]

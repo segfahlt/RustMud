@@ -14,6 +14,7 @@ pub struct MonsterInstance {
     pub dead:          bool,
     /// Ticks remaining until respawn. 0 when alive or respawn disabled.
     pub respawn_ticks: u32,
+    pub equipment:     crate::mob::player::Equipment,
 }
 
 impl MonsterInstance {
@@ -27,7 +28,15 @@ impl MonsterInstance {
             spawn_point:   location,
             dead:          false,
             respawn_ticks: 0,
+            equipment:     Default::default(),
         }
+    }
+
+    /// Puts on what its template wears; anything that cannot be worn was
+    /// already reported when the world was checked.
+    pub fn dressed(mut self, template: &MonsterTemplate, registry: &crate::world::ObjectRegistry) -> Self {
+        self.equipment = crate::mob::player::Equipment::outfit(&template.equipment, registry).0;
+        self
     }
 }
 
@@ -72,6 +81,7 @@ mod tests {
             chance_of_loot: 50, loot_table: vec![],
             food_chain_tier: crate::world::FoodChainTier::Grazer,
             generated: false,
+            equipment: Vec::new(),
         }
     }
 

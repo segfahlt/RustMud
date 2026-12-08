@@ -91,6 +91,9 @@ Two separate binaries communicate over a Unix domain socket at `/tmp/rustmud.soc
 - Zone format: `{ q, r, name, description, biome_origin?, coherence?, radius_steps?, areas: [...], object_templates?, mob_templates? }`
 - Area format: `{ id, name, description, exits?: { "north": { zone: { q, r }, area_id } }, fixtures?, objects?, mobs? }`
 - Building files live in `data/buildings/`: `{ id, name, breadcrumb_zone, breadcrumb_building, rooms: [...], object_templates?, mob_templates? }`
+- Object files live in `data/objects/`: `{ object_templates: [...] }`, for gear that belongs to no one place (clothing, jewellery, packs, weapons)
+- NPC files live in `data/npcs/`, one per NPC (see `design/npcs.md`)
+- Equip slots: `off_hand`, `head`, `neck`, `torso` (`body` still accepted), `back`, `waist`, `hands`, `ring` (two ring fingers), `legs`, `feet`; weapons go in the main hand
 - Room exits: `{ "type": "room", "room_id": N }` or `{ "type": "fixture", "zone": { q, r }, "area_id": N, "fixture_id": "..." }`
 - Direction keys are lowercase: `"north"`, `"northeast"`, …, `"up"`, `"down"`
 

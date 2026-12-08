@@ -137,6 +137,9 @@ pub struct MonsterTemplate {
     /// True if this template was procedurally generated at runtime.
     #[serde(default)]
     pub generated: bool,
+    /// Object ids it wears and wields, put on when it spawns.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub equipment: Vec<crate::mob::player::Gear>,
 }
 
 fn default_detection_range() -> u8 { 1 }

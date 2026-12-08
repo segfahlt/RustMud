@@ -41,6 +41,8 @@ pub struct CommandDef {
     pub category:       Category,
     pub usage:          &'static str,
     pub description:    &'static str,
+    /// The longer explanation `help <command>` gives after the description.
+    pub details:        &'static str,
     pub parse:          fn(&str) -> Result<Command, ParseError>,
 }
 
@@ -109,6 +111,12 @@ impl Registry {
                 category: Category::Info,
                 usage: "look [direction | at <thing>]",
                 description: "Look around, peek in a direction, or glance at something.",
+                details: "On its own, shows where you are: the place, the people and creatures\n\
+                        here, what lies about and the ways out. With a direction, shows what is\n\
+                        that way. With 'at', a quick glance at a thing or a person. 'look in'\n\
+                        shows what a container holds.\n\
+                        Examples: look, look north, look at priya, look in locker\n\
+                        See also: examine",
                 parse: parse_look,
             },
             CommandDef {
@@ -116,19 +124,28 @@ impl Registry {
                 category: Category::Items,
                 usage: "examine <thing>",
                 description: "Look closely: what it's made of, condition, contents.",
+                details: "A close look at something here, something you carry or wear, a person\n\
+                        or a creature. Things show what they are made of, their size, weight and\n\
+                        condition, and what is inside them if you carry or wear them. People and\n\
+                        creatures show what they wear and hold; creatures also show how hurt they\n\
+                        are.\n\
+                        Examples: examine vest, examine priya, examine locker\n\
+                        See also: look",
                 parse: parse_examine,
             },
             CommandDef {
                 name: "get", priority: 15, aliases: &["take"], full_word_only: false,
                 category: Category::Items,
-                usage: "get <thing>                        pick up something here\n          \
+                usage: "get <thing>\n          \
                         get <thing|all|number> [from] <container>\n          \
-                        get <container>.<all|*|number|word>\n  \
-                        A number is the one 'look in' shows. With the dot, a word takes every item\n  \
-                        whose name contains it.\n  \
-                        Examples: get knife, get all from locker, get rifle locker, get locker.3,\n            \
-                        get locker.personal",
+                        get <container>.<all|*|number|word>",
                 description: "Pick up an object, or take things out of a container.",
+                details: "Picks up something here, or takes things out of a container you carry,\n\
+                        wear or own. With a container, a number is the one 'look in' shows, and\n\
+                        'all' takes everything. With the dot, a word takes every item whose name\n\
+                        contains it. For a stack, 'get 3 scrap' takes three.\n\
+                        Examples: get knife, get all from locker, get locker.3, get locker.personal\n\
+                        See also: drop, put, look in",
                 parse: parse_get,
             },
             CommandDef {
@@ -136,6 +153,10 @@ impl Registry {
                 category: Category::Items,
                 usage: "drop <thing>",
                 description: "Drop something from your inventory.",
+                details: "Puts something you carry down here. For a stack, a number drops only\n\
+                        that many. Some things cannot be dropped, such as items bound to you.\n\
+                        Examples: drop knife, drop 3 scrap\n\
+                        See also: get",
                 parse: parse_drop,
             },
             CommandDef {
@@ -143,6 +164,9 @@ impl Registry {
                 category: Category::Items,
                 usage: "read <thing>",
                 description: "Read a note, book, or data item.",
+                details: "Reads writing on something you carry or something here: notes, books,\n\
+                        data chips, signs.\n\
+                        Examples: read note, read sign",
                 parse: parse_read,
             },
             CommandDef {
@@ -150,6 +174,10 @@ impl Registry {
                 category: Category::Items,
                 usage: "eat <food>",
                 description: "Eat a food item.",
+                details: "Eats food you carry, one at a time from a stack. Some food restores\n\
+                        health. Eat, drink and use all work on anything consumable.\n\
+                        Example: eat ration\n\
+                        See also: drink, use",
                 parse: parse_eat,
             },
             CommandDef {
@@ -157,6 +185,10 @@ impl Registry {
                 category: Category::Items,
                 usage: "drink <liquid>",
                 description: "Drink something.",
+                details: "Drinks something you carry. Some drinks restore health. Eat, drink and\n\
+                        use all work on anything consumable.\n\
+                        Example: drink water\n\
+                        See also: eat, use",
                 parse: parse_drink,
             },
             CommandDef {
@@ -164,6 +196,10 @@ impl Registry {
                 category: Category::Items,
                 usage: "use <item>",
                 description: "Use a consumable item.",
+                details: "Uses up a consumable you carry, such as a stimpak or a medical kit. Some\n\
+                        restore health. Eat, drink and use all work on anything consumable.\n\
+                        Example: use stimpak\n\
+                        See also: eat, drink",
                 parse: parse_use_item,
             },
             CommandDef {
@@ -171,6 +207,11 @@ impl Registry {
                 category: Category::Items,
                 usage: "put <item> in <container>",
                 description: "Put an item into a container.",
+                details: "Puts something you carry into a container you carry, wear or own, such\n\
+                        as your locker or a backpack on your back. The container must be open and\n\
+                        have room. Stacks join the same kind already inside.\n\
+                        Examples: put knife in bag, put ration in locker\n\
+                        See also: get, look in, open",
                 parse: parse_put_in,
             },
             CommandDef {
@@ -178,6 +219,11 @@ impl Registry {
                 category: Category::Items,
                 usage: "open <container>",
                 description: "Open a container, such as your locker.",
+                details: "Opens a container with a lid and shows what is inside. Your personal\n\
+                        locker opens to your transit ID. A container without a lid is always\n\
+                        open; opening it just shows what it holds.\n\
+                        Examples: open locker, open pack\n\
+                        See also: close, look in",
                 parse: |rest| target(rest, "Open what?", Command::Open),
             },
             CommandDef {
@@ -185,6 +231,10 @@ impl Registry {
                 category: Category::Items,
                 usage: "close <container>",
                 description: "Close a container that has a lid.",
+                details: "Closes a container with a lid. Nothing can be put in or taken out of a\n\
+                        closed container, and what is inside cannot be seen.\n\
+                        Example: close locker\n\
+                        See also: open",
                 parse: |rest| target(rest, "Close what?", Command::Close),
             },
             CommandDef {
@@ -192,6 +242,8 @@ impl Registry {
                 category: Category::Items,
                 usage: "get <item> from <container>",
                 description: "Take an item from a container.",
+                details: "The same as 'get <item> from <container>'; see 'help get'.\n\
+                        See also: get",
                 parse: parse_get_from,
             },
             CommandDef {
@@ -199,20 +251,35 @@ impl Registry {
                 category: Category::Items,
                 usage: "wield <weapon>",
                 description: "Wield a weapon in your main hand.",
+                details: "Takes a weapon you carry into your main hand. A two-handed weapon also\n\
+                        needs your off hand free. 'equip' does the same for a weapon.\n\
+                        Example: wield machete\n\
+                        See also: equip, remove",
                 parse: parse_wield,
             },
             CommandDef {
-                name: "wear", priority: 15, aliases: &[], full_word_only: false,
+                name: "equip", priority: 15, aliases: &["wear"], full_word_only: false,
                 category: Category::Items,
-                usage: "wear <armor>",
-                description: "Put on a piece of armor.",
-                parse: parse_wear,
+                usage: "equip <item>",
+                description: "Put on clothing, jewellery or a pack, or wield a weapon.",
+                details: "Puts on something you carry: clothing on your head, neck, torso, back,\n\
+                        waist, hands, legs or feet; a ring on either ring finger; a shield or a\n\
+                        lantern in your off hand. A weapon is wielded instead. Each place holds\n\
+                        one thing, so take off what is there first. A worn pack or pouch can\n\
+                        still be used with put and get.\n\
+                        Examples: equip boots, wear ring, equip backpack, equip pistol\n\
+                        See also: remove, equipment, wield",
+                parse: parse_equip,
             },
             CommandDef {
                 name: "remove", priority: 16, aliases: &["unwield", "unequip"], full_word_only: false,
                 category: Category::Items,
                 usage: "remove <item>",
                 description: "Remove a worn or wielded item.",
+                details: "Takes off something you wear, or lowers a weapon you wield, and puts it\n\
+                        back in your inventory.\n\
+                        Examples: remove boots, unwield rifle\n\
+                        See also: equip, equipment",
                 parse: parse_remove,
             },
             CommandDef {
@@ -220,6 +287,9 @@ impl Registry {
                 category: Category::Items,
                 usage: "equipment",
                 description: "Show what you have equipped.",
+                details: "Lists every place something can be worn or held, and what is there now,\n\
+                        with its condition.\n\
+                        See also: equip, remove, inventory",
                 parse: |_| Ok(Command::Equipment),
             },
             CommandDef {
@@ -227,6 +297,9 @@ impl Registry {
                 category: Category::Items,
                 usage: "inventory",
                 description: "List what you are carrying.",
+                details: "Lists what you carry, with each item's condition. Stacks show how many.\n\
+                        Worn things are listed by 'equipment' instead.\n\
+                        See also: equipment",
                 parse: |_| Ok(Command::Inventory),
             },
             CommandDef {
@@ -234,13 +307,46 @@ impl Registry {
                 category: Category::Info,
                 usage: "wmap",
                 description: "Display the world geological survey map.",
+                details: "Shows the survey map of the world, with a key to the terrain.\n\
+                        See also: look",
                 parse: |_| Ok(Command::WorldMap),
+            },
+            CommandDef {
+                name: "talk", priority: 20, aliases: &[], full_word_only: false,
+                category: Category::Communication,
+                usage: "talk [to] <person> [what you say]",
+                description: "Speak to someone, or greet them.",
+                details: "On its own, greets the person, and they greet you back. Anything you add\n\
+                        is said to them, and they answer the words they know about, the same as\n\
+                        ask. Everyone in the room hears both sides.\n\
+                        Examples: talk priya, talk to fatima what's for dinner?\n\
+                        See also: ask",
+                parse: parse_talk,
+            },
+            CommandDef {
+                name: "ask", priority: 20, aliases: &[], full_word_only: false,
+                category: Category::Communication,
+                usage: "ask <person> [about] <topic>\n          \
+                        ask <person> self",
+                description: "Ask about something; 'ask <person> self' for their story.",
+                details: "The person must be here. A name can be several words, and 'about' is\n\
+                        optional. People answer when they hear a word they know about; their\n\
+                        greeting says which, and so does the reminder when you greet them again.\n\
+                        Ask about anything else and they say so. 'ask <person> self' gets their\n\
+                        story, as they would tell it to a stranger. They remember you: when you\n\
+                        met, how often you have talked, and what you asked about.\n\
+                        Examples: ask priya about the gates, ask gate guard work, ask maren self\n\
+                        See also: talk",
+                parse: parse_ask,
             },
             CommandDef {
                 name: "say", priority: 15, aliases: &[], full_word_only: false,
                 category: Category::Communication,
                 usage: "say <message>",
                 description: "Say something to everyone in your location.",
+                details: "Says something to everyone in the same place as you.\n\
+                        Example: say Anyone heading north?\n\
+                        See also: yell, whisper, tell",
                 parse: parse_say,
             },
             CommandDef {
@@ -248,6 +354,11 @@ impl Registry {
                 category: Category::Communication,
                 usage: "yell <message>",
                 description: "Yell something — carries to adjacent areas as well.",
+                details: "Yells so everyone in the same place hears it, and outdoors in the\n\
+                        neighbouring areas too. Inside a building it carries no further than the\n\
+                        room.\n\
+                        Example: yell Over here!\n\
+                        See also: say",
                 parse: parse_yell,
             },
             CommandDef {
@@ -255,6 +366,10 @@ impl Registry {
                 category: Category::Communication,
                 usage: "whisper <player> <message>",
                 description: "Privately say something to a player in your location.",
+                details: "Says something privately to one player in the same place. Use their full\n\
+                        name.\n\
+                        Example: whisper ash meet me at the gate\n\
+                        See also: say, tell",
                 parse: parse_whisper,
             },
             CommandDef {
@@ -262,6 +377,10 @@ impl Registry {
                 category: Category::Communication,
                 usage: "tell <player> <message>",
                 description: "Privately message a player anywhere (comm implant).",
+                details: "Sends a private message to one player anywhere in the world, through\n\
+                        your comm implant. Use their full name.\n\
+                        Example: tell ash where are you?\n\
+                        See also: whisper, gossip",
                 parse: parse_tell,
             },
             CommandDef {
@@ -269,6 +388,9 @@ impl Registry {
                 category: Category::Communication,
                 usage: "gossip <message>",
                 description: "Chat with every player online, regardless of location.",
+                details: "Talks, in character, to every player online, wherever they are.\n\
+                        Example: gossip Anyone seen the north gate open today?\n\
+                        See also: ooc, faction",
                 parse: parse_gossip,
             },
             CommandDef {
@@ -276,6 +398,10 @@ impl Registry {
                 category: Category::Communication,
                 usage: "ooc <message>",
                 description: "Out-of-character chat with every player online.",
+                details: "Out-of-character chat to every player online: for talk about the game\n\
+                        itself rather than the story.\n\
+                        Example: ooc how do I open my locker?\n\
+                        See also: gossip",
                 parse: parse_ooc,
             },
             CommandDef {
@@ -283,6 +409,9 @@ impl Registry {
                 category: Category::Communication,
                 usage: "faction <message>",
                 description: "Chat with every online player who shares your faction.",
+                details: "Talks to every online player of your own faction, wherever they are.\n\
+                        Example: faction Meeting at the Main Hall tonight.\n\
+                        See also: gossip",
                 parse: parse_faction_chat,
             },
             CommandDef {
@@ -290,6 +419,10 @@ impl Registry {
                 category: Category::Movement,
                 usage: "go <direction>",
                 description: "Move in a direction.",
+                details: "Moves you in a direction. The direction commands do the same with less\n\
+                        typing: 'north' or 'n', 'northeast' or 'ne', 'up' or 'u'.\n\
+                        Examples: go north, go ne, n\n\
+                        See also: enter, look",
                 parse: parse_go,
             },
             CommandDef {
@@ -297,6 +430,10 @@ impl Registry {
                 category: Category::Movement,
                 usage: "enter <direction>",
                 description: "Enter a building fixture when a regular exit also exists.",
+                details: "Goes into a building from outside when the same direction also has an\n\
+                        ordinary path. Without 'enter', that direction takes the path.\n\
+                        Example: enter north\n\
+                        See also: go",
                 parse: parse_enter,
             },
             CommandDef {
@@ -304,6 +441,9 @@ impl Registry {
                 category: Category::Movement,
                 usage: "north",
                 description: "Move north.",
+                details: "Moves you north, if there is a way north from here.\n\
+                        'n' is short for it. 'look north' shows what is that way first.\n\
+                        See also: go, look",
                 parse: |_| Ok(Command::Go(Direction::North)),
             },
             CommandDef {
@@ -311,6 +451,9 @@ impl Registry {
                 category: Category::Movement,
                 usage: "south",
                 description: "Move south.",
+                details: "Moves you south, if there is a way south from here.\n\
+                        's' is short for it. 'look south' shows what is that way first.\n\
+                        See also: go, look",
                 parse: |_| Ok(Command::Go(Direction::South)),
             },
             CommandDef {
@@ -318,6 +461,9 @@ impl Registry {
                 category: Category::Movement,
                 usage: "east",
                 description: "Move east.",
+                details: "Moves you east, if there is a way east from here.\n\
+                        'e' is short for it. 'look east' shows what is that way first.\n\
+                        See also: go, look",
                 parse: |_| Ok(Command::Go(Direction::East)),
             },
             CommandDef {
@@ -325,6 +471,9 @@ impl Registry {
                 category: Category::Movement,
                 usage: "west",
                 description: "Move west.",
+                details: "Moves you west, if there is a way west from here.\n\
+                        'w' is short for it. 'look west' shows what is that way first.\n\
+                        See also: go, look",
                 parse: |_| Ok(Command::Go(Direction::West)),
             },
             CommandDef {
@@ -332,6 +481,9 @@ impl Registry {
                 category: Category::Movement,
                 usage: "up",
                 description: "Move up.",
+                details: "Moves you up, if there is a way up from here.\n\
+                        'u' is short for it. 'look up' shows what is that way first.\n\
+                        See also: go, look",
                 parse: |_| Ok(Command::Go(Direction::Up)),
             },
             CommandDef {
@@ -339,6 +491,9 @@ impl Registry {
                 category: Category::Movement,
                 usage: "down",
                 description: "Move down.",
+                details: "Moves you down, if there is a way down from here.\n\
+                        'd' is short for it. 'look down' shows what is that way first.\n\
+                        See also: go, look",
                 parse: |_| Ok(Command::Go(Direction::Down)),
             },
             CommandDef {
@@ -346,6 +501,9 @@ impl Registry {
                 category: Category::Movement,
                 usage: "northeast",
                 description: "Move northeast.",
+                details: "Moves you northeast, if there is a way northeast from here.\n\
+                        'ne' is short for it. 'look northeast' shows what is that way first.\n\
+                        See also: go, look",
                 parse: |_| Ok(Command::Go(Direction::NorthEast)),
             },
             CommandDef {
@@ -353,6 +511,9 @@ impl Registry {
                 category: Category::Movement,
                 usage: "northwest",
                 description: "Move northwest.",
+                details: "Moves you northwest, if there is a way northwest from here.\n\
+                        'nw' is short for it. 'look northwest' shows what is that way first.\n\
+                        See also: go, look",
                 parse: |_| Ok(Command::Go(Direction::NorthWest)),
             },
             CommandDef {
@@ -360,6 +521,9 @@ impl Registry {
                 category: Category::Movement,
                 usage: "southeast",
                 description: "Move southeast.",
+                details: "Moves you southeast, if there is a way southeast from here.\n\
+                        'se' is short for it. 'look southeast' shows what is that way first.\n\
+                        See also: go, look",
                 parse: |_| Ok(Command::Go(Direction::SouthEast)),
             },
             CommandDef {
@@ -367,6 +531,9 @@ impl Registry {
                 category: Category::Movement,
                 usage: "southwest",
                 description: "Move southwest.",
+                details: "Moves you southwest, if there is a way southwest from here.\n\
+                        'sw' is short for it. 'look southwest' shows what is that way first.\n\
+                        See also: go, look",
                 parse: |_| Ok(Command::Go(Direction::SouthWest)),
             },
             CommandDef {
@@ -374,6 +541,10 @@ impl Registry {
                 category: Category::Info,
                 usage: "help [command]",
                 description: "Show available commands, or help for a specific command.",
+                details: "On its own, lists every command you can use. With a command's name,\n\
+                        explains that command. Abbreviations work: 'help eq'.\n\
+                        Examples: help, help ask\n\
+                        See also: ohelp",
                 parse: parse_help,
             },
             CommandDef {
@@ -381,6 +552,10 @@ impl Registry {
                 category: Category::Info,
                 usage: "ohelp | ohelp -list | ohelp <name> | ohelp -desc <text>",
                 description: "Object reference: browse and search the object registry.",
+                details: "The object reference. On its own, explains its forms. '-list' lists every\n\
+                        object; a name finds objects whose names contain it; an object's id\n\
+                        shows everything about it; '-desc' searches descriptions.\n\
+                        Examples: ohelp -list, ohelp boots, ohelp colony_boots, ohelp -desc glass",
                 parse: parse_ohelp,
             },
             CommandDef {
@@ -388,6 +563,10 @@ impl Registry {
                 category: Category::Admin,
                 usage: "ofind <template_id>",
                 description: "Find every instance of a template ID. [Admin|Builder]",
+                details: "Finds every copy of an object, by its template id: on the ground, in\n\
+                        containers, and carried or worn by players online or in their saves.\n\
+                        Example: ofind service_pistol\n\
+                        See also: ohelp",
                 parse: |rest| {
                     if rest.is_empty() {
                         return Err(ParseError::MissingTarget("ofind requires a template ID.".to_string()));
@@ -400,6 +579,9 @@ impl Registry {
                 category: Category::Admin,
                 usage: "mobgen | mobgen <q> <r> <area_id>",
                 description: "Dry-run mob generation here or at an area. [Admin|Builder]",
+                details: "Shows which creatures would be generated here, or at another outdoor\n\
+                        area, without creating any.\n\
+                        Examples: mobgen, mobgen 0 0 3",
                 parse: |rest| {
                     if rest.is_empty() {
                         return Ok(Command::MobGen(None));
@@ -421,6 +603,8 @@ impl Registry {
                 category: Category::Info,
                 usage: "time",
                 description: "Show the time of day and the game day.",
+                details: "Shows the time of day and the game day. A game day lasts two real\n\
+                        hours.",
                 parse: |rest| no_args(rest, "time", Command::Time),
             },
             CommandDef {
@@ -428,6 +612,12 @@ impl Registry {
                 category: Category::Info,
                 usage: "pref [<name> [<value>]]",
                 description: "List your preferences, show one, or change one.",
+                details: "On its own, lists your preferences and their values. With a name, shows\n\
+                        one. With a name and a value, changes it.\n\
+                        \x20 pagelength  lines before a --More-- prompt: 10-200, off, or auto\n\
+                        \x20 pagewidth   your screen width: 40-250, or auto\n\
+                        'auto' follows your client's window size when it reports one.\n\
+                        Examples: pref, pref pagelength 40, pref pagewidth auto",
                 parse: parse_pref,
             },
             CommandDef {
@@ -435,6 +625,13 @@ impl Registry {
                 category: Category::Info,
                 usage: "describe [<facts> | edit | redo | retry | accept | cancel]",
                 description: "Show your description, or have a new one written for you.",
+                details: "Your description is what others see when they examine you. On its own,\n\
+                        shows it. Give a short list of facts, and a new description is written\n\
+                        from them for you to accept or not; 'redo' writes a fresh one from your\n\
+                        appearance; 'retry' tries the last request again. 'edit' lets you enter\n\
+                        facts over several lines. 'accept' takes the proposal; 'cancel' drops it.\n\
+                        You can have five written an hour.\n\
+                        Examples: describe tall, a scar across one cheek, describe accept",
                 parse: parse_describe,
             },
             CommandDef {
@@ -442,6 +639,8 @@ impl Registry {
                 category: Category::Admin,
                 usage: "areainfo",
                 description: "Show this area's evolution and traffic. [Admin|Builder]",
+                details: "Shows this outdoor area's evolution stage and how much traffic it has\n\
+                        had.",
                 parse: |rest| no_args(rest, "areainfo", Command::AreaInfo),
             },
             CommandDef {
@@ -449,6 +648,10 @@ impl Registry {
                 category: Category::Admin,
                 usage: "eventlog [count]",
                 description: "Show the most recent world events. [Admin]",
+                details: "Shows the most recent world events, such as arrivals, departures and\n\
+                        conversations with NPCs, newest last. Shows 20 unless a count of 1 to\n\
+                        200 is given.\n\
+                        Example: eventlog 50",
                 parse: parse_eventlog,
             },
             CommandDef {
@@ -456,6 +659,7 @@ impl Registry {
                 category: Category::Info,
                 usage: "quit",
                 description: "Quit the game.",
+                details: "Saves your character and leaves the game.",
                 parse: |_| Ok(Command::Quit),
             },
             CommandDef {
@@ -463,6 +667,8 @@ impl Registry {
                 category: Category::Admin,
                 usage: "shutdown",
                 description: "Shut down the game and gateway. [Admin]",
+                details: "Saves everything and shuts down the game and the gateway. Everyone is\n\
+                        disconnected. Must be typed in full.",
                 parse: |_| Ok(Command::Shutdown),
             },
             CommandDef {
@@ -470,6 +676,9 @@ impl Registry {
                 category: Category::Admin,
                 usage: "reboot [refresh]",
                 description: "Restart the game ('refresh' sends all home). [Admin|Dev]",
+                details: "Saves everything and restarts the game; players stay connected and come\n\
+                        back where they were. 'reboot refresh' sends everyone to their home and\n\
+                        disconnects them instead. Must be typed in full.",
                 parse: parse_reboot,
             },
             CommandDef {
@@ -477,6 +686,9 @@ impl Registry {
                 category: Category::Admin,
                 usage: "teleport <room_id>  |  teleport <q> <r> <area_id>",
                 description: "Teleport to a room or outdoor area. [Admin]",
+                details: "Moves you straight to a room by its number, or to an outdoor area by its\n\
+                        zone coordinates and area number.\n\
+                        Examples: teleport 28, goto 0 0 3",
                 parse: parse_teleport,
             },
         ])
@@ -680,11 +892,11 @@ fn parse_wield(rest: &str) -> Result<Command, ParseError> {
     Ok(Command::Wield(rest.to_string()))
 }
 
-fn parse_wear(rest: &str) -> Result<Command, ParseError> {
+fn parse_equip(rest: &str) -> Result<Command, ParseError> {
     if rest.is_empty() {
-        return Err(ParseError::MissingTarget("Wear what?".to_string()));
+        return Err(ParseError::MissingTarget("Equip what?".to_string()));
     }
-    Ok(Command::Wear(rest.to_string()))
+    Ok(Command::Equip(rest.to_string()))
 }
 
 fn parse_remove(rest: &str) -> Result<Command, ParseError> {
@@ -738,6 +950,26 @@ fn parse_whisper(rest: &str) -> Result<Command, ParseError> {
         return Err(ParseError::MissingTarget(usage.to_string()));
     }
     Ok(Command::Whisper { target: target.to_string(), text: text.to_string() })
+}
+
+fn parse_talk(rest: &str) -> Result<Command, ParseError> {
+    let rest = match rest.split_once(char::is_whitespace) {
+        Some((first, more)) if first.eq_ignore_ascii_case("to") => more.trim(),
+        _                                                       => rest.trim(),
+    };
+    if rest.is_empty() || rest.eq_ignore_ascii_case("to") {
+        return Err(ParseError::MissingTarget("Talk to whom?".to_string()));
+    }
+    Ok(Command::Talk(rest.to_string()))
+}
+
+/// The person and topic are split in the game, which knows who is present:
+/// `ask gate guard work` has no marker between them.
+fn parse_ask(rest: &str) -> Result<Command, ParseError> {
+    if rest.split_whitespace().count() < 2 {
+        return Err(ParseError::MissingTarget("Ask whom about what? Try: ask <person> [about] <topic>".to_string()));
+    }
+    Ok(Command::Ask(rest.to_string()))
 }
 
 fn parse_tell(rest: &str) -> Result<Command, ParseError> {
@@ -839,7 +1071,7 @@ mod tests {
         CommandDef {
             name, priority, aliases: &[], full_word_only: false,
             category: Category::Info,
-            usage: "", description: "",
+            usage: "", description: "", details: "",
             parse: |_| Ok(Command::Quit),
         }
     }

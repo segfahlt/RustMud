@@ -28,7 +28,7 @@ Making the world feel real and characters worth playing.
 
 - [x] Objects: items that exist in rooms and can be picked up
 - [x] Inventory: players carry items, `get`/`drop`/`inventory` commands, stacks, containers
-- [x] Equipment: wear slots, `wield`/`wear`/`remove`/`equipment` commands
+- [x] Equipment: wear slots, `wield`/`equip` (alias `wear`)/`remove`/`equipment` commands; twelve slots incl. neck, back, waist, two rings and legs; worn containers; starter gear in `data/objects/` (2026-12-08)
 - [x] Character creation: appearance sheet, profession, five personal Earth items, personal locker in Cargo Bay 3 with the profession kit
 - [ ] Profession starting skills (needs the skill system)
 - [ ] Character stats: strength, dexterity, constitution, etc.
@@ -54,7 +54,8 @@ See `design/events.md` and `design/npcs.md`.
 
 - [ ] Event core: action events with before and after, one dispatch path, queue with a limit, contained failures, event log
   - [x] First slice: movement, login and logout events, `presence` listener (arrive/leave lines), `eventlog` (2026-12-07)
-- [ ] Core NPCs: placed from data, examine, `talk`, `ask`
+  - [x] `Talk` events and listeners attached to a thing or place (2026-12-07)
+- [x] Core NPCs: placed from data, examine, `talk`, `ask`, history facts, first cast of four (2026-12-07)
 - [ ] Mobile NPCs: routes, roaming, chance encounters, gifts
 - [ ] World event engine: definitions, scheduler on the game clock, phases, place lines, modifiers, persistence, admin commands, `events`
 - [ ] First world event: a celestial event

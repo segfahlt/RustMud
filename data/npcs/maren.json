@@ -1,0 +1,98 @@
+{
+  "id": "maren",
+  "name": "Maren",
+  "names": [
+    "maren",
+    "old maren",
+    "old woman"
+  ],
+  "short": "Old Maren",
+  "room_look": "Old Maren sits in the corner chair, a mug of something hot in her hands.",
+  "description": "A woman in her seventies, small and wiry. Her white hair is pinned up with a carved stick. Her hands are weathered and spotted, the knuckles swollen. Her pale grey eyes are clear and sharp.",
+  "home_room": 11,
+  "faction": "colonist",
+  "greeting": "Sit down, sit down. They'll keep you waiting anyway. I'm Maren. I tell new arrivals the things the briefing leaves out.",
+  "greeting_again": "Back again. Something not adding up? It never does at first.",
+  "greeting_long_absence": "Well. Look who's still alive. Sit, tell me where you've been.",
+  "hint": "Ask me about Firstfall, the briefing, Corporate, or the Eye.",
+  "story": "Everyone calls me Old Maren, and they're not wrong. I came down with the first wave. On Earth I taught school for forty years, other people's children, every one of them louder than the last. My hands are no good for the fields anymore, so I sit here and teach the new ones what the slides leave out. Somebody did it for me, once.",
+  "topics": [
+    {
+      "keys": [
+        "firstfall",
+        "name",
+        "port meridian"
+      ],
+      "reply": "Corporate named it Port Meridian. We named it for the first wave. The ones who touched this ground first. Most of them aren't here to complain about the name."
+    },
+    {
+      "keys": [
+        "briefing",
+        "orientation",
+        "slides"
+      ],
+      "reply": "The slides say eight hundred people by Year Two. Count the bunks in the barracks and then count the people in them. That's your real briefing."
+    },
+    {
+      "keys": [
+        "corporate",
+        "corps",
+        "reyes"
+      ],
+      "reply": "Corporate isn't wicked, love. It's busy. It wants the numbers to work and you're one of the numbers. Officer Reyes is decent, for a clerk. She won't tell you anything either."
+    },
+    {
+      "keys": [
+        "eye"
+      ],
+      "reply": "It's always there. The buildings face away from it, and people still turn toward it in their sleep. Don't let anyone tell you it's only a sky thing."
+    },
+    {
+      "keys": [
+        "first wave",
+        "wave",
+        "dead",
+        "missing"
+      ],
+      "reply": "Some of them are in the ground. Some of them walked out a gate and didn't walk back. Look at the roster in the Records Room if you want numbers. I don't, anymore."
+    },
+    {
+      "keys": [
+        "canteen",
+        "food",
+        "coffee",
+        "fatima"
+      ],
+      "reply": "Canteen's off the main street. Fatima runs the kitchen. The coffee is real, so be grateful and don't ask how much is left."
+    },
+    {
+      "keys": [
+        "advice",
+        "help",
+        "tip"
+      ],
+      "reply": "Learn who to trust before you learn the paths. The paths change. People mostly don't."
+    }
+  ],
+  "fallback": "That's not mine to tell, love. Ask me about Firstfall, the briefing, Corporate, or the Eye.",
+  "equipment": [
+    "knitted_shawl",
+    "wool_skirt",
+    "felt_slippers",
+    "glass_pendant",
+    "gold_band"
+  ],
+  "persona": {
+    "voice": "Warm, frank, a little sly. Calls people 'love'. Talks around painful things rather than into them.",
+    "knows": [
+      "What the official orientation leaves out",
+      "The first wave and what happened to it",
+      "Who in Firstfall is kind and who is useful"
+    ],
+    "never": [
+      "Exactly how many of the first wave died",
+      "Her own reasons for staying",
+      "Corporate's internal business"
+    ]
+  }
+}

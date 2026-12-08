@@ -153,6 +153,14 @@ pub struct RoomFile {
     pub mobs:     Vec<MobSpawnFile>,
 }
 
+/// A file in `data/objects/`: object templates that belong to no one place,
+/// such as clothing and gear sold or worn anywhere.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ObjectFile {
+    pub object_templates: Vec<ObjectTemplate>,
+}
+
 #[derive(Deserialize, JsonSchema)]
 pub struct BuildingFile {
     pub id:                  String,
@@ -224,6 +232,16 @@ impl From<io::Error> for LoadError {
 pub fn load_world(data_dir: &Path) -> Result<World, LoadError> {
     let mut world = World::new();
 
+    // Shared templates first: zones and buildings check their objects as they load.
+    for path in json_files(&data_dir.join("objects"))? {
+        let content = fs::read_to_string(&path)?;
+        let file: ObjectFile = serde_json::from_str(&content)
+            .map_err(|e| LoadError::Json { path: path.clone(), source: e })?;
+        for tmpl in file.object_templates {
+            insert_unique(&mut world.object_registry, tmpl.id.clone(), tmpl, &path, "object template")?;
+        }
+    }
+
     let zones_dir = data_dir.join("zones");
     let mut zone_paths: Vec<PathBuf> = fs::read_dir(&zones_dir)?
         .filter_map(|entry| entry.ok())
@@ -246,6 +264,13 @@ pub fn load_world(data_dir: &Path) -> Result<World, LoadError> {
         for path in building_paths {
             load_building_into(&path, &mut world)?;
         }
+    }
+
+    for path in json_files(&data_dir.join("npcs"))? {
+        let content = fs::read_to_string(&path)?;
+        let npc: crate::world::npc_template::NpcTemplate = serde_json::from_str(&content)
+            .map_err(|e| LoadError::Json { path: path.clone(), source: e })?;
+        insert_unique(&mut world.npc_templates, npc.id.clone(), npc, &path, "npc")?;
     }
 
     world.world_map = load_worldmap(data_dir);
@@ -287,6 +312,20 @@ pub fn load_worldmap(data_dir: &Path) -> WorldMap {
 }
 
 // --- Private helpers ---
+
+/// The `.json` files in `dir`, sorted; none when the directory is absent.
+fn json_files(dir: &Path) -> Result<Vec<PathBuf>, LoadError> {
+    if !dir.exists() {
+        return Ok(Vec::new());
+    }
+    let mut paths: Vec<PathBuf> = fs::read_dir(dir)?
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|p| p.extension().is_some_and(|ext| ext == "json"))
+        .collect();
+    paths.sort();
+    Ok(paths)
+}
 
 fn insert_unique<T>(map: &mut HashMap<String, T>, id: String, value: T, path: &Path, kind: &str)
     -> Result<(), LoadError>
@@ -531,6 +570,21 @@ mod tests {
             Ok(_)  => panic!("expected a load error"),
             Err(e) => e.to_string(),
         }
+    }
+
+    #[test]
+    fn zones_can_place_shared_objects() {
+        let z = r#"{ "q": 0, "r": 0, "name": "Z", "description": "D",
+            "areas": [ { "id": 1, "name": "A", "description": ".", "objects": [{ "template_id": "pack" }] } ] }"#;
+        let dir = scratch_data("shared_objects", &[("a.json", z)]);
+        fs::create_dir_all(dir.join("objects")).unwrap();
+        fs::write(dir.join("objects").join("gear.json"), r#"{ "object_templates": [
+            { "id": "pack", "names": ["pack"], "short": "a pack", "room_look": "A pack lies here.",
+              "description": "A pack.", "category": "container", "capacity": 4, "equip_slot": "back" } ] }"#).unwrap();
+        let result = load_world(&dir);
+        fs::remove_dir_all(&dir).unwrap();
+        let world = result.expect("objects load before the zones that use them");
+        assert!(world.object_registry.contains_key("pack"));
     }
 
     #[test]

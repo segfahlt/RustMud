@@ -349,7 +349,8 @@ happen. The script engine provides what quests need, for any script to use:
 
 The first slice of the event core (`src/events.rs`, 2026-12-07):
 
-- **Kinds:** `Arrive`, `Leave`, `Login`, `Logout`. Only `Leave` can be refused.
+- **Kinds:** `Arrive`, `Leave`, `Login`, `Logout`, `Talk`. `Leave` and
+  `Talk` can be refused.
 - **Path:** every player move (walking, entering a building, leaving one,
   admin teleport) goes through one helper: ask `Leave` whether it may happen,
   move, then report `Leave` and `Arrive`. Each move carries its route: by an
@@ -360,10 +361,13 @@ The first slice of the event core (`src/events.rs`, 2026-12-07):
   raises `Login`. A takeover by a second connection, and players re-attached
   after a game restart or a gateway reconnect, raise nothing, because nobody
   came or went.
-- **Listeners** are indexed by kind and run by priority, then by registration
-  order. They read the game state but cannot change it: they return actions.
+- **Listeners** are indexed by kind and by what they are attached to: one
+  thing (an NPC so far), one place, or everywhere. An event is offered to
+  those attached to its target first, then its place, then everywhere; within
+  each, by priority, then by registration order. They read the game state but cannot change it: they return actions.
   The actions so far are a message (to one player, or to everyone in a place
-  but one) and raising another event.
+  but one), an NPC speaking, an NPC remembering a talk, and raising another
+  event.
 - **Queue and limit:** raised events wait their turn. A chain stops after 64
   events (`MAX_CHAIN`) and the stop is logged. The limit is per chain rather
   than per command, which guards against the same loops.
@@ -384,7 +388,6 @@ The first slice of the event core (`src/events.rs`, 2026-12-07):
   edit` are not sent these lines, so passing traffic can't crowd direct
   messages out of their held buffer.
 
-Not yet: listeners attached to things and places (needed for NPCs), the other
-kinds in the table above, the remaining actions, game time and seeded chance
+Not yet: the other kinds in the table above, the remaining actions, game time and seeded chance
 handed to listeners, and moving area traffic onto `Arrive`.
 

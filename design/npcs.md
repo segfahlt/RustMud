@@ -1,6 +1,7 @@
 # NPCs
 
-Status: **Draft**. Nothing here is built yet.
+Status: **Draft**. Phase 1 is built (see "Built so far" at the end of
+Phase 1).
 
 NPCs are the people of the colony: Gate Guard Priya, Old Maren, Cook Fatima.
 They are not fixtures (see `fixtures.md`: "An NPC that tends a garden is a
@@ -52,7 +53,7 @@ buildings. A world that names a missing room fails to load.
     { "keys": ["gate", "south gate"], "reply": "This gate's the only one that stays open after dark." },
     { "keys": ["work", "job", "jobs"], "reply": "Runner Kade at the North Gate hires people. Tell him I sent you." }
   ],
-  "fallback": "Priya shrugs. \"Can't help you with that.\"",
+  "fallback": "Can't help you with that.",
 
   "persona": {
     "voice": "Practical, tired, decent. Short sentences.",
@@ -75,6 +76,14 @@ buildings. A world that names a missing room fails to load.
 | `greeting` | Reply to `talk <npc>` with no text. |
 | `topics` | Replies to `talk <npc> <text>`: the first topic with a key in the text. Keys match like names do. |
 | `fallback` | Reply when no topic matches. |
+| `greeting_again`, `greeting_long_absence` | Optional greetings for a player met before, and for one not seen for seven game days. |
+| `hint` | Optional. Said after every greeting, so returning players are reminded what the NPC talks about. |
+| `story` | Optional. Who they are, as they would tell a stranger. Every NPC answers `ask <npc> self` (or `yourself`, `your story`, `who are you`) with it, before any topic; it is remembered as the topic `self`. |
+| `equipment` | Optional. Object ids the NPC wears and wields, put on when it is placed: clothing in its equip slot, a weapon in the main hand. A worn container can start with things inside: `{"id": "hip_holster", "contents": ["service_pistol"]}`. `examine` lists them; `look` does not. Creature templates take the same field. |
+
+Every reply is speech: it is shown as `Priya says, "..."`, so it holds only
+what the NPC says, with no narration and no quotation marks. A file with an
+unknown field is refused, so a misspelt field name never goes unnoticed.
 | `persona` | Unused until phase 3. The AI layer's input: voice, what they know, what they never reveal. |
 | `movement` | Optional; phase 2. Absent means the NPC stays in `home_room`. |
 
@@ -94,7 +103,7 @@ buildings. A world that names a missing room fails to load.
 | `examine <npc>` / `l <npc>` | Header in magenta with a `[person]` tag, then the description. |
 | `talk <npc>` | The NPC's greeting. |
 | `talk <npc> <text>` | Speaks to the NPC. Phase 1: the first topic with a key in the text, or the fallback. Phase 3: the AI answers the whole text. |
-| `ask <npc> about <topic>` | A shortcut for `talk <npc> <topic>`. |
+| `ask <npc> [about] <topic>` | A shortcut for `talk <npc> <topic>`; "about" is optional. |
 
 NPCs do not answer plain `say`. `talk` always reaches them, so a player is never
 stuck, NPCs never answer chatter meant for someone else, and every AI call is
@@ -162,6 +171,43 @@ From `firstfall.md`, one per area that new players pass through:
 | Old Maren | Receiving waiting area | Unofficial orientation, settler view |
 | Cook Fatima | Canteen | Knows everyone, has opinions |
 | Corporal Westing | West Gate | Explains the restriction |
+
+---
+
+### Built so far
+
+Phase 1, built 2026-12-07 (`src/npcs.rs`, `src/world/npc_template.rs`,
+`data/npcs/`):
+
+- NPCs load from `data/npcs/*.json`. The world refuses to load an NPC with an
+  unknown field, an empty required text, a bad id, a topic without keys or a
+  reply, or a home room that does not exist.
+- They stand in their home rooms. Their room lines come before creatures',
+  and GMCP lists them as `npc-<id>` with attribute `m`.
+- `look` and `examine` show a magenta `[person]` header and the
+  description. `examine` adds what they wear and hold, as it does for
+  players; creatures that wear anything show it too. The description is
+  the person, not their clothes, since clothes can change.
+- `talk [to] <npc> [text]` and `ask <npc> [about] <topic>`. A multi-word name
+  works ("talk gate guard about the gate"): the longest opening run of words
+  that names someone present is the NPC. NPCs answer by keyword first, as
+  items do.
+- `talk` raises a `Talk` event aimed at the NPC. Each NPC has a listener
+  attached to it that answers through the queue (the dialogue interface,
+  implemented by topic lookup). A listener can refuse a `Talk` before
+  anything is said. The reply reaches the speaker right after their own line
+  and everyone else in the room in order, with GMCP chat lines on the `say`
+  channel.
+- History facts: first and last met, times talked, and topics asked (by
+  each topic's first key), saved in the player's save under `npc_history`.
+  Gifts and shared events come with phase 2 and later.
+- The first cast: Gate Guard Priya (South Gate interior, room 10), Old Maren
+  (Intake Lobby, 11), Cook Fatima (Canteen Main Hall, 28), Corporal Westing
+  (West Gate, 40). A test checks that every key of every shipped topic
+  reaches its own topic.
+
+Not yet: `mortality` and harm (with combat), `movement` (phase 2), the AI
+layer (phase 3).
 
 ---
 

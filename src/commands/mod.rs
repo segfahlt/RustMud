@@ -53,7 +53,7 @@ pub enum Command {
     Open(String),               // open <container>
     Close(String),              // close <container>
     Wield(String),              // wield <weapon>
-    Wear(String),               // wear <armor>
+    Equip(String),              // equip <item> | wear
     Remove(String),             // remove <item>  — unequip
     Equipment,                  // equipment | eq
     Inventory,                  // inventory | i
@@ -65,6 +65,8 @@ pub enum Command {
     Yell(String),                // yell <message>            — current location + adjacent areas
     Whisper { target: String, text: String },  // whisper <player> <message> — same location, private
     Tell { target: String, text: String },     // tell <player> <message>    — anywhere, private
+    Talk(String),                              // talk <npc> [text]          — speak to an NPC
+    Ask(String),                               // ask <npc> [about] <topic>
     Gossip(String),              // gossip <message>          — global
     Ooc(String),                 // ooc <message>             — global, out-of-character
     FactionChat(String),         // faction <message>         — everyone online sharing your faction
@@ -147,21 +149,34 @@ pub fn parse(input: &str) -> Result<Command, ParseError> {
 // Returns formatted help, either a full listing grouped by category,
 // or detailed info for a single command.
 
+/// Colours the label of an "Examples:" or "See also:" line in a help page.
+fn help_label(line: &str) -> String {
+    for label in ["Examples:", "Example:", "See also:"] {
+        if let Some(rest) = line.strip_prefix(label) {
+            return format!("{{c}}{label}{{/}}{rest}");
+        }
+    }
+    line.to_string()
+}
+
 pub fn help_text(topic: Option<&str>) -> String {
     let reg = registry();
 
     match topic {
         Some(t) => match reg.find(t) {
             Ok(def) => {
-                let aliases = if def.aliases.is_empty() {
-                    String::new()
-                } else {
-                    format!(" ({})", def.aliases.join(", "))
-                };
-                format!(
-                    "{}{} [{}]\n  Usage:  {}\n  {}",
-                    def.name, aliases, def.category.label(), def.usage, def.description
-                )
+                let mut out = format!("{} [{}]\n  {{c}}Usage:{{/}}  {}\n", def.name, def.category.label(), def.usage);
+                if !def.aliases.is_empty() {
+                    out.push_str(&format!("  {{c}}Aliases:{{/}} {}\n", def.aliases.join(", ")));
+                }
+                out.push_str(&format!("  {}", def.description));
+                if !def.details.is_empty() {
+                    out.push('\n');
+                    for line in def.details.lines() {
+                        out.push_str(&format!("\n  {}", help_label(line)));
+                    }
+                }
+                out
             }
             Err(_) => format!("No help available for '{}'.", t),
         },
@@ -246,9 +261,43 @@ mod tests {
         assert!(wide.is_empty(), "{wide:?}");
     }
 
+    /// Help as the player sees it, without colour codes.
+    fn shown(text: &str) -> String {
+        crate::color::colorize(text, false)
+    }
+
+    #[test]
+    fn every_command_has_details_within_eighty_columns() {
+        for def in registry().all() {
+            assert!(!def.details.trim().is_empty(), "{} has no details", def.name);
+            let text = shown(&help_text(Some(def.name)));
+            assert!(text.lines().all(|l| l.chars().count() <= 80), "{text}");
+        }
+        let get = help_text(Some("get"));
+        assert!(get.starts_with("get [Items]\n  {c}Usage:{/}  get <thing>\n"), "{get}");
+        assert!(get.contains("\n  {c}Aliases:{/} take\n") && get.contains("\n  {c}See also:{/} drop"), "{get}");
+        assert!(get.contains("\n  {c}Examples:{/} get knife"), "{get}");
+        assert!(!help_text(Some("drop")).contains("Aliases"), "no aliases, no line");
+        let pref = help_text(Some("pref"));
+        assert!(pref.contains("\n    pagelength  lines") && pref.contains("\n    pagewidth   your"), "{pref}");
+    }
+
+    #[test]
+    fn help_ask_and_talk_explain_themselves_within_eighty_columns() {
+        let ask = shown(&help_text(Some("ask")));
+        for part in ["ask <person> self", "optional", "remember you", "See also: talk"] {
+            assert!(ask.contains(part), "missing {part}: {ask}");
+        }
+        let talk = shown(&help_text(Some("talk")));
+        assert!(talk.contains("greets the person") && talk.contains("See also: ask"), "{talk}");
+        for text in [ask, talk] {
+            assert!(text.lines().all(|l| l.chars().count() <= 80), "{text}");
+        }
+    }
+
     #[test]
     fn help_get_explains_every_form_within_eighty_columns() {
-        let text = help_text(Some("get"));
+        let text = shown(&help_text(Some("get")));
         println!("{text}");
         for form in ["[from] <container>", "<container>.<all|*|number|word>", "get locker.personal"] {
             assert!(text.contains(form), "missing {form}");
@@ -264,7 +313,12 @@ mod tests {
     #[test] fn parse_use_nothing()    { assert!(matches!(parse("use"),         Err(ParseError::MissingTarget(_)))); }
     #[test] fn parse_wield()          { assert!(matches!(parse("wield knife"), Ok(Command::Wield(_)))); }
     #[test] fn parse_wield_nothing()  { assert!(matches!(parse("wield"),       Err(ParseError::MissingTarget(_)))); }
-    #[test] fn parse_wear()           { assert!(matches!(parse("wear vest"),   Ok(Command::Wear(_)))); }
+    #[test] fn parse_equip() {
+        assert!(matches!(parse("equip vest"), Ok(Command::Equip(t)) if t == "vest"));
+        assert!(matches!(parse("wear vest"),  Ok(Command::Equip(_))), "wear is an alias");
+        assert!(matches!(parse("equ"),        Ok(Command::Equipment)), "a prefix still lists equipment");
+    }
+    #[test] fn parse_equip_nothing()  { assert!(matches!(parse("equip"), Err(ParseError::MissingTarget(_)))); }
     #[test] fn parse_wear_nothing()   { assert!(matches!(parse("wear"),        Err(ParseError::MissingTarget(_)))); }
     #[test] fn parse_remove()         { assert!(matches!(parse("remove vest"), Ok(Command::Remove(_)))); }
     #[test] fn parse_remove_nothing() { assert!(matches!(parse("remove"),      Err(ParseError::MissingTarget(_)))); }
@@ -373,6 +427,21 @@ mod tests {
     #[test] fn parse_eventlog_zero()   { assert!(matches!(parse("eventlog 0"),    Err(ParseError::MissingTarget(_)))); }
     #[test] fn parse_areainfo_args()   { assert!(matches!(parse("areainfo 1 2"),  Err(ParseError::MissingTarget(_)))); }
     #[test] fn parse_t_is_still_tell() { assert!(matches!(parse("t bob hi"),      Ok(Command::Tell { .. }))); }
+    #[test] fn parse_talk() {
+        assert!(matches!(parse("talk Priya What about the Gate?"), Ok(Command::Talk(t)) if t == "Priya What about the Gate?"));
+        assert!(matches!(parse("ta to priya"), Ok(Command::Talk(t)) if t == "priya"), "an optional 'to'");
+        assert!(matches!(parse("talk TO priya"), Ok(Command::Talk(t)) if t == "priya"), "in any case");
+    }
+    #[test] fn parse_talk_nobody()  { assert!(matches!(parse("talk"),          Err(ParseError::MissingTarget(_)))); }
+    #[test] fn parse_ask() {
+        assert!(matches!(parse("ask gate guard about the South Gate"),
+            Ok(Command::Ask(t)) if t == "gate guard about the South Gate"), "case kept");
+        assert!(matches!(parse("a priya work"), Ok(Command::Ask(t)) if t == "priya work"));
+    }
+    #[test] fn parse_ask_incomplete() {
+        assert!(matches!(parse("ask"),        Err(ParseError::MissingTarget(_))));
+        assert!(matches!(parse("ask priya"),  Err(ParseError::MissingTarget(_))));
+    }
 
     // --- mobgen ---
     #[test] fn parse_mobgen_no_args()   { assert!(matches!(parse("mobgen"),         Ok(Command::MobGen(None)))); }

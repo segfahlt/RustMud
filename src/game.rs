@@ -60,6 +60,8 @@ pub struct GameState {
     /// Messages for players who are editing, delivered when they finish.
     pub held: HashMap<u32, Vec<String>>,
     pub events: crate::events::Events,
+    /// Where each NPC is, sorted by id.
+    pub npcs: Vec<crate::npcs::NpcInstance>,
 }
 
 impl GameState {
@@ -86,8 +88,10 @@ impl GameState {
             editing: HashMap::new(),
             held: HashMap::new(),
             events: crate::events::Events::standard(),
+            npcs: Vec::new(),
         };
         state.spawn_initial_mobs();
+        crate::npcs::place_all(&mut state);
         state
     }
 
@@ -140,7 +144,7 @@ impl GameState {
     }
 
     /// Queues one chat line for a listener's GMCP chat window.
-    fn chat_gmcp(&mut self, to: u32, channel: &str, talker: &str, line: &str) {
+    pub(crate) fn chat_gmcp(&mut self, to: u32, channel: &str, talker: &str, line: &str) {
         if !self.gmcp_clients.contains(&to) {
             return;
         }
@@ -292,19 +296,22 @@ impl GameState {
         for (template_id, loc) in spawns {
             if let Some(tmpl) = self.world.mob_registry.get(&template_id) {
                 let id = self.world.next_mob_id();
-                let instance = MonsterInstance::spawn(id, tmpl, loc);
+                let instance = MonsterInstance::spawn(id, tmpl, loc).dressed(tmpl, &self.world.object_registry);
                 self.monsters.insert(id, instance);
             }
         }
     }
 
+    /// The people and creatures in a place, as room lines: NPCs first.
     fn mob_lines_at(&self, loc: PlayerLocation) -> Vec<String> {
-        let mut lines: Vec<String> = self.monsters.values()
+        let mut creatures: Vec<String> = self.monsters.values()
             .filter(|m| !m.dead && m.core.location == loc)
             .filter_map(|m| self.world.mob_registry.get(&m.template_id))
             .map(|tmpl| tmpl.room_look.clone())
             .collect();
-        lines.sort();
+        creatures.sort();
+        let mut lines = crate::npcs::room_lines(self, loc);
+        lines.extend(creatures);
         lines
     }
 
@@ -341,7 +348,7 @@ impl GameState {
 
         let mob_id  = self.world.next_mob_id();
         let loc     = PlayerLocation::area(area_ref.zone, area_ref.area_id);
-        let instance = MonsterInstance::spawn(mob_id, &tmpl, loc);
+        let instance = MonsterInstance::spawn(mob_id, &tmpl, loc).dressed(&tmpl, &self.world.object_registry);
 
         self.world.mob_registry.insert(id.clone(), tmpl.clone());
         self.generated_mob_templates.insert(id, tmpl);
@@ -462,6 +469,7 @@ impl GameState {
             preferred_page_width:  p.preferred_page_width,
             locker:     p.locker.clone(),
             description: p.description.clone(),
+            npc_history: p.npc_history.clone(),
         })
     }
 
@@ -485,6 +493,7 @@ impl GameState {
         p.preferred_page_width  = cs.preferred_page_width;
         p.locker    = cs.locker.clone();
         p.description = cs.description.clone();
+        p.npc_history = cs.npc_history.clone();
     }
 
     /// Snapshot for a reboot-refresh: the player is sent to `home` at full health,
@@ -545,7 +554,7 @@ pub fn execute(cmd: Command, client_id: u32, state: &mut GameState) -> (String, 
         Command::Drink(target)   => (cmd_consume(&target, client_id, state), true),
         Command::UseItem(target) => (cmd_consume(&target, client_id, state), true),
         Command::Wield(target)   => (cmd_wield(&target, client_id, state), true),
-        Command::Wear(target)    => (cmd_wear(&target, client_id, state), true),
+        Command::Equip(target)   => (cmd_equip(&target, client_id, state), true),
         Command::Remove(target)  => (cmd_remove(&target, client_id, state), true),
         Command::Equipment       => (cmd_equipment(client_id, state), true),
         Command::Inventory       => (cmd_inventory(client_id, state), true),
@@ -555,6 +564,8 @@ pub fn execute(cmd: Command, client_id: u32, state: &mut GameState) -> (String, 
         Command::Whisper { target, text } => (cmd_whisper(&target, &text, client_id, state), true),
         Command::Tell { target, text }    => (cmd_tell(&target, &text, client_id, state), true),
         Command::Gossip(text)    => (cmd_gossip(&text, client_id, state), true),
+        Command::Talk(text)      => (crate::npcs::cmd_talk(&text, client_id, state), true),
+        Command::Ask(text)       => (crate::npcs::cmd_ask(&text, client_id, state), true),
         Command::Ooc(text)       => (cmd_ooc(&text, client_id, state), true),
         Command::FactionChat(text) => (cmd_faction_chat(&text, client_id, state), true),
         Command::Help(topic)     => (help_text(topic.as_deref()), true),
@@ -958,7 +969,17 @@ fn inspect(target: &str, client_id: u32, state: &GameState, depth: Depth) -> Str
             crate::color::escape_player_text);
         let mut out = format!("{}{desc}\n", found_header(&p.core.name, Found::Player));
         if depth == Depth::Close {
-            out.push_str(&equipment_seen(p, registry));
+            out.push_str(&equipment_seen(&p.equipment, registry));
+        }
+        return out;
+    }
+
+    if let Some(npc) = crate::npcs::find_here(state, loc, target) {
+        let mut out = format!("{}{}\n", found_header(&npc.short, Found::Person), npc.description);
+        if depth == Depth::Close
+            && let Some(inst) = state.npcs.iter().find(|n| n.id == npc.id)
+        {
+            out.push_str(&equipment_seen(&inst.equipment, registry));
         }
         return out;
     }
@@ -971,6 +992,9 @@ fn inspect(target: &str, client_id: u32, state: &GameState, depth: Depth) -> Str
         let mut out = format!("{}{}\n", found_header(&t.short, Found::Creature), t.description);
         if depth == Depth::Close {
             out.push_str(&format!("{{c}}It looks {}.{{/}}\n", health_word(m.core.health, m.core.max_health)));
+            if !m.equipment.is_empty() {
+                out.push_str(&equipment_seen(&m.equipment, registry));
+            }
         }
         return out;
     }
@@ -1066,12 +1090,12 @@ fn health_word(health: u32, max: u32) -> &'static str {
     }
 }
 
-/// What another player can see someone wearing and holding.
-fn equipment_seen(p: &Player, registry: &crate::world::ObjectRegistry) -> String {
+/// What can be seen someone wearing and holding: a player, an NPC or a creature.
+fn equipment_seen(equipment: &crate::mob::player::Equipment, registry: &crate::world::ObjectRegistry) -> String {
     let mut held = Vec::new();
     let mut worn = Vec::new();
     for slot in EquipSlot::all() {
-        if let Some(obj) = p.equipment.slot(slot) {
+        if let Some(obj) = equipment.slot(slot) {
             let name = plain_name(obj.short(registry));
             match slot {
                 EquipSlot::MainHand | EquipSlot::OffHand => held.push(name),
@@ -1080,11 +1104,13 @@ fn equipment_seen(p: &Player, registry: &crate::world::ObjectRegistry) -> String
         }
     }
     let mut out = String::new();
-    if !worn.is_empty() {
-        out.push_str(&format!("{{c}}Wearing:{{/}} {}\n", worn.join(", ")));
-    }
-    if !held.is_empty() {
-        out.push_str(&format!("{{c}}Holding:{{/}} {}\n", held.join(", ")));
+    for (heading, items) in [("Wearing", worn), ("Holding", held)] {
+        if !items.is_empty() {
+            out.push_str(&format!("{{c}}{heading}:{{/}}\n"));
+            for item in items {
+                out.push_str(&format!("  * {item}\n"));
+            }
+        }
     }
     if out.is_empty() {
         out.push_str("{c}Nothing worn or held.{/}\n");
@@ -1095,7 +1121,7 @@ fn equipment_seen(p: &Player, registry: &crate::world::ObjectRegistry) -> String
 /// Where `examine` found what it shows. Several places are searched, so the
 /// answer names the thing and, in its own colour, where it is.
 #[derive(Clone, Copy)]
-enum Found { Here, Carried, Worn, Creature, Player }
+enum Found { Here, Carried, Worn, Creature, Player, Person }
 
 fn found_header(name: &str, place: Found) -> String {
     let (color, label) = match place {
@@ -1104,6 +1130,7 @@ fn found_header(name: &str, place: Found) -> String {
         Found::Worn     => ("Y", "worn"),
         Found::Creature => ("R", "creature"),
         Found::Player   => ("M", "player"),
+        Found::Person   => ("M", "person"),
     };
     format!("{{{color}}}{} [{label}]{{/}}\n", capitalize(&plain_name(name)))
 }
@@ -1437,6 +1464,8 @@ fn undroppable_content(obj: &ObjectInstance, registry: &ObjectRegistry) -> Optio
 #[derive(Clone, Copy)]
 enum ContainerAt {
     Carried(usize),
+    /// Worn: a backpack on the back, a pouch on the belt.
+    Worn(EquipSlot),
     Locker,
 }
 
@@ -1484,6 +1513,18 @@ fn find_container(container: &str, client_id: u32, state: &GameState) -> Result<
     if let Some((idx, tmpl)) = best_container(&player.inventory) {
         return Ok((ContainerAt::Carried(idx), tmpl.clone()));
     }
+    let worn: Vec<(EquipSlot, &ObjectInstance)> = EquipSlot::all().into_iter()
+        .filter_map(|s| player.equipment.slot(s).as_ref().map(|o| (s, o)))
+        .collect();
+    let worn_container = worn.iter()
+        .filter_map(|(s, o)| {
+            let t = registry.get(&o.template_id).filter(|t| t.is_container())?;
+            Some((o.match_rank(container, registry)?, *s, t))
+        })
+        .min_by_key(|(rank, _, _)| *rank);
+    if let Some((_, slot, tmpl)) = worn_container {
+        return Ok((ContainerAt::Worn(slot), tmpl.clone()));
+    }
     if let Some((_, t)) = best_container(floor) {
         return if t.is_personal() {
             Ok((ContainerAt::Locker, t.clone()))
@@ -1491,7 +1532,7 @@ fn find_container(container: &str, client_id: u32, state: &GameState) -> Result<
             Err(ContainerError::OnFloor(t.short.clone()))
         };
     }
-    match player.inventory.iter().chain(floor).find_map(named) {
+    match player.inventory.iter().chain(worn.iter().map(|(_, o)| *o)).chain(floor).find_map(named) {
         Some(t) => Err(ContainerError::NotContainer(t.short.clone())),
         None    => Err(ContainerError::Missing),
     }
@@ -1528,14 +1569,15 @@ fn container_holds(item: &str, container: &str, client_id: u32, state: &GameStat
 
 fn container_label(at: ContainerAt, tmpl: &ObjectTemplate) -> String {
     match at {
-        ContainerAt::Carried(_) => tmpl.short.clone(),
-        ContainerAt::Locker     => format!("your {}", tmpl.names.first().map_or("locker", String::as_str)),
+        ContainerAt::Carried(_) | ContainerAt::Worn(_) => tmpl.short.clone(),
+        ContainerAt::Locker                            => format!("your {}", tmpl.names.first().map_or("locker", String::as_str)),
     }
 }
 
 fn contents_mut(player: &mut Player, at: ContainerAt) -> &mut Vec<ObjectInstance> {
     match at {
         ContainerAt::Carried(idx) => &mut player.inventory[idx].contents,
+        ContainerAt::Worn(slot)   => &mut worn_container(player, slot).contents,
         ContainerAt::Locker       => &mut player.locker,
     }
 }
@@ -1548,6 +1590,7 @@ fn is_open(player: &Player, at: ContainerAt, tmpl: &ObjectTemplate) -> bool {
     }
     match at {
         ContainerAt::Carried(idx) => player.inventory[idx].state.as_deref() == Some(OPEN),
+        ContainerAt::Worn(slot)   => player.equipment.slot(slot).as_ref().and_then(|o| o.state.as_deref()) == Some(OPEN),
         ContainerAt::Locker       => player.locker_open,
     }
 }
@@ -1555,6 +1598,7 @@ fn is_open(player: &Player, at: ContainerAt, tmpl: &ObjectTemplate) -> bool {
 fn set_open(player: &mut Player, at: ContainerAt, open: bool) {
     match at {
         ContainerAt::Carried(idx) => player.inventory[idx].state = open.then(|| OPEN.to_string()),
+        ContainerAt::Worn(slot)   => worn_container(player, slot).state = open.then(|| OPEN.to_string()),
         ContainerAt::Locker       => player.locker_open = open,
     }
 }
@@ -1562,8 +1606,15 @@ fn set_open(player: &mut Player, at: ContainerAt, open: bool) {
 fn contents(player: &Player, at: ContainerAt) -> &[ObjectInstance] {
     match at {
         ContainerAt::Carried(idx) => &player.inventory[idx].contents,
+        ContainerAt::Worn(slot)   => player.equipment.slot(slot).as_ref().map_or(&[], |o| o.contents.as_slice()),
         ContainerAt::Locker       => &player.locker,
     }
+}
+
+/// The worn container `find_container` just found: nothing between the two
+/// can take it off.
+fn worn_container(player: &mut Player, slot: EquipSlot) -> &mut ObjectInstance {
+    player.equipment.slot_mut(slot).as_mut().expect("a worn container found a moment ago")
 }
 
 fn cmd_put_in(item: &str, container: &str, client_id: u32, state: &mut GameState) -> String {
@@ -1573,7 +1624,7 @@ fn cmd_put_in(item: &str, container: &str, client_id: u32, state: &mut GameState
     };
     let registry = &state.world.object_registry;
     let Some(player) = state.players.get_mut(&client_id) else { return String::new() };
-    let con_idx = match at { ContainerAt::Carried(i) => Some(i), ContainerAt::Locker => None };
+    let con_idx = match at { ContainerAt::Carried(i) => Some(i), _ => None };
 
     let item_idx = player.inventory.iter().enumerate()
         .filter(|(idx, _)| Some(*idx) != con_idx)
@@ -1753,9 +1804,9 @@ fn cmd_open(target: &str, client_id: u32, state: &mut GameState) -> String {
     }
     set_open(player, at, true);
     let opened = match at {
-        ContainerAt::Locker     => format!("The keypad reads your transit ID and locker {} swings open.\n",
+        ContainerAt::Locker                            => format!("The keypad reads your transit ID and locker {} swings open.\n",
             crate::creation::locker_number(&player.character_id)),
-        ContainerAt::Carried(_) => format!("You open {label}.\n"),
+        ContainerAt::Carried(_) | ContainerAt::Worn(_) => format!("You open {label}.\n"),
     };
     format!("{opened}{}", cmd_look_in(target, client_id, state))
 }
@@ -2014,7 +2065,7 @@ fn cmd_wield(target: &str, client_id: u32, state: &mut GameState) -> String {
     format!("You wield {}.\n", short)
 }
 
-fn cmd_wear(target: &str, client_id: u32, state: &mut GameState) -> String {
+fn cmd_equip(target: &str, client_id: u32, state: &mut GameState) -> String {
     let registry = &state.world.object_registry;
     let player = match state.players.get(&client_id) {
         Some(p) => p,
@@ -2029,28 +2080,33 @@ fn cmd_wear(target: &str, client_id: u32, state: &mut GameState) -> String {
         Some(x) => x,
     };
 
-    if !matches!(tmpl.category, ObjectCategory::Armor) {
-        return format!("You can't wear {}.\n", tmpl.short);
-    }
-
     let slot = match tmpl.equip_slot {
-        Some(s) => s,
-        None    => return format!("{} has no equipment slot defined.\n", tmpl.short),
+        Some(s) if s != EquipSlot::MainHand                  => s,
+        _ if matches!(tmpl.category, ObjectCategory::Weapon) => return cmd_wield(target, client_id, state),
+        _                                                    => return format!("You can't wear {}.\n", tmpl.short),
     };
 
     let player = state.players.get(&client_id).unwrap();
-    if let Some(current) = player.equipment.slot(slot) {
-        let cur_short = current.short(registry).to_string();
-        return format!(
-            "You are already wearing {} on your {}. Remove it first.\n",
-            cur_short, slot.label()
-        );
+    let Some(slot) = player.equipment.free_position(slot) else {
+        if slot.positions().len() > 1 {
+            return format!("You already wear something on each {}. Remove one first.\n", slot.kind());
+        }
+        let cur_short = player.equipment.slot(slot).as_ref().map_or("something", |o| o.short(registry)).to_string();
+        return format!("You are already wearing {} on your {}. Remove it first.\n", cur_short, slot.label());
+    };
+    if slot == EquipSlot::OffHand
+        && let Some(weapon) = player.equipment.two_handed(registry)
+    {
+        return format!("{} takes both hands. Remove it first.\n", capitalize(weapon.short(registry)));
     }
 
     let obj = state.players.get_mut(&client_id).unwrap().inventory.remove(idx);
     let short = obj.short(registry).to_string();
     *state.players.get_mut(&client_id).unwrap().equipment.slot_mut(slot) = Some(obj);
-    format!("You wear {} on your {}.\n", short, slot.label())
+    match slot {
+        EquipSlot::OffHand => format!("You hold {} in your off hand.\n", short),
+        _                  => format!("You wear {} on your {}.\n", short, slot.label()),
+    }
 }
 
 fn cmd_remove(target: &str, client_id: u32, state: &mut GameState) -> String {
@@ -2083,7 +2139,7 @@ fn cmd_equipment(client_id: u32, state: &GameState) -> String {
             Some(obj) => format!("{} ({})", obj.short(registry), obj.condition.colored_label()),
             None      => "\u{2014}".to_string(),
         };
-        out.push_str(&format!("  {:<12}{}\n", format!("{}:", slot.label()), entry));
+        out.push_str(&format!("  {:<19}{}\n", format!("{}:", slot.label()), entry));
     }
     out
 }
@@ -2389,7 +2445,7 @@ mod tests {
         let p = state.players.get_mut(&CLIENT).unwrap();
         p.inventory = vec![bound("ann"), bound("tester")];
         p.locker = vec![bound("ann")];
-        p.equipment.body = Some(bound("ann"));
+        p.equipment.torso = Some(bound("ann"));
 
         assert_eq!(state.remove_bound("ann"), 6);
         let room = &state.world.get_room(ROOM_ID).unwrap().objects;
@@ -2398,7 +2454,7 @@ mod tests {
         assert!(state.world.get_area(area).unwrap().objects.iter().all(|o| o.bound_to.is_none()));
         let p = &state.players[&CLIENT];
         assert_eq!(p.inventory.len(), 1, "the player's own bound item stays");
-        assert!(p.locker.is_empty() && p.equipment.body.is_none());
+        assert!(p.locker.is_empty() && p.equipment.torso.is_none());
     }
 
     fn gmcp(state: &mut GameState) -> Vec<(u32, String, serde_json::Value)> {
@@ -3344,7 +3400,7 @@ mod tests {
         let mut suit = state.world.object_registry["bag"].clone();
         suit.id = "suit".into();
         suit.capacity = 0;
-        suit.equip_slot = Some(crate::world::object::EquipSlot::Body);
+        suit.equip_slot = Some(crate::world::object::EquipSlot::Torso);
         state.world.object_registry.insert("suit".into(), suit);
         for id in [crate::creation::TRANSIT_RECORD, crate::creation::SURVIVAL_GUIDE] {
             let mut t = state.world.object_registry["pebble"].clone();
@@ -3364,12 +3420,12 @@ mod tests {
         }
         state.outfit_new_character(CLIENT, &draft);
         let p = &state.players[&CLIENT];
-        assert_eq!(p.equipment.body.as_ref().map(|o| o.template_id.as_str()), Some("suit"));
+        assert_eq!(p.equipment.torso.as_ref().map(|o| o.template_id.as_str()), Some("suit"));
         let ids: Vec<&str> = p.locker.iter().map(|o| o.template_id.as_str()).collect();
         assert_eq!(ids, vec![crate::creation::TRANSIT_RECORD, crate::creation::SURVIVAL_GUIDE, "bag", "pebble", "pebble"]);
         let snap = state.snapshot_character(CLIENT).unwrap();
         assert_eq!(snap.locker.len(), 5, "the first save carries the locker");
-        assert!(snap.equipment.body.is_some(), "and the clothes");
+        assert!(snap.equipment.torso.is_some(), "and the clothes");
     }
 
     #[test]
@@ -3793,7 +3849,7 @@ mod tests {
         state.players.get_mut(&CLIENT).unwrap().equipment.main_hand = Some(pebble);
         state.add_player(7, "brin-id", "Brin", start_loc());
         let (out, _) = execute(Command::Examine("tester".into()), 7, &mut state);
-        assert!(out.contains("Holding:{/} a pebble called '{{R}Red'"), "{out}");
+        assert!(out.contains("Holding:{/}\n  * a pebble called '{{R}Red'"), "{out}");
     }
 
     #[test]
@@ -3829,6 +3885,28 @@ mod tests {
     }
 
     #[test]
+    fn examine_shows_what_a_creature_wears() {
+        let mut state = make_state();
+        for t in [crate::mob::player::gear_tests::gear("harness", "torso", false),
+                  crate::mob::player::gear_tests::gear("spear", "weapon", false)] {
+            state.world.object_registry.insert(t.id.clone(), t);
+        }
+        let tmpl: MonsterTemplate = serde_json::from_value(serde_json::json!({
+            "id": "raider", "names": ["raider"], "short": "a raider",
+            "description": "A scarred raider.", "room_look": "A raider lurks here.",
+            "health_min": 5, "health_max": 5, "equipment": ["harness", "spear"],
+            "combat": { "attack": 1, "defense": 1, "damage_min": 1, "damage_max": 2, "xp_value": 1 },
+        })).unwrap();
+        state.world.mob_registry.insert(tmpl.id.clone(), tmpl.clone());
+        let raider = MonsterInstance::spawn(901, &tmpl, start_loc()).dressed(&tmpl, &state.world.object_registry);
+        state.monsters.insert(901, raider);
+        let (out, _) = execute(Command::Examine("raider".into()), CLIENT, &mut state);
+        assert!(out.ends_with("{c}It looks unhurt.{/}\n{c}Wearing:{/}\n  * a harness\n{c}Holding:{/}\n  * a spear\n"), "{out}");
+        let (out, _) = execute(Command::LookAt("raider".into()), CLIENT, &mut state);
+        assert!(!out.contains("Wearing"), "a glance shows no gear: {out}");
+    }
+
+    #[test]
     fn examine_finds_a_creature_here() {
         let mut state = make_state();
         let tmpl: MonsterTemplate = serde_json::from_value(serde_json::json!({
@@ -3842,7 +3920,7 @@ mod tests {
         let (out, _) = execute(Command::LookAt("mur".into()), CLIENT, &mut state);
         assert_eq!(out, "{R}A murththex [creature]{/}\nA low, many-legged scavenger.\n");
         let (out, _) = execute(Command::Examine("mur".into()), CLIENT, &mut state);
-        assert!(out.ends_with("scavenger.\n{c}It looks unhurt.{/}\n"), "examine adds its condition: {out}");
+        assert!(out.ends_with("scavenger.\n{c}It looks unhurt.{/}\n"), "examine adds its condition, and nothing worn: {out}");
         state.monsters.get_mut(&900).unwrap().dead = true;
         let (out, _) = execute(Command::Examine("mur".into()), CLIENT, &mut state);
         assert!(out.contains("You don't see any 'mur' here."), "a dead one is gone: {out}");
@@ -4099,7 +4177,7 @@ mod tests {
             look:        None,
             category: ObjectCategory::Armor,
             weight: Default::default(), bulk: Default::default(), material: Default::default(),
-            flags: vec![], value: 50, equip_slot: Some(EquipSlot::Body), health_restore: 0, consume_message: None, capacity: 0,
+            flags: vec![], value: 50, equip_slot: Some(EquipSlot::Torso), health_restore: 0, consume_message: None, capacity: 0,
             state_lines: None, permanence: None, minimum_stage: None,
             connects_to_room: None, direction: None, coherence_driven: false, persist_state: false,
         });
@@ -4151,32 +4229,88 @@ mod tests {
     #[test]
     fn wear_moves_armor_to_correct_slot() {
         let mut state = make_state_with_equip_items();
-        let (out, _) = execute(Command::Wear("vest".to_string()), CLIENT, &mut state);
+        let (out, _) = execute(Command::Equip("vest".to_string()), CLIENT, &mut state);
         assert!(out.contains("wear"), "got: {out}");
-        assert!(state.players[&CLIENT].equipment.body.is_some());
+        assert!(state.players[&CLIENT].equipment.torso.is_some());
     }
 
     #[test]
     fn wear_blocked_when_slot_occupied() {
         let mut state = make_state_with_equip_items();
-        execute(Command::Wear("vest".to_string()), CLIENT, &mut state);
+        execute(Command::Equip("vest".to_string()), CLIENT, &mut state);
         // Add a second vest to inventory to try wearing
         state.players.get_mut(&CLIENT).unwrap().inventory.push(ObjectInstance::new("vest"));
-        let (out, _) = execute(Command::Wear("vest".to_string()), CLIENT, &mut state);
+        let (out, _) = execute(Command::Equip("vest".to_string()), CLIENT, &mut state);
         assert!(out.contains("already wearing"), "got: {out}");
     }
 
+    fn give_gear(state: &mut GameState, items: &[(&str, &str, bool)]) {
+        for (id, slot, two_handed) in items {
+            let t = crate::mob::player::gear_tests::gear(id, slot, *two_handed);
+            state.world.object_registry.insert(t.id.clone(), t);
+            state.players.get_mut(&CLIENT).unwrap().inventory.push(ObjectInstance::new(*id));
+        }
+    }
+
     #[test]
-    fn wear_non_armor_rejected() {
+    fn two_rings_go_on_two_fingers() {
         let mut state = make_state_with_equip_items();
-        let (out, _) = execute(Command::Wear("knife".to_string()), CLIENT, &mut state);
-        assert!(out.contains("can't wear"), "got: {out}");
+        give_gear(&mut state, &[("band", "ring", false), ("signet", "ring", false), ("opal", "ring", false)]);
+        let wear = |s: &mut GameState, what: &str| execute(Command::Equip(what.into()), CLIENT, s).0;
+        assert_eq!(wear(&mut state, "band"), "You wear a band on your left ring finger.\n");
+        assert_eq!(wear(&mut state, "signet"), "You wear a signet on your right ring finger.\n");
+        assert_eq!(wear(&mut state, "opal"), "You already wear something on each ring finger. Remove one first.\n");
+        execute(Command::Remove("band".into()), CLIENT, &mut state);
+        assert_eq!(wear(&mut state, "opal"), "You wear a opal on your left ring finger.\n");
+        let out = execute(Command::Equipment, CLIENT, &mut state).0;
+        assert!(out.contains("  left ring finger:  a opal (") && out.contains("  right ring finger: a signet ("), "{out}");
+    }
+
+    #[test]
+    fn the_off_hand_stays_free_under_a_two_handed_weapon() {
+        let mut state = make_state_with_equip_items();
+        give_gear(&mut state, &[("rifle", "weapon", true), ("buckler", "off_hand", false)]);
+        execute(Command::Wield("rifle".into()), CLIENT, &mut state);
+        let out = execute(Command::Equip("buckler".into()), CLIENT, &mut state).0;
+        assert_eq!(out, "A rifle takes both hands. Remove it first.\n");
+        assert!(state.players[&CLIENT].equipment.off_hand.is_none());
+    }
+
+    #[test]
+    fn a_worn_backpack_holds_things() {
+        let mut state = make_state_with_equip_items();
+        give_gear(&mut state, &[("pack", "back", false), ("belt", "waist", false)]);
+        state.world.object_registry.get_mut("pack").unwrap().capacity = 5;
+        assert_eq!(execute(Command::Equip("pack".into()), CLIENT, &mut state).0, "You wear a pack on your back.\n");
+        assert_eq!(execute(Command::Equip("belt".into()), CLIENT, &mut state).0, "You wear a belt on your waist.\n");
+        let put = Command::PutIn { item: "gloves".into(), container: "pack".into() };
+        assert_eq!(execute(put, CLIENT, &mut state).0, "You put work gloves in a pack.\n");
+        assert_eq!(state.players[&CLIENT].equipment.back.as_ref().unwrap().contents.len(), 1);
+        assert!(execute(Command::LookIn("pack".into()), CLIENT, &mut state).0.contains("work gloves"));
+        let get = Command::GetFrom { item: "gloves".into(), container: "pack".into() };
+        assert!(execute(get, CLIENT, &mut state).0.contains("work gloves"));
+        assert!(state.players[&CLIENT].inventory.iter().any(|o| o.template_id == "gloves"));
+        let put = Command::PutIn { item: "vest".into(), container: "belt".into() };
+        assert!(execute(put, CLIENT, &mut state).0.contains("isn't a container"), "a worn non-container is named as such");
+    }
+
+    #[test]
+    fn equip_wields_a_weapon_and_refuses_what_has_no_slot() {
+        let mut state = make_state_with_equip_items();
+        let (out, _) = execute(Command::Equip("knife".to_string()), CLIENT, &mut state);
+        assert!(out.contains("You wield"), "got: {out}");
+        assert_eq!(state.players[&CLIENT].equipment.main_hand.as_ref().unwrap().template_id, "knife");
+        give_gear(&mut state, &[("rock", "head", false)]);
+        state.world.object_registry.get_mut("rock").unwrap().equip_slot = None;
+        state.world.object_registry.get_mut("rock").unwrap().category = ObjectCategory::Tool;
+        let (out, _) = execute(Command::Equip("rock".to_string()), CLIENT, &mut state);
+        assert_eq!(out, "You can't wear a rock.\n");
     }
 
     #[test]
     fn remove_returns_item_to_inventory() {
         let mut state = make_state_with_equip_items();
-        execute(Command::Wear("gloves".to_string()), CLIENT, &mut state);
+        execute(Command::Equip("gloves".to_string()), CLIENT, &mut state);
         assert!(state.players[&CLIENT].equipment.hands.is_some());
         let (out, _) = execute(Command::Remove("gloves".to_string()), CLIENT, &mut state);
         assert!(out.contains("remove"), "got: {out}");

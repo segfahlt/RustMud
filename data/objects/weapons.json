@@ -1,0 +1,111 @@
+{
+  "object_templates": [
+    {
+      "id": "machete",
+      "names": ["machete"],
+      "short": "a machete",
+      "room_look": "A machete lies here.",
+      "description": "A heavy-bladed machete with a riveted wooden grip. The edge has been resharpened so often it has a slight curve inward. Alien stems have stained the steel a faint green.",
+      "category": "weapon",
+      "weight": "medium",
+      "bulk": "medium",
+      "material": "metal",
+      "flags": ["EARTH_ORIGIN"],
+      "value": 30
+    },
+    {
+      "id": "glass_knife",
+      "names": ["knife", "glass knife", "impact-glass knife"],
+      "short": "an impact-glass knife",
+      "room_look": "An impact-glass knife lies here.",
+      "description": "A knife knapped from a single shard of crater glass, its handle wrapped in cord. The edge is finer than steel and chips if it is used carelessly.",
+      "category": "weapon",
+      "weight": "light",
+      "bulk": "small",
+      "material": "crystal",
+      "flags": ["SETTLER_MADE"],
+      "value": 35
+    },
+    {
+      "id": "fishing_spear",
+      "names": ["spear", "fishing spear", "barbed spear"],
+      "short": "a barbed fishing spear",
+      "room_look": "A barbed fishing spear lies here.",
+      "description": "A long spear with a shaft of seasoned bluff wood and three barbed tines of filed shell. Old scratches on the tines show where something in the bay fought back.",
+      "category": "weapon",
+      "weight": "medium",
+      "bulk": "large",
+      "material": "alien_organic",
+      "flags": ["SETTLER_MADE", "TWO_HANDED"],
+      "value": 25
+    },
+    {
+      "id": "service_pistol",
+      "names": ["pistol", "sidearm", "service pistol"],
+      "short": "a service pistol",
+      "room_look": "A service pistol lies here.",
+      "description": "A compact semi-automatic with a scuffed polymer frame. The grip tape has been rewrapped by hand. A Colonial Logistics serial number is etched along the slide.",
+      "category": "weapon",
+      "weight": "light",
+      "bulk": "small",
+      "material": "metal",
+      "flags": ["CORPORATE_ISSUE", "RESTRICTED"],
+      "value": 150
+    },
+    {
+      "id": "security_rifle",
+      "names": ["rifle", "security rifle"],
+      "short": "a Corporate security rifle",
+      "room_look": "A Corporate security rifle lies here.",
+      "description": "A short-barrelled carbine with a folding stock and a matte grey finish. The sling is fresh webbing. A biometric lock sits behind the trigger guard, its status light a steady green.",
+      "category": "weapon",
+      "weight": "heavy",
+      "bulk": "large",
+      "material": "composite",
+      "flags": ["CORPORATE_ISSUE", "RESTRICTED", "TWO_HANDED"],
+      "value": 400
+    },
+    {
+      "id": "riot_shield",
+      "names": ["shield", "riot shield"],
+      "short": "a riot shield",
+      "room_look": "A riot shield lies here.",
+      "description": "A curved shield of clear polycarbonate with a Corporate Security stencil across the top. The surface is scored with fine scratches, some of them parallel in sets of four.",
+      "category": "armor",
+      "weight": "heavy",
+      "bulk": "large",
+      "material": "composite",
+      "flags": ["CORPORATE_ISSUE"],
+      "value": 80,
+      "equip_slot": "off_hand"
+    },
+    {
+      "id": "scalehide_buckler",
+      "names": ["buckler", "shield", "scale-hide buckler"],
+      "short": "a scale-hide buckler",
+      "room_look": "A scale-hide buckler lies here.",
+      "description": "A small round shield of scaled bay hide stretched over a bent-wood frame. The scales overlap toward the rim, so a blow slides off instead of biting.",
+      "category": "armor",
+      "weight": "light",
+      "bulk": "medium",
+      "material": "alien_organic",
+      "flags": ["SETTLER_MADE"],
+      "value": 30,
+      "equip_slot": "off_hand"
+    },
+    {
+      "id": "hand_lantern",
+      "names": ["lantern", "hand lantern"],
+      "short": "a hand lantern",
+      "room_look": "A hand lantern lies here.",
+      "description": "A battery lantern with a folding handle and a cracked lens patched with clear tape. It throws a warm yellow light that does not reach far.",
+      "category": "tool",
+      "weight": "light",
+      "bulk": "medium",
+      "material": "composite",
+      "flags": ["EARTH_ORIGIN", "LIGHT_SOURCE"],
+      "value": 20,
+      "equip_slot": "off_hand"
+    }
+  ]
+}

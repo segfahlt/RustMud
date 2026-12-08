@@ -348,7 +348,7 @@
       "material": "fabric",
       "flags": ["CORPORATE_ISSUE"],
       "value": 25,
-      "equip_slot": "body"
+      "equip_slot": "torso"
     },
     {
       "id": "survey_kit",
@@ -534,7 +534,7 @@
       "material": "fabric",
       "flags": ["EARTH_ORIGIN"],
       "value": 30,
-      "equip_slot": "body"
+      "equip_slot": "torso"
     },
     {
       "id": "personal_sidearm",
@@ -1000,7 +1000,7 @@
       "material": "fabric",
       "flags": ["CORPORATE_ISSUE"],
       "value": 5,
-      "equip_slot": "body"
+      "equip_slot": "torso"
     },
     {
       "id": "colony_boots",
@@ -1028,7 +1028,7 @@
       "material": "fabric",
       "flags": ["CORPORATE_ISSUE"],
       "value": 20,
-      "equip_slot": "body"
+      "equip_slot": "torso"
     },
     {
       "id": "engineer_coveralls",
@@ -1042,7 +1042,7 @@
       "material": "fabric",
       "flags": ["CORPORATE_ISSUE"],
       "value": 30,
-      "equip_slot": "body"
+      "equip_slot": "torso"
     },
     {
       "id": "field_jacket",
@@ -1056,7 +1056,7 @@
       "material": "fabric",
       "flags": ["CORPORATE_ISSUE"],
       "value": 30,
-      "equip_slot": "body"
+      "equip_slot": "torso"
     },
     {
       "id": "mining_coveralls",
@@ -1070,7 +1070,7 @@
       "material": "fabric",
       "flags": ["CORPORATE_ISSUE"],
       "value": 30,
-      "equip_slot": "body"
+      "equip_slot": "torso"
     },
     {
       "id": "business_suit",
@@ -1084,7 +1084,7 @@
       "material": "fabric",
       "flags": ["EARTH_ORIGIN"],
       "value": 60,
-      "equip_slot": "body"
+      "equip_slot": "torso"
     },
     {
       "id": "court_suit",
@@ -1098,7 +1098,7 @@
       "material": "fabric",
       "flags": ["EARTH_ORIGIN"],
       "value": 60,
-      "equip_slot": "body"
+      "equip_slot": "torso"
     },
     {
       "id": "admin_uniform",
@@ -1112,7 +1112,7 @@
       "material": "fabric",
       "flags": ["CORPORATE_ISSUE"],
       "value": 25,
-      "equip_slot": "body"
+      "equip_slot": "torso"
     }
   ],
   "rooms": [

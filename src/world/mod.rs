@@ -7,6 +7,7 @@ pub mod hex;
 pub mod loader;
 pub mod mob_gen;
 pub mod mob_template;
+pub mod npc_template;
 pub mod object;
 pub mod room;
 pub mod worldmap;
@@ -60,6 +61,7 @@ pub struct World {
     pub rooms:           HashMap<u32, Room>,
     pub object_registry: ObjectRegistry,
     pub mob_registry:    MobRegistry,
+    pub npc_templates:   HashMap<String, npc_template::NpcTemplate>,
     pub world_map:       WorldMap,
     room_id_seq:         AtomicU32,
     mob_id_seq:          AtomicU32,
@@ -76,6 +78,7 @@ impl World {
             rooms:           HashMap::new(),
             object_registry: HashMap::new(),
             mob_registry:    HashMap::new(),
+            npc_templates:   HashMap::new(),
             world_map:       WorldMap::empty(),
             room_id_seq:     AtomicU32::new(0),
             mob_id_seq:      AtomicU32::new(0),
@@ -302,6 +305,23 @@ impl World {
             errors.push(format!("Only one personal container template is supported; found {}", personal.join(", ")));
         }
 
+
+        let mut npcs: Vec<&npc_template::NpcTemplate> = self.npc_templates.values().collect();
+        npcs.sort_by(|a, b| a.id.cmp(&b.id));
+        for npc in npcs {
+            errors.extend(npc.problems());
+            if !self.rooms.contains_key(&npc.home_room) {
+                errors.push(format!("npc '{}': home_room {} does not exist", npc.id, npc.home_room));
+            }
+            let (_, problems) = crate::mob::player::Equipment::outfit(&npc.equipment, &self.object_registry);
+            errors.extend(problems.into_iter().map(|p| format!("npc '{}': {p}", npc.id)));
+        }
+        let mut mobs: Vec<&MonsterTemplate> = self.mob_registry.values().collect();
+        mobs.sort_by(|a, b| a.id.cmp(&b.id));
+        for mob in mobs {
+            let (_, problems) = crate::mob::player::Equipment::outfit(&mob.equipment, &self.object_registry);
+            errors.extend(problems.into_iter().map(|p| format!("creature '{}': {p}", mob.id)));
+        }
         errors
     }
 

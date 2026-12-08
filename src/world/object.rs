@@ -56,26 +56,59 @@ impl ObjectCategory {
 pub enum EquipSlot {
     MainHand,
     OffHand,
-    Body,
     Head,
+    Neck,
+    #[serde(alias = "body")]
+    Torso,
+    Back,
+    Waist,
     Hands,
+    /// Templates say "ring"; a ring goes on whichever ring finger is free.
+    #[serde(rename = "ring")]
+    RingLeft,
+    #[serde(rename = "ring_right")]
+    RingRight,
+    Legs,
     Feet,
 }
 
 impl EquipSlot {
-    pub fn all() -> [EquipSlot; 6] {
-        [EquipSlot::MainHand, EquipSlot::OffHand, EquipSlot::Body,
-         EquipSlot::Head, EquipSlot::Hands, EquipSlot::Feet]
+    pub fn all() -> [EquipSlot; 12] {
+        [EquipSlot::MainHand, EquipSlot::OffHand, EquipSlot::Head, EquipSlot::Neck,
+         EquipSlot::Torso, EquipSlot::Back, EquipSlot::Waist, EquipSlot::Hands,
+         EquipSlot::RingLeft, EquipSlot::RingRight, EquipSlot::Legs, EquipSlot::Feet]
+    }
+
+    /// Where something made for this slot can go, in the order tried.
+    pub fn positions(self) -> Vec<EquipSlot> {
+        match self {
+            EquipSlot::RingLeft | EquipSlot::RingRight => vec![EquipSlot::RingLeft, EquipSlot::RingRight],
+            other                                      => vec![other],
+        }
+    }
+
+    /// The slot named as a kind of place, for messages that cover both ring fingers.
+    pub fn kind(self) -> &'static str {
+        match self {
+            EquipSlot::RingLeft | EquipSlot::RingRight => "ring finger",
+            other                                      => other.label(),
+        }
     }
 
     pub fn label(self) -> &'static str {
         match self {
-            EquipSlot::MainHand => "main hand",
-            EquipSlot::OffHand  => "off hand",
-            EquipSlot::Body     => "body",
-            EquipSlot::Head     => "head",
-            EquipSlot::Hands    => "hands",
-            EquipSlot::Feet     => "feet",
+            EquipSlot::MainHand  => "main hand",
+            EquipSlot::OffHand   => "off hand",
+            EquipSlot::Head      => "head",
+            EquipSlot::Neck      => "neck",
+            EquipSlot::Torso     => "torso",
+            EquipSlot::Back      => "back",
+            EquipSlot::Waist     => "waist",
+            EquipSlot::Hands     => "hands",
+            EquipSlot::RingLeft  => "left ring finger",
+            EquipSlot::RingRight => "right ring finger",
+            EquipSlot::Legs      => "legs",
+            EquipSlot::Feet      => "feet",
         }
     }
 }

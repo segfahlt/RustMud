@@ -89,6 +89,7 @@ mod tests {
             faction: None, respawn_secs: 60, chance_of_loot: 0, loot_table: vec![],
             food_chain_tier: crate::world::FoodChainTier::Grazer,
             generated: false,
+            equipment: Vec::new(),
         };
         MonsterInstance::spawn(2, &tmpl, loc())
     }

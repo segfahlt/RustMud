@@ -119,7 +119,7 @@
       "category": "armor",
       "weight": "medium", "bulk": "medium", "material": "composite",
       "flags": ["CORPORATE_ISSUE"],
-      "equip_slot": "body",
+      "equip_slot": "torso",
       "value": 120
     },
     {
