@@ -80,5 +80,5 @@ The alien biochemistry has immediate practical consequences:
 
 - **Alien food requires characterization.** The trihelix amino acid set produces novel compounds in all native organic material. Most is safe in moderate quantities after preparation; some is not. Unknown species should be treated with caution until characterized.
 - **Alien medicines work.** Some resonance metabolites have medical effects that Earth compounds cannot match. The mechanisms are not understood from first principles. Colonial medicine uses empirical protocols.
-- **Alien poisons are selective.** Toxins that work through field locus disruption are harmless to baseline-unnattuned humans and lethal to native fauna. This selectivity changes as attunement develops.
+- **Alien poisons are selective.** Toxins that work through field locus disruption are harmless to baseline-unattuned humans and lethal to native fauna. This selectivity changes as attunement develops.
 - **Materials behave unexpectedly.** Alien structural materials and organic compounds sometimes have properties that do not match their apparent physical characteristics. Some materials become chemically unstable outside high-coherence zones when their field locus component collapses. Handle unknown materials carefully.

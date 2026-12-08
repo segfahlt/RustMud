@@ -1,6 +1,14 @@
 # Object System — The Eye
 
-Status: **Draft** — framework decisions made, ready for implementation planning
+Status: **Implemented (core)** — see `src/world/object.rs` and `src/game/{items,containers,equipment}.rs`.
+
+> **Implementation sync (2026-12-08):** The original draft below predates several settled changes in `src/world/object.rs` and `src/persist.rs`:
+> - **Unified with fixtures:** Fixed-in-place fixtures are `ObjectTemplate`/`ObjectInstance` with fixture `ObjectCategory` variants (`structural`, `crafting_station`, `environmental`, `toggle`, `commerce`, `coherence`).
+> - **Template paths:** Global templates live in `data/objects/*.json` (`accessories.json`, `clothing.json`, `weapons.json`); zone- and building-local templates live inline under `object_templates` in `data/zones/*.json` and `data/buildings/*.json`.
+> - **12 equipment slots (`EquipSlot`):** `main_hand`, `off_hand`, `head`, `neck`, `torso` (alias `body`), `back`, `waist`, `hands`, `ring` (two ring fingers; `ring_right` in saves), `legs`, `feet` (no `face` or `wrist`).
+> - **Physical properties:** `Weight` (`tiny`, `light`, `medium`, `heavy`), separate `Bulk` (`tiny`, `small`, `medium`, `large`, `huge`), and `Material`.
+> - **Instance fields (`ObjectInstance`):** `id`, `template_id`, `state`, `quantity`, `contents`, `custom_name`, `custom_desc`, `bound_to`, `properties`. Personal locker contents persist in `CharacterSave.locker`, not `WorldSave`.
+> - **Flags (`ObjectFlag`):** Includes `PERSONAL`, `CLOSEABLE`, `ALIEN_MADE`, `SALVAGED`, `PERISHABLE`, `RESTRICTED` (category covers `consumable`/`container`; weapons are wieldable by category).
 
 ---
 

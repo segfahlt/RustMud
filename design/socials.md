@@ -52,6 +52,5 @@ Each social needs up to four strings:
 
 ## Dependencies
 
-- Communication phase (Phase 5 in roadmap)
-- `say`, `tell`, `emote` commands (same phase)
-- Mob/player lookup by name in room (needed for targeting)
+- Communication phase (Phase 5 in roadmap — `say`, `tell`, `whisper`, `yell`, `gossip`, `ooc`, `faction` are already built; `emote` is still planned)
+- Mob/player lookup by name in room (already implemented in `src/names.rs`)

@@ -27,6 +27,7 @@ CommandDef {
     category: Category::Communication,
     usage: "say <message>",
     description: "Say something to everyone in your location.",
+    details: "",
     parse: parse_say,
 },
 ```
@@ -41,7 +42,9 @@ CommandDef {
 | 10 | Core commands (`look`, `examine`, `go`, `enter`, `help`, `inventory`, `quit`, ...) |
 | 15 | Item and chat commands (`get`, `drop`, `read`, `say`, `tell`, `yell`, ...) |
 | 16 | `remove` (so `r`/`re` is read; `rem` reaches remove) |
-| 20 | Rarely abbreviated and admin commands (`drink`, `teleport`, `shutdown`, `reboot`) |
+| 20 | Rarely abbreviated and admin commands (`drink`, `open`, `close`, `talk`, `ask`, `teleport`, `shutdown`, `reboot`) |
+| 30 | Utility & diagnostic commands (`time`, `pref`, `describe`, `areainfo`, `eventlog`) |
+| 99 | Internal/fallback forms (`getfrom`) |
 
 Lower number = higher priority. When a prefix matches multiple commands, the lowest priority number wins. If the best two matches share a priority, the player gets `AmbiguousCommand`; the `no_prefix_is_ambiguous` test in `registry.rs` fails if any prefix of any command name is ambiguous, so pick priorities that avoid ties.
 
@@ -59,8 +62,8 @@ Use aliases for shortcuts that can't be expressed as name prefixes — special c
 
 ### Arguments
 
-`parse()` lowercases the arguments before your `parse` function sees them, except for `Communication` commands,
-which receive the player's text as typed. Any player text shown to other players must go through
+`parse()` lowercases the arguments before your `parse` function sees them, except for `Communication` commands
+and `describe`, which receive the player's text as typed. Any player text shown to other players must go through
 `escape_player_text()` (`src/color.rs`) so it cannot inject colour codes or control characters.
 
 ---

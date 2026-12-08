@@ -1,6 +1,6 @@
 # World Structure
 
-Status: **Active** — authoritative reference for the three-tier world model. All other design docs defer to this one for structural definitions.
+Status: **Active (core implemented)** — authoritative reference for the three-tier world model (`src/world/`). Note: in code, `Area` stores `stride: u32`, `offset: u32`, and `evolution: Evolution` (`src/world/area.rs`); `Room` stores `id`, `name`, `description`, `breadcrumb_zone`, `breadcrumb_building`, `exits`, `objects`, `mobs` (`src/world/room.rs`); and fixtures are unified into `ObjectTemplate`/`ObjectInstance`.
 
 ---
 
@@ -241,10 +241,10 @@ Players move through the world as a flat node graph — Areas and Rooms are both
 
 ### Navigation Modes
 
-**Area mode** — player is in an Area (outdoor, AI-generated):
-- Valid exit directions: `N, S, NE, NW, SE, SW`
-- No `E`, `W`, `Up`, or `Down` exits on Areas
-- Enforced at load time: Area exits outside this set are a validation error
+**Area mode** — player is in an Area (outdoor):
+- Valid exit directions: all 8 horizontal directions (`N, S, E, W, NE, NW, SE, SW`)
+- No `Up` or `Down` exits on Areas
+- Enforced at load time (`src/world/mod.rs`) and movement time (`src/game/movement.rs`)
 
 **Room mode** — player is in a Room (interior, builder-authored):
 - Valid exit directions: `N, S, E, W, NE, NW, SE, SW, Up, Down`
@@ -296,7 +296,7 @@ This prevents accidental Room entry when a path and a building entrance share th
 
 Rooms are assigned globally unique `u32` IDs by the server. The current sequence is stored in `data/state/last_room_id` as a single integer. On startup the server loads this into an in-memory atomic counter. OLC room creation and player `build` commands both increment the counter and claim the next ID. The file is flushed on graceful shutdown.
 
-**OLC is the sole room-creation path.** No hand-crafted room JSON files are loaded from disk (outside of the initial migration of existing Firstfall data). This makes the server the single authority on ID assignment — collisions are impossible.
+**Room files vs. OLC:** Hand-crafted building interiors are currently loaded from `data/buildings/*.json` (`src/world/loader.rs`). Once OLC is implemented, server-created rooms will claim IDs from `data/state/last_room_id` so the server remains the single authority on runtime ID assignment.
 
 ### Location Breadcrumb (display)
 
@@ -360,7 +360,7 @@ Coherence fixtures (`coherence_driven: true`) can exist in either tier. In Areas
 
 ## Open Questions
 
-- **Last-area tracking**: On death or `recall` from inside a Room cluster, the game places the player back in an Area. Normal Room→Area exits resolve via FixtureRef automatically. Death (no exit taken) needs a `last_area: AreaRef` field on the character save, updated every time a player enters a Room from an Area. Implementation is straightforward; the field just needs to be added to `CharacterSave`.
+- **Last-area tracking (implemented):** `last_area: Option<PlayerLocation>` is stored on `CharacterSave` (`src/persist.rs`) and updated when entering a Room cluster from an Area.
 - **Zone radius_steps**: Should this vary by biome (dense forest = smaller zones, open plains = larger) or be uniform?
 - **Room demolition**: Can player-built Rooms be demolished? What happens to the entrance fixture on the Area when they are?
 - **Building ownership transfer**: How does a player-built structure transfer to another player or to the settlement?

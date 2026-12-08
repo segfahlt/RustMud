@@ -22,7 +22,7 @@ This was chosen over changing `execute()`'s return signature (would touch all ~2
 | `say` | current location only | |
 | `yell` (alias `shout`) | current location + adjacent areas | Areas only — bleeds via `Area.exits` (the area's own directional connections), not hex-neighbor math. Rooms don't bleed (no meaningful "adjacent room" concept for shouting yet). |
 | `whisper <player> <msg>` | same location, private | Fails with "No one named '{target}' is here" if target isn't online OR isn't co-located — deliberately doesn't distinguish the two, so whisper can't be used to probe whether someone's online elsewhere. |
-| `tell <player> <msg>` | anywhere, private | Uses the "comm implant" framing from [[design-npc-ai]]'s `TalkChannel::Tell` — no locality check. |
+| `tell <player> <msg>` | anywhere, private | Uses the "comm implant" framing from [design_npc_ai.md](design_npc_ai.md) — no locality check. |
 | `gossip <msg>` | global | Everyone online. |
 | `ooc <msg>` | global | Mechanically identical to gossip; distinct tag (`[OOC]`) for out-of-character meta-chat convention. |
 | `faction <msg>` | everyone online sharing sender's faction | See below. |
@@ -37,10 +37,13 @@ Added `src/faction.rs`: `enum Faction { Colonist, Corporate }`, `#[default]` Col
 
 No command exists yet to *change* faction — out of scope for this pass. `Faction::Corporate` is reachable only by hand-editing a character file or a future admin/story-driven assignment mechanism.
 
+## Built Since Initial Pass
+
+- Room-level "arrives"/"leaves" broadcast on movement — implemented via the event core (`src/events.rs`, `presence` listener).
+- Multi-player NPC conversation awareness — implemented in `src/npcs.rs`.
+
 ## Deferred / Not Built
 
-- Room-level "arrives"/"leaves" broadcast on movement (the outbox now makes this trivial to add, just wasn't asked for this round).
 - Yell bleed for Rooms (only Areas bleed today).
-- `Comm` channel from [[design-npc-ai]] (PERI-relayed, range-gated by uplink/relay power) — depends on [[design-power]], which is still unstarted.
+- `Comm` channel (PERI-relayed, range-gated by uplink/relay power) — depends on [design_power.md](design_power.md), which is still unstarted.
 - Faction *assignment* mechanism (how/when a player becomes Corporate vs Colonist).
-- Multi-player NPC conversation awareness — still deferred per [[design-npc-ai]].

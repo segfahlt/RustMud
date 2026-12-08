@@ -98,7 +98,7 @@ The ceiling above you is brushed aluminum, scratched by the hands of every previ
 
 A recorded voice — calm, Corporate-neutral — drops from the speaker overhead:
 
-*"Welcome to Kepler-7711. Local designation: Port Meridian. Please proceed to your assigned locker in Cargo Bay 3 to collect your personal effects. Intake processing begins in forty minutes. Failure to report within two hours of revival constitutes a breach of your transit agreement."*
+*"Welcome to Kepler-442b. Local designation: Port Meridian. Please proceed to your assigned locker in Cargo Bay 3 to collect your personal effects. Intake processing begins in forty minutes. Failure to report within two hours of revival constitutes a breach of your transit agreement."*
 
 You sit up slowly. Through the porthole beside your pod, past scratched plexiglass and the dark silhouette of the hull, the sky is the wrong color. Not the blue you grew up with. Something deeper — violet, almost — lit from an angle that doesn't match where the sun should be. And there, low on the horizon, a darkness ringed with white fire.
 
@@ -153,16 +153,9 @@ Corporate recognizes none of this. Settlers respect it without fully understandi
 
 ## The World Events System
 
-The planet responds to player actions through the **Coherence threat level** — a global state variable that rises as colonists damage the ecosystem and falls as the Adapted/Synchronized work to reduce friction.
+*(Revised 2026-12-06 — see `design/events.md` and `design/fixtures.md`: Coherence is **regional**, as documented in `lore/coherence-field.md`, not a global threat counter. World events run on the game clock rather than changing or triggering from Coherence.)*
 
-| Threat Level | Ecosystem Response |
-|-------------|-------------------|
-| Low | Normal mob behavior, routine encounters |
-| Elevated | Increased aggression on wilderness routes, unusual mob coordination |
-| High | Organized campaigns: mobs moving with evident coordination toward settlements |
-| Critical | Full ecosystem mobilization — world event, server-wide coordination needed |
-
-**Quantum ship arrivals** are also world events: supply surges, Corporate pressure increases, new colonists arrive, news from wider human civilization reaches the planet. Ship losses create the opposite: supply shortages, tech prices spike, Corporate becomes authoritarian and paranoid.
+World events include **celestial events** (e.g., orbital/Eye phenomena), **weather/seasonal shifts**, and **quantum ship arrivals** (supply surges, Corporate pressure, new colonists, news from Earth — or ship losses causing shortages and tighter Corporate control). Regional ecosystem pressure and invasions are handled separately once combat is in place.
 
 ---
 

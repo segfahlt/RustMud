@@ -1,6 +1,6 @@
 # World Map
 
-Status: **Active** — design settled, implementation pending
+Status: **Partially implemented** — `wmap` (`src/world/worldmap.rs`, `data/world/map.txt`) is built; fog-of-war and micro-map client coords are planned.
 
 ---
 
@@ -38,8 +38,8 @@ The macro map is derived from the Azgaar world generator output. It is a hex gri
 The micro map is the navigation graph within a zone. It answers "where am I in this zone, and what's around me?"
 
 **Properties:**
-- Graph of Area nodes connected by exits (N, S, E, W, Up, Down)
-- Areas have `offset (i16, i16)` from zone origin for approximate spatial layout
+- Graph of Area nodes connected by horizontal exits (`N, S, E, W, NE, NW, SE, SW`; `Up`/`Down` are forbidden outdoors)
+- Areas have `offset: u32` and `stride: u32` (`src/world/area.rs`); 2D client minimap coordinates (`map_x/y/z`) are planned
 - Not a grid — amorphous, non-Euclidean
 - Populated lazily as players explore
 
@@ -53,8 +53,8 @@ The micro map is the main tool for exploration feedback. Players who have visite
 
 Navigation mode is determined by whether the player is in an Area or a Room.
 
-**Area mode** (outdoor, Zone/Area travel): `N, S, NE, NW, SE, SW`
-- No E, W, Up, or Down
+**Area mode** (outdoor, Zone/Area travel): `N, S, E, W, NE, NW, SE, SW`
+- No `Up` or `Down` outdoors (enforced at load and move time in `src/world/mod.rs` and `src/game/movement.rs`)
 - Applies to all movement within and between Zones
 - Zone crossing is transparent — player types `north`, game resolves which Zone they land in
 
@@ -72,10 +72,10 @@ The mode switch happens at the boundary exit: an Area fixture exit drops the pla
 | Data | Source | Format |
 |---|---|---|
 | Biome grid | Azgaar export → `worldgen/azgaar_parse.py` | `data/world/map.txt` |
-| Zone hex coordinates | Derived from Azgaar cell positions | Zone struct `(q, r)` |
-| Zone adjacency | Computed from hex grid | Zone struct `adjacent_zone_ids` |
-| Area offsets | Set at generation time | Area struct `offset` |
-| Client coordinates | Derived from offset, managed by server | Area struct `map_x/y/z` |
+| Zone hex coordinates | Derived from Azgaar cell positions | Zone struct `(q, r)` (`src/world/zone.rs`) |
+| Zone adjacency | Computed from hex grid | Planned (not yet a field on `Zone`) |
+| Area offsets | Set at generation time | `Area.offset: u32` (`src/world/area.rs`) |
+| Client coordinates | Derived from offset, managed by server | Planned (`map_x/y/z` not yet on `Area`) |
 
 ---
 

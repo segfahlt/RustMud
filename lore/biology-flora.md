@@ -40,7 +40,7 @@ This creates a feedback loop: dense plant growth increases local coherence densi
 
 ### What Bioluminescence Actually Is
 
-The bioluminescence observed in native plant life — the faint glow visible in dense vegetation at night, the pulsing in ancient growth zones — is coherence emission, not chemical light production. It is not in the visible spectrum for unnattuned observers, who perceive it as an indirect glow or a quality of the darkness that is hard to describe. Colonists with developing attunement perceive it directly, with increasing clarity as attunement develops. Field-sensitive instruments can also detect it.
+The bioluminescence observed in native plant life — the faint glow visible in dense vegetation at night, the pulsing in ancient growth zones — is coherence emission, not chemical light production. It is not in the visible spectrum for unattuned observers, who perceive it as an indirect glow or a quality of the darkness that is hard to describe. Colonists with developing attunement perceive it directly, with increasing clarity as attunement develops. Field-sensitive instruments can also detect it.
 
 The bioluminescence of individual organisms is a coherence signature as well as light. Some predator species have evolved to read these signatures as information.
 
@@ -66,7 +66,7 @@ These materials represent the frontier of colonial medicine and chemistry:
 
 - **Medicines** — certain resonance metabolites interact with human biology in ways that produce significant medical effects. The mechanisms are not understood from first principles; colonial medicine has developed empirical protocols based on observed effects. Some are beneficial in ways that no Earth compound matches. Some are dangerous.
 - **Psychoactive compounds** — some resonance metabolites interact specifically with the developing attunement responses in human neurology. Effects range from temporarily enhanced coherence perception to extended altered states to documented psychological crises. These compounds are not banned by colonial authority but their use is considered a serious decision.
-- **Poisons** — some resonance metabolites are toxic to organisms with field loci (native fauna) but harmless to baseline-unnattuned humans. Highly attuned colonists may also be vulnerable as their own field locus develops. The mechanism is direct field locus disruption.
+- **Poisons** — some resonance metabolites are toxic to organisms with field loci (native fauna) but harmless to baseline-unattuned humans. Highly attuned colonists may also be vulnerable as their own field locus develops. The mechanism is direct field locus disruption.
 - **Advanced materials** — some resonance metabolites have properties — conductivity, coherence interaction, structural characteristics — that make them useful in ways colonial engineering is still characterizing.
 
 ### Ruin-Zone Flora

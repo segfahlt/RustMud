@@ -1,6 +1,6 @@
 # Character Creation
 
-Status: **Draft** — flow and professions defined, skill system pending class/stats design
+Status: **Implemented** (`src/creation.rs`, `src/appearance.rs`, `src/describe.rs`, `data/world/creation.json`) — flow, appearance, professions, and lockers are live; starting skills pending the skill system.
 
 ---
 
@@ -239,7 +239,7 @@ The locker description changes based on profession. A soldier's locker has a dif
 ### Implementation (2026-12-06)
 
 - Professions, kits, the personal-item list and the questions asked about personal items live in `data/world/creation.json`. The game refuses to start if any template named there is missing. Item templates are in `data/buildings/shuttle_perihelion.json`.
-- Creation runs name → profession → five personal items → a question for the items you describe yourself (photograph, letter, book title, …; `skip` keeps them plain) → a summary to confirm. `cancel` at any step returns to the character list; nothing is written until the player confirms.
+- Creation runs name → appearance → profession → five personal items → a question for the items you describe yourself (photograph, letter, book title, …; `skip` keeps them plain) → a summary to confirm. `cancel` at any step returns to the character list; nothing is written until the player confirms.
 - The locker is the `cargo_locker` fixture in Cargo Bay 3, flagged `PERSONAL` and `CLOSEABLE`: every character sees and fills only their own, and it is closed at every login until they `open` it. Its contents are saved with the character (`locker` in the player file). `open locker`, `look in locker`, `get <item>|all from locker`, `put <item> in locker`.
 - The transit record (`examine record`) carries the character's name, profession, Corporate ID, locker number and arrival note. The arrival note is also shown when the character is created.
 - Every new character wakes wearing a ship suit (`worn_at_start`), and every locker gets colony-issue boots (`every_locker`) on top of the profession kit. Each profession's kit includes something to wear on the body: armor, scrubs, coveralls, a jacket or a suit.
@@ -263,8 +263,8 @@ From the ramp, a path leads to The Receiving. The walk is short but exposed — 
 
 - What do Legal and Civil Servant characters do in play? (Added 2026-12-06 with no mechanics yet: contracts, claims, magistrate hearings, permits and records are candidates.)
 - Do professions have associated faction affinities? (Military → Corporate leaning, Underworld → Settler leaning, etc.) Soft, not locked.
-- Is there a character description field? Physical appearance, short bio?
+- Character description & appearance: **Implemented** (`src/appearance.rs`, `src/describe.rs`, AI-drafted at creation and editable in play).
 - Can players have multiple characters per account? (Yes — established. Different profession, different personal items, different story.)
 - Do personal item choices affect anything beyond the starting inventory? (Reputation, faction first impressions?)
-- Is there a character creation confirmation screen showing a summary before finalizing?
+- Confirmation screen: **Implemented** (`Step::Confirm` shows a summary before finalizing).
 - How does the profession skill set interact with the broader skill system once it's designed?

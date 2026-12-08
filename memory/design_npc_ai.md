@@ -5,6 +5,10 @@ metadata:
   type: project
 ---
 
+## Status: Superseded (2026-12-08)
+
+> **Superseded by `design/npcs.md` and `design/ai.md`.** The implemented NPC and AI systems (`src/npcs.rs`, `src/world/npc_template.rs`, `src/ai.rs`, `data/npcs/*.json`, `data/world/ai.json`) use `talk`/`ask`, structured `topics` + `persona`, multi-provider AI (`anthropic` + `openai`-compatible), and multi-player room awareness. Kept below as historical design notes.
+
 ## Overview
 
 NPCs use a three-layer dialogue model. Layers are tried in order; the first match wins.
@@ -51,7 +55,7 @@ Locality rule:
 - `Say`, `Whisper`, `Shout` → require player co-location with NPC at delivery time
 - `Tell`, `Comm` → deliver wherever player is now
 
-**Why:** `tell` uses subdermal comm implants (peer-to-peer, no infrastructure). `comm` routes through PERI satellite uplink and is range-limited. See [[lore-world]].
+**Why:** `tell` uses subdermal comm implants (peer-to-peer, no infrastructure). `comm` routes through PERI satellite uplink and is range-limited. See [lore_world.md](lore_world.md).
 
 ## Async AI Flow
 

@@ -1,6 +1,6 @@
 # Firstfall (Port Meridian)
 
-Status: **Draft** — facilities defined, room layout and descriptions pending
+Status: **Partially built** — core facilities and rooms implemented in `data/buildings/firstfall.json` (plus `perihelion_bay.json` and `shuttle_perihelion.json`) and initial cast of four NPCs in `data/npcs/`.
 
 ---
 

@@ -58,7 +58,7 @@ Sources (read 2026-12-06):
 | `External.Discord.Status` | Every change of place | `{ details, state, game }` |
 
 Item ids are the object's UUID, and part of a stack that is split off gets a new
-one; creatures are `mob-<id>`. Attribute letters
+one; creatures are `mob-<id>` and NPCs are `npc-<id>`. Attribute letters
 follow IRE: `t` takeable, `c` container, `W` wearable, `w` worn, `l` wielded,
 `m` creature. Fixtures carry no `t`. Names have colour codes removed.
 

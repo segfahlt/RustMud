@@ -19,6 +19,7 @@ Core architecture that everything else builds on.
 - [x] Command registry: prefix matching, priority-based disambiguation, aliases
 - [x] Admin commands: shutdown, reboot, reboot refresh
 - [x] Zone data files (JSON), schema binary
+- [x] Client protocol & safety: telnet NAWS + paging (`pref`), GMCP, permanent character delete, login throttling & per-IP connection caps
 
 ---
 
@@ -27,9 +28,10 @@ Core architecture that everything else builds on.
 Making the world feel real and characters worth playing.
 
 - [x] Objects: items that exist in rooms and can be picked up
-- [x] Inventory: players carry items, `get`/`drop`/`inventory` commands, stacks, containers
+- [x] Inventory: players carry items, `get`/`drop`/`inventory` commands, stacks, closeable containers (`open`/`close`, `put`/`get from`, `look in`)
 - [x] Equipment: wear slots, `wield`/`equip` (alias `wear`)/`remove`/`equipment` commands; twelve slots incl. neck, back, waist, two rings and legs; worn containers; starter gear in `data/objects/` (2026-12-08)
 - [x] Character creation: appearance sheet, profession, five personal Earth items, personal locker in Cargo Bay 3 with the profession kit
+- [x] Game clock (`time`) and traffic-driven area evolution (`areainfo`)
 - [ ] Profession starting skills (needs the skill system)
 - [ ] Character stats: strength, dexterity, constitution, etc.
 - [ ] Character advancement: experience points, levels
@@ -122,6 +124,7 @@ Letting the world grow without redeploying.
 - [ ] `medit` — mob editor
 - [ ] `oedit` — object/item editor
 - [x] `goto` / `teleport` — admin teleport
+- [x] `ofind`, `mobgen`, `areainfo`, `eventlog` — builder/dev inspection reports
 - [ ] `stat room` / `stat mob` / `stat object` — inspect live world data
 - [ ] Changes saved to JSON zone files in real time (no reboot needed)
 - [ ] Version/diff tracking for zone edits

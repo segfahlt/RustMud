@@ -1,6 +1,11 @@
 # Fixture System — The Eye
 
-Status: **Draft** — design complete, ready for implementation planning
+Status: **Partially implemented (unified into Object system)** — see `src/world/object.rs`.
+
+> **Implementation sync (2026-12-08):** Separate `Fixture` / `FixtureCategory` / `FixtureState` structs and `src/world/fixture.rs` were removed in favor of unifying fixtures into `ObjectTemplate` and `ObjectInstance`:
+> - Fixtures use fixture `ObjectCategory` variants (`structural`, `crafting_station`, `environmental`, `toggle`, `commerce`, `coherence`) and are spawned in `room.objects` / `area.objects` from `data/buildings/*.json` and `data/zones/*.json`.
+> - Floor and fixture instance state persists via `WorldSave.area_objects` / `WorldSave.room_objects` (there is no separate `WorldSave.fixture_states` map); personal fixture containers (`PERSONAL` + `CLOSEABLE`, e.g. `cargo_locker`) persist per-character in `CharacterSave.locker`.
+> - Several Firstfall fixtures (`cargo_locker`, `orientation_screen`, `landing_roster`, `coffee_urn`, `forge`, `wall_garden`, `devotional_focus`) are already placed in `data/buildings/`.
 
 ---
 

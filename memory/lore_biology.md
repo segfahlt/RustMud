@@ -42,7 +42,7 @@ Less directional pressure. Diverged from mobile fauna early. Plant and animal li
 ## Plant Resources
 
 - **Sunlight metabolites:** food base, fuel, structural fiber, alcohol base, basic organics
-- **Resonance metabolites:** medicines (work through mechanisms humans don't understand), psychoactive compounds (interact with developing attunement), poisons (affect field loci — harmless to baseline unnattuned humans, devastating to alien fauna and high-attunement players)
+- **Resonance metabolites:** medicines (work through mechanisms humans don't understand), psychoactive compounds (interact with developing attunement), poisons (affect field loci — harmless to baseline unattuned humans, devastating to alien fauna and high-attunement players)
 - **Structural material:** alien fiber/leather equivalents from stalks and integument
 
 ## Monster Design Hierarchy
@@ -57,6 +57,6 @@ Less directional pressure. Diverged from mobile fauna early. Plant and animal li
 
 **Ruin-zone specials:** Shaped by millennia of concentrated coherence from Precursor structures. Most exotic drops: high-potency resonance metabolites, materials that only exist because a field locus has been part of an organism's structure for thousands of years.
 
-## Connection to [[lore-world]]
+## Connection to [lore_world.md](lore_world.md)
 
 The Arrival was able to rewrite the Precursors because it operates at the field locus level. The coherence field humans perceive is the Precursors' original planetary resonance overlaid with the Arrival's rewriting signal. When attuned players access it, they're touching both — the Precursor psionic framework AND the rewriting agent. The field locus hypothesis is why Corporate is so interested: whoever understands field loci controls the most powerful biological rewriting tool in human history.

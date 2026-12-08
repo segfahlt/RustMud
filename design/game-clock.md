@@ -1,6 +1,6 @@
 # Game Clock and Area Evolution
 
-Status: **Approved for implementation** (decisions taken 2026-12-06). Numbers marked *tunable* are starting values,
+Status: **Implemented** (`src/clock.rs`, `src/world/evolution.rs`, `data/world/clock.json`, `time` & `areainfo` commands; decisions taken 2026-12-06). Numbers marked *tunable* are starting values,
 all read from configuration; expect to adjust them after play.
 
 Related: `design/world-structure.md` (Area Evolution — the model this doc puts numbers on), `design/fixtures.md`

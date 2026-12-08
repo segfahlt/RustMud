@@ -77,5 +77,5 @@ cargo run --bin schema
 Pipe to a file for use with editors or AI agents:
 
 ```bash
-cargo run --bin schema > schema/zone.json
+mkdir -p schema && cargo run --bin schema > schema/zone.json
 ```

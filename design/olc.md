@@ -20,8 +20,8 @@ OLC (Online Creation) lets builders create and edit world content in-game withou
 | `medit` | Mobs | Stats, behavior flags, loot tables, dialogue |
 | `oedit` | Objects | Name, type, stats, flags, base value |
 | `sedit` | Shops | Inventory, markup/markdown, hours |
-| `goto <id>` | — | Teleport to any Area or Room by id |
-| `stat area` | — | Inspect live Area data (evolution stage, visit counts, refactor_pending) |
+| `goto <id>` | — | **Implemented** as `teleport` (alias `goto`) for any Area or Room |
+| `stat area` | — | **Implemented** as `areainfo` (inspects live Area evolution stage, traffic, timers) |
 | `stat room` | — | Inspect live Room data |
 | `stat mob` | — | Inspect live mob data |
 | `stat object` | — | Inspect live object data |
@@ -30,7 +30,7 @@ OLC (Online Creation) lets builders create and edit world content in-game withou
 
 Room IDs are assigned by the server from a global sequence stored in `data/state/last_room_id`. This file contains a single integer — the last assigned Room ID. On startup the server loads it into an in-memory atomic counter. OLC `redit` and player `build` commands both claim the next ID by incrementing the counter. The file is flushed on graceful shutdown and periodically during uptime.
 
-No Room files are hand-crafted or loaded from disk outside the initial Firstfall migration. OLC is the sole room-creation path for all subsequent content, making the server the single authority on ID assignment.
+Hand-crafted building interiors are currently loaded from `data/buildings/*.json` (`src/world/loader.rs`). Once OLC is built, server-created rooms will claim IDs from `data/state/last_room_id` so the server remains the single authority on runtime ID assignment.
 
 ---
 
@@ -51,7 +51,7 @@ Areas are AI-generated, not hand-authored. `aedit` is a correction and override 
 
 ## Key Design Questions
 
-- **Vnum system**: do rooms/mobs/objects have numeric vnums (classic) or string IDs (our current approach)? String IDs are more readable and git-friendly; vnums are simpler to allocate.
+- **ID scheme (settled):** Rooms use numeric `u32` IDs; objects, mobs, and NPCs use string template IDs (`src/world/`).
 - **Zone ownership**: can a builder only edit zones assigned to them? How is zone assignment managed?
 - **Conflict handling**: what happens if two builders edit the same zone simultaneously?
 - **Save timing**: save to disk immediately on each change, or on `zsave`/explicit save command?

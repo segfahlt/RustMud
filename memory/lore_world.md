@@ -56,7 +56,7 @@ The Perihelion's systems provide three in-game services via a **satellite uplink
 - **`kb` / `lore`** — Perihelion mission archive. Pre-loaded with Earth/Corporate knowledge. Players can upload discoveries (alien organisms, ruin findings, coherence data) to improve it. Also range-gated by uplink/relay infrastructure.
 - **`wmap`** — orbital sensor map, already implemented. Lo-res due to coherence interference; high-coherence zones appear degraded. Players who've explored areas can upload ground-truth data to sharpen the map. **Why:** canonical explanation for existing wmap command.
 
-**Relay towers** are player-built structures that extend the uplink range. They require a power source to operate. This makes `comm`/PERI access a meaningful infrastructure investment as players push out from Firstfall. See [[design-power]] for power generation design.
+**Relay towers** are player-built structures that extend the uplink range. They require a power source to operate. This makes `comm`/PERI access a meaningful infrastructure investment as players push out from Firstfall. See [design_power.md](design_power.md) for power generation design.
 
 ## The Crew Logs
 

@@ -36,6 +36,7 @@ The gateway is the durable half. The game loop can be killed and restarted freel
 | Variant | Fields | Effect |
 |---------|--------|--------|
 | `Output` | `client_id`, `text` | Send text to one client |
+| `Gmcp` | `client_id`, `message`, `data` | Send a GMCP payload (dropped if client hasn't subscribed to that package) |
 | `Broadcast` | `text` | Send text to all clients |
 | `Disconnect` | `client_id` | Close one client's TCP socket |
 | `Authenticated` | `client_id`, `character_id` | Gateway stores character_id for this socket |
@@ -49,6 +50,9 @@ The gateway is the durable half. The game loop can be killed and restarted freel
 | `Connect` | `client_id`, `addr`, `character_id?` | New TCP connection, or re-announce on game reconnect |
 | `Input` | `client_id`, `line` | A line of text from a player |
 | `Disconnect` | `client_id` | Player's TCP socket closed |
+| `WindowSize` | `client_id`, `width`, `height` | Client reported or resized its terminal window (telnet NAWS) |
+| `GmcpReady` | `client_id` | Client enabled GMCP; game pushes initial room/inventory state |
+| `Gmcp` | `client_id`, `message`, `data` | Client sent a GMCP request (e.g. `Char.Items.Inv`) |
 
 ---
 
@@ -62,8 +66,9 @@ NeedUsername
     ├── account exists ──► NeedPassword ──► (Authenticating) ──► CharacterSelect
     └── new account   ──► NeedNewPassword ──► (Authenticating) ──► NeedPasswordConfirm ──► (Authenticating) ──► CharacterSelect
                                                                                                                    │
-                                                                                 N (new char) ──► NeedCharName ──► Playing
-                                                                                 1..n (pick)  ──────────────────► Playing
+                                                                 N (new char) ──► NeedCharName ──► Creating ──────► Playing
+                                                                 D (delete)   ──► DeleteWhich ──► DeleteConfirm ──► CharacterSelect
+                                                                 1..n (pick)  ────────────────────────────────────► Playing
 ```
 
 - Password hashing and checking (argon2id) run on blocking threads, limited to one job per CPU. While a job runs
@@ -86,13 +91,14 @@ All writes are atomic: write a temp file, fsync, rename over the target, fsync t
 
 | Path | Content | Written |
 |------|---------|---------|
-| `data/accounts/<username>.json` | Account: username, password_hash (argon2id), character list | on sign-up / new character |
-| `data/characters/<id>.json` | Character: id, account_id, display name, home_location, permissions, faction | on creation |
-| `data/state/players/<id>.json` | Player state: location, health, inventory, equipment, last_area | on quit, disconnect, autosave, shutdown |
+| `data/accounts/<username>.json` | Account: username, password_hash (argon2id), character list | on sign-up / new character / delete |
+| `data/characters/<id>.json` | Character: id, account_id, display name, home_location, permissions, faction, profession, appearance | on creation |
+| `data/state/players/<id>.json` | Player state: location, health, inventory, equipment, last_area, page prefs, locker, description, npc_history | on quit, disconnect, autosave, shutdown |
 | `data/state/players/<id>.json.bak` | The previous good version of the player file | whenever the player file changes |
-| `data/save/state.json` | World state: floor objects in areas and rooms, generated mob templates | autosave, shutdown, reboot |
+| `data/save/state.json` | World state: floor objects in areas and rooms, generated mob templates, area evolution, game clock | autosave, shutdown, reboot |
 | `data/save/state.json.bak` | Copy of the world save taken at startup | startup |
 | `data/state/last_room_id` | Room id sequence for rooms created at runtime | autosave, shutdown, reboot |
+| `data/wiped/` | Accounts archived by hand before a wipe; deleting a character in the game removes its files instead | never by the game |
 
 ### Static data (committed)
 
@@ -100,7 +106,12 @@ All writes are atomic: write a temp file, fsync, rename over the target, fsync t
 |------|---------|
 | `data/zones/*.json` | Outdoor zones: areas, gateways, object and mob templates |
 | `data/buildings/*.json` | Building interiors: rooms, exits, object and mob templates |
+| `data/objects/*.json` | Shared object templates (clothing, weapons, accessories) |
+| `data/npcs/*.json` | Data-driven NPC definitions, greetings, topics, and personas |
 | `data/world/map.txt` | World map shown by `wmap` |
+| `data/world/ai.json` | AI provider and per-use configuration (`key_env`, caps, models) |
+| `data/world/clock.json` | Game clock settings and time-of-day phases |
+| `data/world/creation.json` | Character creation professions, kits, and Earth items |
 
 ### Key invariants
 
@@ -132,8 +143,20 @@ src/
     ohelp.rs          — object template reference for builders
     admin.rs          — builder/admin reports: ofind, mobgen, areainfo, eventlog
   color.rs            — {tag} colour codes, escape_player_text()
-  telnet.rs           — LineDecoder: strips telnet negotiation, handles backspace, caps line length
+  telnet.rs           — LineDecoder: strips telnet negotiation, NAWS/GMCP framing, handles backspace, caps line length
+  gmcp.rs             — GMCP payload builders and routing
+  pager.rs            — NAWS-aware output paging
+  prefs.rs            — per-player preferences (`pref`)
+  names.rs            — name matching and disambiguation helpers
   faction.rs          — Faction
+  clock.rs            — in-game clock and time-of-day phases
+  events.rs           — action event core, presence & talk listeners, eventlog
+  npcs.rs             — NPC dialogue (`talk`/`ask`) and per-character NPC history
+  creation.rs         — character creation flow, professions, personal lockers
+  appearance.rs       — character appearance sheets and formatting
+  describe.rs         — `describe` command and AI description proposals
+  ai.rs               — async LLM provider client (Anthropic/OpenAI), daily caps
+  login_guard.rs      — login rate-limiting and failure backoff
   commands/
     mod.rs            — Command enum, parse(), help_text()
     registry.rs       — CommandDef, Registry, priority-based prefix matching
@@ -142,11 +165,13 @@ src/
     hex.rs            — HexCoord, AreaRef, FixtureRef, ExitDestination, PlayerLocation
     zone.rs, area.rs  — Zone, Area
     room.rs           — Room, Direction
-    object.rs         — ObjectTemplate, ObjectInstance
+    object.rs         — ObjectTemplate, ObjectInstance, categories, flags, 12 equip slots
+    npc_template.rs   — NpcTemplate and NPC data loader structs
     mob_template.rs   — MonsterTemplate
     mob_gen.rs        — procedural creature generation
+    evolution.rs      — traffic-driven area evolution
     worldmap.rs       — world map
-    loader.rs         — load zones and buildings, duplicate checks
+    loader.rs         — load zones, buildings, objects, and NPCs; duplicate checks
   mob/
     mod.rs            — Mobile trait, Mob enum
     core.rs           — MobCore: id, name, location, health

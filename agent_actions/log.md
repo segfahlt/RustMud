@@ -1,7 +1,6 @@
 # Agent Actions Log
 
 Single append-only log. All timestamps are UTC. Most recent entries at the bottom.
-Supersedes the dated file `2026-06-12.md` (safe to delete).
 
 Format per entry:
 ```
@@ -117,3 +116,7 @@ Categories: `Code` `Architecture` `Refactor` `Fix` `Config` `Docs` `Design` `Pla
 ## 2026-12-08T16:40:27Z | Docs
 **Files:** `AGENTS.md`, `README.md`
 **Description:** Brought both up to date with the code (drafted by a docs-housekeeping agent, checked against the source and corrected): AGENTS.md gains a Core Subsystems overview and lists every module (login_guard, creation, appearance, describe, ai, events, npcs, clock, gmcp, pager, prefs, names, world/npc_template, world/evolution), the objects/npcs/world/wiped data folders, and the current GameMsg/GatewayMsg message types. README gains a live-systems summary, the PERSONAL and CLOSEABLE flags, the 12 equip slots, open/close, the equip/remove aliases, the communication and NPC commands, directions, time/describe/pref/quit, and the mobgen/areainfo/eventlog admin commands. Corrections to the draft: rings use `ring` (no `ring_left` name exists), `data/wiped/` holds hand-made wipe archives (the game's delete removes a character's files for good; `.orphaned` copies appear in `data/state/players/` only when a new character takes a deleted one's id), and talk/ask show their optional words and `ask <npc> self`.
+
+## 2026-12-08T16:45:00Z | Docs, Design, Planning
+**Files:** `Running.md`, `docs/architecture.md`, `docs/adding-commands.md`, `planning/roadmap.md`, `planning/theme-lore.md`, `design/game-clock.md`, `design/gmcp.md`, `design/character-creation.md`, `design/firstfall.md`, `design/socials.md`, `design/olc.md`, `design/world-map.md`, `design/llm-integration.md`, `design/objects.md`, `design/fixtures.md`, `design/world-structure.md`, `memory/MEMORY.md`, `memory/design_comms.md`, `memory/design_npc_ai.md`, `memory/design_economy.md`, `memory/design_power.md`, `memory/lore_world.md`, `memory/lore_biology.md`, `lore/biology-genetics.md`, `lore/biology-fauna.md`, `lore/biology-flora.md`, `agent_actions/2026-06-12.md` (deleted)
+**Description:** Full documentation freshness pass across the repo. Updated `docs/architecture.md` (IPC GMCP/NAWS messages, `Creating`/`Delete*` session states, newer persistence fields, static data paths, and full module list), `docs/adding-commands.md` (`details` field, priority tiers 30/99, `describe` case preservation), and `Running.md` (`mkdir -p schema`). Synced `planning/roadmap.md` with already-built features and updated `planning/theme-lore.md` (`Kepler-442b` and regional Coherence decision). Synced `design/` specs (`game-clock`, `gmcp`, `character-creation`, `firstfall`, `socials`, `olc`, `world-map`, `llm-integration`, `objects`, `fixtures`, `world-structure`) with current implementation status, unified object/fixture model, 12 equip slots, and 8 horizontal outdoor directions. Updated `memory/` (`MEMORY.md` authority note, `design_comms.md` built items, `design_npc_ai.md` superseded banner, fixed 10 broken `[[...]]` links), fixed `"unnattuned"` typos in `lore/` and `memory/`, and removed superseded `agent_actions/2026-06-12.md`.

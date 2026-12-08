@@ -1,6 +1,6 @@
 # LLM Integration Design
 
-Status: **Exploratory** — no implementation yet
+Status: **Exploratory / partially superseded** — the core AI layer (`src/ai.rs`, `src/describe.rs`, `data/world/ai.json`) is built and documented in **`design/ai.md`**. NPC dialogue design lives in **`design/npcs.md`** and quest scripting lives in **`design/events.md`**. Keep this doc for wider Phase 7 ideas (procedural rooms, lore oracle, combat narration).
 
 This document captures thinking about how LLM/AI APIs could make RustMud feel meaningfully different from a traditional MUD. The goal isn't to replace MUD mechanics with AI — it's to use AI where variability and language generation add value that static text cannot.
 
@@ -67,8 +67,8 @@ Player says: "{player_input}"
 
 **Example**: `lore Who are the Iron Mages?` → several paragraphs of in-world lore
 
-**Implementation**:
-- `docs/lore/` directory: structured lore documents (factions, history, geography)
+**Implementation:**
+- `lore/` directory: structured player-facing lore documents (factions, history, biology, geography)
 - Relevant chunks selected by keyword match before being injected into the prompt
 - Response is in-character, from the perspective of a world sage
 
@@ -97,6 +97,8 @@ Player says: "{player_input}"
 ---
 
 ## Technical Architecture
+
+*(Superseded by the implemented layer in `design/ai.md` and `src/ai.rs`: Anthropic and OpenAI-compatible adapters, per-use provider/model/timeout/token limits in `data/world/ai.json`, API keys via `key_env`, daily caps, and background execution via `src/bin/rustmud/ai_runner.rs`. The early exploratory notes below are kept for reference.)*
 
 ### API Layer
 

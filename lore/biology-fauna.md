@@ -56,7 +56,7 @@ Apex predator encounters at low experience and equipment levels are lethal. They
 
 A separate category that does not fit cleanly into the conventional food chain. These organisms' primary energy source appears to be the coherence field itself rather than conventional organic matter. They are found in high-coherence zones and are rare elsewhere — some may be unable to survive outside environments with sufficient field density.
 
-Coherence-tier organisms behave in ways that do not follow typical predator/prey logic. Some appear passive until a threshold is crossed. Some respond to attunement levels rather than physical presence. Some do not appear to perceive baseline-unnattuned colonists at all.
+Coherence-tier organisms behave in ways that do not follow typical predator/prey logic. Some appear passive until a threshold is crossed. Some respond to attunement levels rather than physical presence. Some do not appear to perceive baseline-unattuned colonists at all.
 
 The materials they drop — coherence glands, resonance membranes, field crystals — have significant value for attunement research and advanced applications.
 

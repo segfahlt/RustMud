@@ -75,12 +75,12 @@ Bounties create natural early social interaction as multiple players chase the s
 - **Unpowered relay tower:** no access — tower is inert
 - **Wilderness with no relay:** barter only, credits inaccessible
 
-This makes relay towers economically valuable beyond comm access — they extend the credit economy into frontier areas. See [[design-power]] for power generation.
+This makes relay towers economically valuable beyond comm access — they extend the credit economy into frontier areas. See [design_power.md](design_power.md) for power generation.
 
 ## Corporate Risk (future story beat)
 
 PERI holds the ledger. Corporate technically has administrative access to PERI's systems. Whether Corporate can view transaction histories, freeze accounts, or impose fees through their admin channel is unresolved. Keep as a political/story lever for later.
 
-## Connection to [[design-npc-ai]]
+## Connection to [design_npc_ai.md](design_npc_ai.md)
 
 NPCs who run Bodegas are still full NPC entities with dialogue, faction standing, AI integration etc. The Bodega is just an attached data entity. Talking to the NPC gates trade access; the actual transaction logic lives in the Bodega.
