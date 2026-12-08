@@ -8,6 +8,7 @@ use crate::creation::CreationConfig;
 use crate::clock::{describe_time, format_game_time, unix_ms_now, GameClock, TimeConfig};
 use crate::faction::Faction;
 use crate::pager;
+use crate::events::Route;
 use crate::world::object::{best_match, Bulk, EquipSlot, Material, ObjectCategory, ObjectFlag, ObjectTemplate, Weight};
 use crate::world::AreaRef;
 use crate::mob::{MobCore, MonsterInstance, Player};
@@ -58,6 +59,7 @@ pub struct GameState {
     pub editing: HashMap<u32, Vec<String>>,
     /// Messages for players who are editing, delivered when they finish.
     pub held: HashMap<u32, Vec<String>>,
+    pub events: crate::events::Events,
 }
 
 impl GameState {
@@ -83,6 +85,7 @@ impl GameState {
             describe_times: HashMap::new(),
             editing: HashMap::new(),
             held: HashMap::new(),
+            events: crate::events::Events::standard(),
         };
         state.spawn_initial_mobs();
         state
@@ -390,6 +393,10 @@ impl GameState {
     }
 
     pub fn remove_player(&mut self, client_id: u32) {
+        if let Some(place) = self.players.get(&client_id).map(|p| p.core.location) {
+            let ev = crate::events::Event::player(crate::events::EventKind::Logout, client_id, place);
+            crate::events::happened(self, [ev]);
+        }
         if let Some(p) = self.players.remove(&client_id) {
             self.proposals.remove(&p.character_id);
         }
@@ -558,7 +565,7 @@ pub fn execute(cmd: Command, client_id: u32, state: &mut GameState) -> (String, 
         Command::Quit            => ("Farewell.\n".to_string(), false),
         // Admin commands are intercepted in the connection layer before reaching here.
         Command::Shutdown | Command::Reboot | Command::RebootRefresh | Command::Teleport(_)
-        | Command::OFind(_) | Command::MobGen(_) | Command::AreaInfo =>
+        | Command::OFind(_) | Command::MobGen(_) | Command::AreaInfo | Command::EventLog(_) =>
             ("(admin command reached execute — this is a bug)\n".to_string(), true),
     }
 }
@@ -744,6 +751,46 @@ fn wrong_way(dir: Direction, client_id: u32, state: &mut GameState) -> String {
     "You can't go that way.\n".to_string()
 }
 
+/// Moves a player through the event path: `Leave` may be refused, then the
+/// move happens and `Leave` and `Arrive` are reported. `last_area`, when
+/// given, replaces the area a building exit returns to, before any listener
+/// runs. Err holds the refusal to show.
+fn relocate(client_id: u32, to: PlayerLocation, route: Route, last_area: Option<Option<PlayerLocation>>,
+            state: &mut GameState) -> Result<(), String> {
+    use crate::events::{Event, EventKind};
+    let Some(from) = state.players.get(&client_id).map(|p| p.core.location) else { return Err(String::new()) };
+    if from == to {
+        if let (Some(last), Some(p)) = (last_area, state.players.get_mut(&client_id)) {
+            p.last_area = last;
+        }
+        return Ok(());
+    }
+    let leave = Event::player(EventKind::Leave, client_id, from).by(route);
+    // A teleport is an admin's way out of anywhere, so nothing may refuse it.
+    if route != Route::Unseen {
+        crate::events::allow(state, &leave)?;
+    }
+    if let Some(p) = state.players.get_mut(&client_id) {
+        p.core.location = to;
+        if let Some(last) = last_area {
+            p.last_area = last;
+        }
+    }
+    let came = match route {
+        Route::Exit(d) => Route::Exit(d.opposite()),
+        other          => other,
+    };
+    crate::events::happened(state, [leave, Event::player(EventKind::Arrive, client_id, to).by(came)]);
+    Ok(())
+}
+
+/// A refused step: the refusal for the player, and `Room.WrongDir` so a
+/// client's mapper knows the step was not taken.
+fn refused_step(dir: Direction, refusal: String, client_id: u32, state: &mut GameState) -> String {
+    state.gmcp_out.push((client_id, "Room.WrongDir".to_string(), format!("\"{dir}\"")));
+    refusal
+}
+
 fn go_direction(dir: Direction, client_id: u32, state: &mut GameState) -> String {
     let loc = match state.players.get(&client_id) {
         Some(p) => p.core.location,
@@ -762,8 +809,10 @@ fn go_direction(dir: Direction, client_id: u32, state: &mut GameState) -> String
                 .get_area(area_ref)
                 .and_then(|area| area.exits.get(&dir).copied());
             if let Some(new_ref) = area_exit {
-                state.players.get_mut(&client_id).unwrap().core.location =
-                    PlayerLocation::area(new_ref.zone, new_ref.area_id);
+                let to = PlayerLocation::area(new_ref.zone, new_ref.area_id);
+                if let Err(refused) = relocate(client_id, to, Route::Exit(dir), None, state) {
+                    return refused_step(dir, refused, client_id, state);
+                }
                 state.arrive_in_area(new_ref);
                 return describe_location(client_id, state);
             }
@@ -771,9 +820,9 @@ fn go_direction(dir: Direction, client_id: u32, state: &mut GameState) -> String
             // No area exit — auto-enter a gateway fixture that accepts this direction.
             let gateway_room = state.world.find_gateway(area_ref, dir);
             if let Some(room_id) = gateway_room {
-                let p = state.players.get_mut(&client_id).unwrap();
-                p.last_area = Some(loc);
-                p.core.location = PlayerLocation::room(room_id);
+                if let Err(refused) = relocate(client_id, PlayerLocation::room(room_id), Route::Inside, Some(Some(loc)), state) {
+                    return refused_step(dir, refused, client_id, state);
+                }
                 return describe_location(client_id, state);
             }
 
@@ -785,17 +834,19 @@ fn go_direction(dir: Direction, client_id: u32, state: &mut GameState) -> String
                 .and_then(|room| room.exits.get(&dir).cloned());
             match dest {
                 Some(ExitDestination::Room { room_id: new_id }) => {
-                    state.players.get_mut(&client_id).unwrap().core.location =
-                        PlayerLocation::room(new_id);
+                    if let Err(refused) = relocate(client_id, PlayerLocation::room(new_id), Route::Exit(dir), None, state) {
+                        return refused_step(dir, refused, client_id, state);
+                    }
                     describe_location(client_id, state)
                 }
                 Some(ExitDestination::Fixture(fixture_ref)) => {
                     // The exit names the gateway it leads through, so its area is where the
                     // player steps out, even if they came in through a different gate.
                     let area_ref = AreaRef { zone: fixture_ref.zone, area_id: fixture_ref.area_id };
-                    let p = state.players.get_mut(&client_id).unwrap();
-                    p.last_area = None;
-                    p.core.location = PlayerLocation::area(area_ref.zone, area_ref.area_id);
+                    let to = PlayerLocation::area(area_ref.zone, area_ref.area_id);
+                    if let Err(refused) = relocate(client_id, to, Route::Outside, Some(None), state) {
+                        return refused_step(dir, refused, client_id, state);
+                    }
                     state.arrive_in_area(area_ref);
                     describe_location(client_id, state)
                 }
@@ -825,9 +876,9 @@ fn enter_fixture(dir: Direction, client_id: u32, state: &mut GameState) -> Strin
 
     match gateway_room {
         Some(room_id) => {
-            let p = state.players.get_mut(&client_id).unwrap();
-            p.last_area = Some(loc);
-            p.core.location = PlayerLocation::room(room_id);
+            if let Err(refused) = relocate(client_id, PlayerLocation::room(room_id), Route::Inside, Some(Some(loc)), state) {
+                return refused_step(dir, refused, client_id, state);
+            }
             describe_location(client_id, state)
         }
         None => "There's nothing to enter here.\n".to_string(),
@@ -1757,12 +1808,9 @@ pub fn teleport(loc: PlayerLocation, client_id: u32, state: &mut GameState) -> S
                 format!("No area at ({},{}) id={}.\n", zone_q, zone_r, area_id),
         };
     }
-    if let Some(p) = state.players.get_mut(&client_id) {
-        p.core.location = loc;
-        // A building exit falls back to its own area; a remembered area from
-        // before the teleport would send the player somewhere unrelated.
-        p.last_area = None;
-    }
+    // A building exit falls back to its own area; a remembered area from
+    // before the teleport would send the player somewhere unrelated.
+    let _ = relocate(client_id, loc, Route::Unseen, Some(None), state);
     describe_location(client_id, state)
 }
 
@@ -2742,10 +2790,138 @@ mod tests {
     }
 
     #[test]
+    fn others_see_a_player_come_and_go() {
+        let mut state = make_state();
+        state.add_player(1, "tester2", "Tester2", start_loc());
+        state.add_player(2, "tester3", "Tester3", start_loc());
+        execute(Command::Go(Direction::North), 1, &mut state);
+        state.take_outbox();
+        execute(Command::Go(Direction::North), CLIENT, &mut state);
+        assert_eq!(state.take_outbox(), vec![
+            (2, "Tester leaves north.\n".to_string()),
+            (1, "Tester arrives from the south.\n".to_string()),
+        ], "the leave line first, then the arrival");
+    }
+
+    #[test]
+    fn a_refused_move_leaves_the_player_where_they_were() {
+        use crate::events::{Event, EventKind, Listener, Verdict};
+        struct Guard;
+        impl Listener for Guard {
+            fn name(&self) -> &'static str { "guard" }
+            fn kinds(&self) -> &'static [EventKind] { &[EventKind::Leave] }
+            fn before(&self, _: &Event, _: &GameState) -> Verdict {
+                Verdict::Refuse("A guard steps into your path.\n".into())
+            }
+        }
+        let mut state = make_state();
+        state.add_player(1, "tester2", "Tester2", start_loc());
+        state.events.register(Box::new(Guard));
+        let (out, _) = execute(Command::Go(Direction::North), CLIENT, &mut state);
+        assert_eq!(out, "A guard steps into your path.\n");
+        assert_eq!(state.players[&CLIENT].core.location, start_loc());
+        assert!(state.take_outbox().is_empty(), "nobody saw a move that did not happen");
+        assert!(crate::events::log_report(&state, 1).contains("refused by guard"));
+    }
+
+    #[test]
+    fn going_into_and_out_of_a_building_reads_as_inside_and_outside() {
+        let mut state = make_state();
+        let area2 = PlayerLocation::area(HexCoord::new(0, 0), 2);
+        state.add_player(1, "watcher", "Watcher", area2);
+        state.add_player(2, "inside", "Inside", PlayerLocation::room(ROOM_ID));
+        execute(Command::Go(Direction::North), CLIENT, &mut state);
+        state.take_outbox();
+        execute(Command::Enter(Direction::North), CLIENT, &mut state);
+        assert_eq!(state.take_outbox(), vec![
+            (1, "Tester goes inside.\n".to_string()),
+            (2, "Tester comes in from outside.\n".to_string()),
+        ]);
+        execute(Command::Go(Direction::South), CLIENT, &mut state);
+        assert_eq!(state.take_outbox(), vec![
+            (2, "Tester goes outside.\n".to_string()),
+            (1, "Tester comes out from inside.\n".to_string()),
+        ]);
+    }
+
+    #[test]
+    fn arrive_listeners_see_the_area_a_building_returns_to() {
+        use crate::events::{Actions, Event, EventKind, Listener};
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        struct Spy(Rc<RefCell<Vec<Option<PlayerLocation>>>>);
+        impl Listener for Spy {
+            fn name(&self) -> &'static str { "spy" }
+            fn kinds(&self) -> &'static [EventKind] { &[EventKind::Arrive] }
+            fn after(&self, _: &Event, state: &GameState, _: &mut Actions) {
+                self.0.borrow_mut().push(state.players[&CLIENT].last_area);
+            }
+        }
+        let mut state = make_state();
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        state.events.register(Box::new(Spy(seen.clone())));
+        execute(Command::Go(Direction::North), CLIENT, &mut state);
+        execute(Command::Enter(Direction::North), CLIENT, &mut state);
+        let area2 = PlayerLocation::area(HexCoord::new(0, 0), 2);
+        assert_eq!(*seen.borrow(), vec![None, Some(area2)]);
+    }
+
+    #[test]
+    fn a_refused_step_tells_the_mapper_it_was_not_taken() {
+        use crate::events::{Event, EventKind, Listener, Verdict};
+        struct Wall;
+        impl Listener for Wall {
+            fn name(&self) -> &'static str { "wall" }
+            fn kinds(&self) -> &'static [EventKind] { &[EventKind::Leave] }
+            fn before(&self, _: &Event, _: &GameState) -> Verdict { Verdict::Refuse("No.\n".into()) }
+        }
+        let mut state = make_state();
+        state.events.register(Box::new(Wall));
+        execute(Command::Go(Direction::North), CLIENT, &mut state);
+        assert_eq!(state.gmcp_out, vec![(CLIENT, "Room.WrongDir".to_string(), "\"north\"".to_string())]);
+        teleport(PlayerLocation::room(ROOM_ID), CLIENT, &mut state);
+        assert_eq!(state.players[&CLIENT].core.location, PlayerLocation::room(ROOM_ID),
+            "nothing refuses a teleport");
+    }
+
+    #[test]
+    fn teleporting_to_where_you_stand_is_not_seen() {
+        let mut state = make_state();
+        state.add_player(1, "tester2", "Tester2", start_loc());
+        state.players.get_mut(&CLIENT).unwrap().last_area = Some(start_loc());
+        teleport(start_loc(), CLIENT, &mut state);
+        assert!(state.take_outbox().is_empty());
+        assert_eq!(state.players[&CLIENT].last_area, None);
+    }
+
+    #[test]
+    fn a_teleport_is_seen_as_vanishing_and_appearing() {
+        let mut state = make_state();
+        state.add_player(1, "tester2", "Tester2", start_loc());
+        state.add_player(2, "tester3", "Tester3", PlayerLocation::room(ROOM_ID));
+        teleport(PlayerLocation::room(ROOM_ID), CLIENT, &mut state);
+        assert_eq!(state.take_outbox(), vec![
+            (1, "Tester is gone.\n".to_string()),
+            (2, "Tester appears.\n".to_string()),
+        ]);
+    }
+
+    #[test]
+    fn leaving_the_game_is_seen_by_those_nearby() {
+        let mut state = make_state();
+        state.add_player(1, "tester2", "Tester2", start_loc());
+        state.remove_player(CLIENT);
+        assert_eq!(state.take_outbox(), vec![(1, "Tester leaves.\n".to_string())]);
+        let log = crate::events::log_report(&state, 1);
+        assert!(log.contains("Logout") && log.contains("done"), "{log}");
+    }
+
+    #[test]
     fn say_does_not_reach_other_locations() {
         let mut state = make_state();
         state.add_player(1, "tester2", "Tester2", start_loc());
         execute(Command::Go(Direction::North), 1, &mut state);
+        state.take_outbox();
         execute(Command::Say("hello".to_string()), CLIENT, &mut state);
         assert!(state.take_outbox().is_empty());
     }
@@ -2777,6 +2953,7 @@ mod tests {
         let mut state = make_state();
         state.add_player(1, "tester2", "Tester2", start_loc());
         execute(Command::Go(Direction::North), 1, &mut state);
+        state.take_outbox();
         let (out, _) = execute(
             Command::Whisper { target: "tester2".to_string(), text: "psst".to_string() },
             CLIENT, &mut state,
@@ -2790,6 +2967,7 @@ mod tests {
         let mut state = make_state();
         state.add_player(1, "tester2", "Tester2", start_loc());
         execute(Command::Go(Direction::North), 1, &mut state);
+        state.take_outbox();
         let (out, _) = execute(
             Command::Tell { target: "tester2".to_string(), text: "hey".to_string() },
             CLIENT, &mut state,
@@ -2814,6 +2992,7 @@ mod tests {
         let mut state = make_state();
         state.add_player(1, "tester2", "Tester2", start_loc());
         execute(Command::Go(Direction::North), 1, &mut state);
+        state.take_outbox();
         execute(Command::Gossip("hi all".to_string()), CLIENT, &mut state);
         assert_eq!(state.take_outbox(), vec![(1, "{c}Tester gossips, \"hi all\"{/}\n".to_string())]);
     }

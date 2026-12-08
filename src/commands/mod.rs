@@ -73,6 +73,7 @@ pub enum Command {
     OFind(String),              // ofind <template_id>  [Admin|Builder]
     MobGen(Option<(i32, i32, u32)>), // mobgen [<q> <r> <area_id>]  [Admin|Builder]
     AreaInfo,                   // areainfo  [Admin|Builder]
+    EventLog(usize),            // eventlog [count]  [Admin]
     Quit,
     Shutdown,                   // kill game + gateway  [Admin]
     Reboot,                     // graceful game restart [Admin|Dev]
@@ -366,6 +367,10 @@ mod tests {
     #[test] fn parse_time()            { assert!(matches!(parse("time"),          Ok(Command::Time))); }
     #[test] fn parse_time_with_args()  { assert!(matches!(parse("time now"),      Err(ParseError::MissingTarget(_)))); }
     #[test] fn parse_areainfo()        { assert!(matches!(parse("areainfo"),      Ok(Command::AreaInfo))); }
+    #[test] fn parse_eventlog()        { assert!(matches!(parse("eventlog"),      Ok(Command::EventLog(20)))); }
+    #[test] fn parse_eventlog_count()  { assert!(matches!(parse("eventlog 50"),   Ok(Command::EventLog(50)))); }
+    #[test] fn parse_eventlog_bad()    { assert!(matches!(parse("eventlog lots"), Err(ParseError::MissingTarget(_)))); }
+    #[test] fn parse_eventlog_zero()   { assert!(matches!(parse("eventlog 0"),    Err(ParseError::MissingTarget(_)))); }
     #[test] fn parse_areainfo_args()   { assert!(matches!(parse("areainfo 1 2"),  Err(ParseError::MissingTarget(_)))); }
     #[test] fn parse_t_is_still_tell() { assert!(matches!(parse("t bob hi"),      Ok(Command::Tell { .. }))); }
 

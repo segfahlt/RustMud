@@ -53,6 +53,17 @@ fn parse_pref(rest: &str) -> Result<Command, ParseError> {
     Ok(Command::Pref { name, value })
 }
 
+fn parse_eventlog(rest: &str) -> Result<Command, ParseError> {
+    if rest.is_empty() {
+        return Ok(Command::EventLog(20));
+    }
+    match rest.parse::<usize>() {
+        Ok(n) if (1..=crate::events::LOG_SIZE).contains(&n) => Ok(Command::EventLog(n)),
+        _ => Err(ParseError::MissingTarget(format!(
+            "Give a count from 1 to {}, or nothing for the last 20.", crate::events::LOG_SIZE))),
+    }
+}
+
 fn parse_describe(rest: &str) -> Result<Command, ParseError> {
     let arg = match rest.to_lowercase().as_str() {
         ""       => DescribeArg::Show,
@@ -432,6 +443,13 @@ impl Registry {
                 usage: "areainfo",
                 description: "Show this area's evolution and traffic. [Admin|Builder]",
                 parse: |rest| no_args(rest, "areainfo", Command::AreaInfo),
+            },
+            CommandDef {
+                name: "eventlog", priority: 30, aliases: &[], full_word_only: false,
+                category: Category::Admin,
+                usage: "eventlog [count]",
+                description: "Show the most recent world events. [Admin]",
+                parse: parse_eventlog,
             },
             CommandDef {
                 name: "quit", priority: 10, aliases: &["exit"], full_word_only: false,

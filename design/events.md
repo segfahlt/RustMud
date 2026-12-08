@@ -1,6 +1,7 @@
 # Events
 
-Status: **Draft**. Nothing here is built yet.
+Status: **Draft**, with the first slice of the event core built (see
+"Built so far" at the end).
 
 Events are how the world notices things and reacts to them. They work at two
 scales, on one system:
@@ -343,3 +344,47 @@ happen. The script engine provides what quests need, for any script to use:
 
 - Quests are scripts (decided 2026-12-06, may be revisited). How the quest
   log looks and what the GMCP package carries is still to design.
+
+## Built so far
+
+The first slice of the event core (`src/events.rs`, 2026-12-07):
+
+- **Kinds:** `Arrive`, `Leave`, `Login`, `Logout`. Only `Leave` can be refused.
+- **Path:** every player move (walking, entering a building, leaving one,
+  admin teleport) goes through one helper: ask `Leave` whether it may happen,
+  move, then report `Leave` and `Arrive`. Each move carries its route: by an
+  exit (with its direction), inside, outside, or unseen (teleport, login,
+  logout). Nothing may refuse a teleport, since it is an admin's way out of
+  anywhere, and a teleport to where the admin already stands raises nothing.
+- **Logins:** only a player choosing a character (or finishing a new one)
+  raises `Login`. A takeover by a second connection, and players re-attached
+  after a game restart or a gateway reconnect, raise nothing, because nobody
+  came or went.
+- **Listeners** are indexed by kind and run by priority, then by registration
+  order. They read the game state but cannot change it: they return actions.
+  The actions so far are a message (to one player, or to everyone in a place
+  but one) and raising another event.
+- **Queue and limit:** raised events wait their turn. A chain stops after 64
+  events (`MAX_CHAIN`) and the stop is logged. The limit is per chain rather
+  than per command, which guards against the same loops.
+- **Contained failures:** a listener that panics is skipped and logged; the
+  action goes on. A listener slower than 20 ms is logged, not stopped. Real
+  time limits arrive with scripts, which run in an interpreter that can be
+  interrupted.
+- **Log:** the last 200 log entries are kept for the admin command
+  `eventlog [count]`. An event leaves one entry for how it ended (done,
+  refused, chain stopped) and one more for each listener that failed or was
+  slow. Each entry keeps the actor's name as it was then, since client ids are
+  reused.
+- **First listener, `presence`:** the others in a place see someone come and
+  go: "Ash arrives from the south." and "Ash leaves north.", "Ash goes
+  inside." and "Ash comes in from outside." (and the reverse) for buildings,
+  "Ash appears." and "Ash is gone." for a teleport, "Ash arrives." and "Ash
+  leaves." for login and logout. Players writing a description in `describe
+  edit` are not sent these lines, so passing traffic can't crowd direct
+  messages out of their held buffer.
+
+Not yet: listeners attached to things and places (needed for NPCs), the other
+kinds in the table above, the remaining actions, game time and seeded chance
+handed to listeners, and moving area traffic onto `Arrive`.
+

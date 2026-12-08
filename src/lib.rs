@@ -7,6 +7,7 @@ pub mod game;
 pub mod ai;
 pub mod appearance;
 pub mod describe;
+pub mod events;
 pub mod gmcp;
 pub mod names;
 pub mod login_guard;

@@ -53,6 +53,7 @@ Making the world feel real and characters worth playing.
 See `design/events.md` and `design/npcs.md`.
 
 - [ ] Event core: action events with before and after, one dispatch path, queue with a limit, contained failures, event log
+  - [x] First slice: movement, login and logout events, `presence` listener (arrive/leave lines), `eventlog` (2026-12-07)
 - [ ] Core NPCs: placed from data, examine, `talk`, `ask`
 - [ ] Mobile NPCs: routes, roaming, chance encounters, gifts
 - [ ] World event engine: definitions, scheduler on the game clock, phases, place lines, modifiers, persistence, admin commands, `events`

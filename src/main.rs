@@ -403,6 +403,7 @@ async fn main() {
                 Some(done) = auth_rx.recv() => {
                     on_auth_done(done, &mut state, &mut sessions, &mut writer, &auth_tx).await;
                     auth_tx.forget_gone(&sessions);
+                    send_outbox(&mut state, &mut writer).await;
                     send_gmcp(&mut state, &mut writer).await;
                 }
 
@@ -419,6 +420,8 @@ async fn main() {
                                 Err(e) => { eprintln!("Bad message: {e}"); continue; }
                             };
                             handle_msg(msg, &mut state, &mut sessions, &mut writer, &signal_tx, &auth_tx).await;
+                            // Events such as a login, logout or teleport leave lines for others.
+                            send_outbox(&mut state, &mut writer).await;
                         }
                         _ => break,
                     }
@@ -875,8 +878,12 @@ async fn on_char_select(
                 send(writer, GatewayMsg::Output { client_id, text }).await;
                 return Some(SessionState::CharacterSelect { account_id });
             }
+            let takeover = state.client_for_character(&char_ref.id).is_some();
             match restore_character(client_id, &char_ref.id, state, sessions, writer, false).await {
                 Ok(s) => {
+                    if !takeover {
+                        report_login(client_id, state);
+                    }
                     send(writer, GatewayMsg::Authenticated {
                         client_id,
                         character_id: char_ref.id,
@@ -1133,6 +1140,7 @@ async fn finish_character(
 
     match restore_character(client_id, &char_id, state, sessions, writer, true).await {
         Ok(s) => {
+            report_login(client_id, state);
             state.outfit_new_character(client_id, &draft);
             rustmud::describe::ensure_description(state, client_id);
             save_player(client_id, &char_id, state);
@@ -1200,6 +1208,7 @@ async fn on_command(
                 "Reboot refresh signal sent.\n\n{c}>{/} ".to_string()
             }
         }
+        Ok(Command::EventLog(count)) => format!("{}\n{{c}}>{{/}} ", event_log(count, &permissions, state)),
         Ok(Command::Teleport(loc)) => {
             if !has_perm(&permissions, Permission::Admin) {
                 "Permission denied.\n\n{c}>{/} ".to_string()
@@ -1757,6 +1766,23 @@ impl AiRunner {
     }
 }
 
+/// Only a player choosing to enter the game is a login. A game restart
+/// re-attaches players who never left, and a takeover moves a live session.
+fn report_login(client_id: u32, state: &mut GameState) {
+    if let Some(place) = state.players.get(&client_id).map(|p| p.core.location) {
+        let login = rustmud::events::Event::player(rustmud::events::EventKind::Login, client_id, place);
+        rustmud::events::happened(state, [login]);
+    }
+}
+
+fn event_log(count: usize, permissions: &HashSet<Permission>, state: &GameState) -> String {
+    if has_perm(permissions, Permission::Admin) {
+        rustmud::events::log_report(state, count)
+    } else {
+        "Permission denied.\n".to_string()
+    }
+}
+
 /// Delivers any messages a command queued for players other than the actor
 /// (comms channels, room broadcasts) and clears the queue.
 async fn send_outbox(state: &mut GameState, writer: &mut tokio::net::unix::OwnedWriteHalf) {
@@ -1884,6 +1910,23 @@ mod tests {
         state.add_player(2, "c", "Åsa", PlayerLocation::area(HexCoord::new(0, 0), 1));
         let note = delete_refusal("Åsa", &cora(), &state).unwrap();
         assert!(note.contains("Åsa is logged in on another connection"), "{note}");
+    }
+
+    #[test]
+    fn the_event_log_is_for_admins_only() {
+        let mut state = state_with_player();
+        state.remove_player(1);
+        assert_eq!(event_log(20, &HashSet::from([Permission::Player, Permission::Builder]), &state), "Permission denied.\n");
+        let out = event_log(20, &HashSet::from([Permission::Admin]), &state);
+        assert!(out.contains("Last 1 of 1 log entries") && out.contains("Logout  P"), "{out}");
+    }
+
+    #[test]
+    fn a_login_is_seen_by_those_nearby() {
+        let mut state = state_with_player();
+        state.add_player(2, "q", "Q", PlayerLocation::area(HexCoord::new(0, 0), 1));
+        report_login(2, &mut state);
+        assert_eq!(state.take_outbox(), vec![(1, "Q arrives.\n".to_string())]);
     }
 
     #[test]
