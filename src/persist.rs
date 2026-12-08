@@ -15,6 +15,9 @@ use crate::world::evolution::Evolution;
 use crate::mob::Equipment;
 use crate::world::{MonsterTemplate, ObjectInstance, PlayerLocation};
 
+/// One save file per character, written on logout and autosave.
+pub const PLAYERS_DIR: &str = "data/state/players";
+
 // --- Permissions ---
 
 /// Non-exclusive permission flags stored on each account.

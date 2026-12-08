@@ -11,7 +11,7 @@ The colony ship *Perihelion* made landfall at the site now called **Firstfall**.
 RustMud runs as two separate binaries:
 
 - **Gateway** (`src/bin/gateway.rs`) — holds all player TCP connections. Never needs to restart. Survives game reboots without dropping sockets.
-- **Game** (`src/main.rs`) — runs the world, session state machine, and command logic. Communicates with the gateway over a Unix domain socket using newline-delimited JSON.
+- **Game** (`src/bin/rustmud/`) — runs the world, session state machine, and command logic. Communicates with the gateway over a Unix domain socket using newline-delimited JSON.
 
 This split means the game can be rebooted for code changes or world reloads while players stay connected — no re-login required, no dropped connections.
 

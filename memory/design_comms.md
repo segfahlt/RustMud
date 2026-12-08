@@ -7,11 +7,11 @@ metadata:
 
 ## Status: Implemented (basics)
 
-Shipped: `say`, `yell`/`shout`, `whisper`, `tell`, `gossip`, `ooc`, `faction`. See `src/game.rs` (`cmd_say` and neighbors) and `src/commands/registry.rs`.
+Shipped: `say`, `yell`/`shout`, `whisper`, `tell`, `gossip`, `ooc`, `faction`. See `src/game/comms.rs` (`cmd_say` and neighbors) and `src/commands/registry.rs`.
 
 ## Delivery Mechanism: GameState.outbox
 
-`execute()` still returns a single `(String, bool)` for the acting player — that contract didn't change. Cross-client delivery goes through a new `GameState.outbox: Vec<(u32, String)>` that command handlers push into for every *other* recipient. The connection layer (`src/main.rs`) drains it via `GameState::take_outbox()` right after each `execute()` call and sends a `GatewayMsg::Output` per entry — trivial because the game process holds one shared Unix-socket writer multiplexed by `client_id` for every connected player, so "send to an arbitrary other client" was already free, just unused until now.
+`execute()` still returns a single `(String, bool)` for the acting player — that contract didn't change. Cross-client delivery goes through a new `GameState.outbox: Vec<(u32, String)>` that command handlers push into for every *other* recipient. The connection layer (`src/bin/rustmud/`) drains it via `GameState::take_outbox()` right after each `execute()` call and sends a `GatewayMsg::Output` per entry — trivial because the game process holds one shared Unix-socket writer multiplexed by `client_id` for every connected player, so "send to an arbitrary other client" was already free, just unused until now.
 
 This was chosen over changing `execute()`'s return signature (would touch all ~25 match arms) or a full event-queue system (over-built for what's needed). It's also the foundation for future room-broadcast events (e.g. "X arrives", "X leaves") — nothing else needed to add those later, just push to the same outbox.
 
@@ -33,7 +33,7 @@ Added `src/faction.rs`: `enum Faction { Colonist, Corporate }`, `#[default]` Col
 
 - `Player.faction: Faction` (`src/mob/player.rs`) — cached at session start.
 - `CharacterFile.faction: Faction` (`src/persist.rs`) — permanent, `#[serde(default)]` so existing character files load fine without it.
-- Set on character creation (`src/main.rs`, defaults to `Colonist`) and restored into `Player` on login (`restore_character`).
+- Set on character creation (`src/bin/rustmud/characters.rs`, defaults to `Colonist`) and restored into `Player` on login (`restore_character`).
 
 No command exists yet to *change* faction — out of scope for this pass. `Faction::Corporate` is reachable only by hand-editing a character file or a future admin/story-driven assignment mechanism.
 

@@ -65,9 +65,10 @@ which receive the player's text as typed. Any player text shown to other players
 
 ---
 
-## 3. Handle it (`src/game.rs`)
+## 3. Handle it (`src/game/`)
 
-Add a match arm in `execute()`:
+Write the handler in the `src/game/` file for its topic (`items.rs`, `comms.rs`, ...), or a new file
+if no topic fits, and add a match arm in `execute()` in `src/game/mod.rs`:
 
 ```rust
 pub fn execute(cmd: Command, client_id: u32, state: &mut GameState) -> (String, bool) {
@@ -84,9 +85,12 @@ Return `(output_text, keep_playing)`. `false` for keep_playing ends the session 
 
 ## Admin commands
 
-Admin commands need permission checks and a signal to the main loop — they can't be handled entirely in `execute()` because they need to interact with the gateway (broadcast, disconnect all, etc.).
+Admin reports that only read the game (like `ofind` or `mobgen`) go in `src/game/admin.rs`, behind
+`builder_report()` or a function like it that checks the player's permissions.
 
-Handle them in `on_command()` in `src/main.rs` **before** the `Ok(cmd) =>` catch-all:
+Admin commands that control the server need a signal to the main loop — they can't be handled entirely in `execute()` because they need to interact with the gateway (broadcast, disconnect all, etc.).
+
+Handle them in `on_command()` in `src/bin/rustmud/playing.rs` **before** the `Ok(cmd) =>` catch-all:
 
 ```rust
 Ok(Command::NewAdminThing) => {
@@ -100,7 +104,7 @@ Ok(Command::NewAdminThing) => {
 }
 ```
 
-If you need a new signal type, add it to the `Signal` enum in `main.rs` and handle it in the `signal_rx.recv()` arm of the main select loop.
+If you need a new signal type, add it to the `Signal` enum in `src/bin/rustmud/server.rs` and handle it in the `signal_rx.recv()` arm of the main select loop.
 
 ---
 
@@ -110,5 +114,5 @@ If you need a new signal type, add it to the `Signal` enum in `main.rs` and hand
 - [ ] `CommandDef` in `registry.rs`
 - [ ] Match arm in `execute()` (or `on_command()` for admin commands)
 - [ ] Test in `commands/mod.rs` tests block (`parse_*` tests)
-- [ ] Test in `game.rs` tests block (behavior tests)
+- [ ] Test in the tests block of the `src/game/` file that holds the handler (behavior tests)
 - [ ] Update `agent_actions/` log

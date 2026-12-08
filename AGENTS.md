@@ -27,9 +27,18 @@ See `docs/architecture.md` for the full picture (IPC, sessions, persistence, reb
 ```
 src/
   lib.rs              shared library — declares all modules (imported by both binaries)
-  main.rs             game binary — async loop, login/session state machine, admin commands, saves
   proto.rs            IPC message types: GameMsg (gateway→game), GatewayMsg (game→gateway)
-  game.rs             GameState, execute(), movement, items, chat
+  game/               GameState and execute(); one file per topic, each with its own tests
+    mod.rs            GameState, execute(), saves, clock, paging, GMCP
+    look.rs           look, examine, read, area and room text
+    movement.rs       walking, gateways, teleport
+    items.rs          get, drop, inventory, stacks, consumables
+    containers.rs     put, get from, look in, open and close, lockers, worn packs
+    equipment.rs      wield, equip, remove, equipment
+    comms.rs          say, yell, whisper, tell, the channels
+    ohelp.rs          object template reference for builders
+    admin.rs          builder/admin reports: ofind, mobgen, areainfo, eventlog
+    test_support.rs   fixtures shared by the game tests
   persist.rs          accounts, characters, per-player state, world save; atomic writes and backups
   color.rs            {tag} colour codes → ANSI; escape_player_text() for player-typed text
   telnet.rs           LineDecoder: strips telnet negotiation, caps line length
@@ -37,6 +46,19 @@ src/
   bin/
     gateway.rs        durable connection manager — holds all TCP clients
     schema.rs         prints JSON Schema for zone files
+    rustmud/          the game server binary; main.rs only starts it
+      main.rs         load_game(), then run()
+      startup.rs      loads the world, settings, save file and clock
+      server.rs       gateway connection loop, message handling, Signal
+      session.rs      SessionState and input dispatch
+      login.rs        username, password, new account
+      auth.rs         password checks on blocking threads
+      characters.rs   character menu: select, create, delete, enter the game
+      playing.rs      in-game input; shutdown and reboot
+      restore.rs      puts a saved character back into the world
+      saves.rs        world and player saves
+      wire.rs         sending to the gateway
+      ai_runner.rs    starts queued AI requests
   commands/
     mod.rs            Command enum, ParseError, parse(), help_text()
     registry.rs       CommandDef, Registry, prefix matching
@@ -114,7 +136,7 @@ Two separate binaries communicate over a Unix domain socket at `/tmp/rustmud.soc
 - **Player text**: anything a player typed that is shown to others goes through `escape_player_text()`.
 - **Categories** (`Category` enum in `registry.rs`): `Movement`, `Items`, `Info`, `Communication`, `Admin` — drives the help system.
 - Lookup order in `Registry::find()`: exact name → exact alias → prefix-sorted-by-priority.
-- Admin commands are permission-checked in `on_command()` in `src/main.rs`.
+- Admin commands are permission-checked: reports that only read `GameState` (`ofind`, `mobgen`, `areainfo`, `eventlog`) in `src/game/admin.rs`; commands that control the server process (`shutdown`, `reboot`) in `on_command()` in `src/bin/rustmud/playing.rs`.
 
 ## Rust Conventions
 - Private fields, public methods — callers use the API, never raw HashMap access
@@ -129,4 +151,9 @@ Two separate binaries communicate over a Unix domain socket at `/tmp/rustmud.soc
 - World integrity: always test via `World::validate()` — catches dead exit references
 - Tests live in `#[cfg(test)] mod tests` at the bottom of the relevant source file
 - Use `assert!(matches!(...))` for enum variant matching
-- Test helper functions (e.g. `make_world()`, `loc()`) live inside the `tests` module
+- Test helper functions (e.g. `make_world()`, `loc()`) live inside the `tests` module; helpers shared by the test modules of several files in one folder go in that folder's `#[cfg(test)] mod test_support` (`src/game/test_support.rs`, `src/bin/rustmud/test_support.rs`)
+
+## Agent Actions Log
+- Every piece of work an agent does gets an entry in `agent_actions/log.md`, appended at the bottom
+- Use the format and categories at the top of that file: `## <UTC ISO time> | Category`, then `**Files:**` and `**Description:**`; get the time with `date -u +%Y-%m-%dT%H:%M:%SZ`
+- Write the entry before committing and include it in the same commit as the work it describes

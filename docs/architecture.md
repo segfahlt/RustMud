@@ -18,7 +18,7 @@ Players (TCP)
                 │ Newline-delimited JSON (GameMsg / GatewayMsg)
                 ▼
 ┌─────────────────────────────────────────────┐
-│  Game Loop  (src/main.rs)                   │
+│  Game Loop  (src/bin/rustmud/)              │
 │  - Session state machine per client         │
 │  - World model + command execution          │
 │  - Saves state on shutdown/reboot           │
@@ -52,7 +52,7 @@ The gateway is the durable half. The game loop can be killed and restarted freel
 
 ---
 
-## Session State Machine (`src/main.rs`)
+## Session State Machine (`src/bin/rustmud/session.rs`)
 
 Each connected client has a `SessionState` entry in a `HashMap<u32, SessionState>`.
 
@@ -119,10 +119,18 @@ All writes are atomic: write a temp file, fsync, rename over the target, fsync t
 ```
 src/
   lib.rs              — pub mod declarations
-  main.rs             — game loop, session state machine, password jobs, admin commands, save/restore
   proto.rs            — GameMsg / GatewayMsg IPC types
   persist.rs          — all file I/O: accounts, characters, player state, world save, permissions
-  game.rs             — GameState, execute(), movement, items, chat, mob generation trigger
+  game/               — GameState and execute(); one file per topic, each with its own tests
+    mod.rs            — GameState, execute(), saves, clock, paging, GMCP, mob generation trigger
+    look.rs           — look, examine, read, area and room text
+    movement.rs       — walking, gateways, teleport
+    items.rs          — get, drop, inventory, stacks, consumables
+    containers.rs     — put, get from, look in, open and close, lockers, worn packs
+    equipment.rs      — wield, equip, remove, equipment
+    comms.rs          — say, yell, whisper, tell, the channels
+    ohelp.rs          — object template reference for builders
+    admin.rs          — builder/admin reports: ofind, mobgen, areainfo, eventlog
   color.rs            — {tag} colour codes, escape_player_text()
   telnet.rs           — LineDecoder: strips telnet negotiation, handles backspace, caps line length
   faction.rs          — Faction
@@ -147,6 +155,19 @@ src/
   bin/
     gateway.rs        — Durable TCP+Unix gateway
     schema.rs         — Prints JSON Schema for zone files
+    rustmud/          — the game server; main.rs only starts it
+      main.rs         — load_game(), then run()
+      startup.rs      — loads the world, settings, save file and clock
+      server.rs       — gateway connection loop, message handling, Signal
+      session.rs      — SessionState and input dispatch
+      login.rs        — username, password, new account
+      auth.rs         — password checks on blocking threads
+      characters.rs   — character menu: select, create, delete, enter the game
+      playing.rs      — in-game input; shutdown and reboot
+      restore.rs      — puts a saved character back into the world
+      saves.rs        — world and player saves
+      wire.rs         — sending to the gateway
+      ai_runner.rs    — starts queued AI requests
 ```
 
 ### Gateway protections
@@ -177,8 +198,8 @@ started again (by hand or by whatever runs it). The gateway keeps players connec
 
 ## Adding Features: Key Extension Points
 
-- **New command** → `src/commands/registry.rs` (new `CommandDef`) + `src/commands/mod.rs` (new `Command` variant) + `src/game.rs` (`execute()` match arm)
+- **New command** → `src/commands/registry.rs` (new `CommandDef`) + `src/commands/mod.rs` (new `Command` variant) + `src/game/mod.rs` (`execute()` match arm) + the handler and its tests in the `src/game/` file for its topic
 - **New world data** → `src/world/` structs + loader file structs + checks in `World::validate()`
 - **New character data** → `CharacterFile` (rarely changes) or `CharacterSave` (changes in play) in `persist.rs`, with `#[serde(default)]` so old files still load
-- **New IPC message** → `proto.rs` + handler in gateway.rs `Event::GameMsg` match + sender in main.rs
+- **New IPC message** → `proto.rs` + handler in gateway.rs `Event::GameMsg` match + sender in `src/bin/rustmud/`
 - **New permission** → `Permission` enum in `persist.rs` + check with `has_perm()` at the call site

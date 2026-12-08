@@ -1,0 +1,97 @@
+use super::*;
+
+/// Loads everything the game needs, or exits with a message saying what is wrong.
+pub(super) fn load_game() -> (GameState, WorldSave, AiRunner) {
+    let mut world = load_world(Path::new("data")).unwrap_or_else(|e| {
+        eprintln!("Error loading world: {e}");
+        std::process::exit(1);
+    });
+    let time_cfg = TimeConfig::load(Path::new(CLOCK_CONFIG)).unwrap_or_else(|e| {
+        eprintln!("Error loading clock settings: {e}");
+        std::process::exit(1);
+    });
+    let creation = CreationConfig::load(Path::new(CREATION_CONFIG)).unwrap_or_else(|e| {
+        eprintln!("Error loading character creation settings: {e}");
+        std::process::exit(1);
+    });
+    let ai_cfg = AiConfig::load(Path::new(rustmud::ai::CONFIG_PATH)).unwrap_or_else(|e| {
+        eprintln!("Error loading {}: {e}", rustmud::ai::CONFIG_PATH);
+        std::process::exit(1);
+    });
+    let creation_errors = creation.validate(&world.object_registry);
+    if !creation_errors.is_empty() {
+        for e in &creation_errors {
+            eprintln!("{CREATION_CONFIG}: {e}");
+        }
+        std::process::exit(1);
+    }
+
+    let mut save = load_world_save(Path::new(SAVE_PATH)).unwrap_or_else(|e| {
+        eprintln!("Error loading save file {SAVE_PATH}: {e}");
+        eprintln!("Refusing to start: continuing would overwrite saved progress.");
+        let backup = backup_path(Path::new(SAVE_PATH));
+        if backup.exists() {
+            eprintln!("Repair the file or restore {} and restart.", backup.display());
+        } else {
+            eprintln!("Repair the file and restart (no backup exists yet).");
+        }
+        std::process::exit(1);
+    });
+    backup_world_save(Path::new(SAVE_PATH))
+        .unwrap_or_else(|e| eprintln!("Could not back up save file: {e}"));
+    match migrate_character_saves(&mut save, Path::new(PLAYERS_DIR)) {
+        Ok(0) => {}
+        Ok(n) => eprintln!("Moved {n} player record(s) from {SAVE_PATH} into {PLAYERS_DIR}/."),
+        Err(e) => {
+            eprintln!("Could not move player records into {PLAYERS_DIR}/: {e}");
+            std::process::exit(1);
+        }
+    }
+
+    // Restore floor object state from the saved snapshot. Areas and rooms not
+    // present in the save keep their JSON-loaded initial state.
+    let world_registry = world.object_registry.clone();
+    for zone in world.zones_mut() {
+        let coord = zone.coord;
+        for area in zone.areas_mut() {
+            let key = format!("{}:{}:{}", coord.q, coord.r, area.id);
+            if let Some(objects) = save.area_objects.get(&key) {
+                area.objects = restore_floor(&area.objects, objects, &world_registry);
+            }
+            if let Some(evolution) = save.area_evolution.get(&key) {
+                area.evolution = evolution.clone();
+            }
+        }
+    }
+    for (&room_id, room) in world.rooms.iter_mut() {
+        if let Some(objects) = save.room_objects.get(&room_id) {
+            room.objects = restore_floor(&room.objects, objects, &world_registry);
+        }
+    }
+
+    let mut state    = GameState::new(world);
+    state.creation   = creation;
+    state.ai         = ai_cfg.clone();
+    if ai_cfg.testing {
+        eprintln!("AI testing mode is on: per-player AI limits are off ({}).", rustmud::ai::CONFIG_PATH);
+    }
+    let ai = AiRunner::new(ai_cfg);
+    state.restore_generated_mobs(save.generated_mob_templates.clone());
+    let now_ms = unix_ms_now();
+    state.clock = match save.clock {
+        Some(c) if c.real_minutes_per_game_day == 0 => {
+            eprintln!("Error in save file {SAVE_PATH}: clock.real_minutes_per_game_day is 0.");
+            eprintln!("Refusing to start: repair the file and restart.");
+            std::process::exit(1);
+        }
+        Some(mut c) => {
+            c.observe(now_ms);
+            c.with_day_length(time_cfg.real_minutes_per_game_day, now_ms)
+        }
+        None => GameClock::start(now_ms, time_cfg.real_minutes_per_game_day),
+    };
+    state.time_cfg = time_cfg;
+    eprintln!("Game time: {} (one game day = {} real minutes).",
+        format_game_time(state.clock.now()), state.time_cfg.real_minutes_per_game_day);
+    (state, save, ai)
+}

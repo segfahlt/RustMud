@@ -1,0 +1,546 @@
+use super::*;
+
+pub(super) fn cmd_consume(target: &str, client_id: u32, state: &mut GameState) -> String {
+    let registry = &state.world.object_registry;
+    let player = match state.players.get(&client_id) {
+        Some(p) => p,
+        None    => return String::new(),
+    };
+
+    let found = best_match(&player.inventory, target, registry)
+        .and_then(|idx| registry.get(&player.inventory[idx].template_id).map(|t| (idx, t.clone())));
+
+    let (idx, tmpl) = match found {
+        None => return format!("You aren't carrying any '{}'.\n", target),
+        Some(x) => x,
+    };
+
+    if !matches!(tmpl.category, ObjectCategory::Consumable) {
+        return format!("You can't consume {}.\n", tmpl.short);
+    }
+
+    let inventory = &mut state.players.get_mut(&client_id).unwrap().inventory;
+    if inventory[idx].quantity > 1 {
+        inventory[idx].quantity -= 1;
+    } else {
+        inventory.remove(idx);
+    }
+
+    let heal = tmpl.health_restore;
+    if heal > 0 {
+        let player = state.players.get_mut(&client_id).unwrap();
+        player.core.health = (player.core.health + heal).min(player.core.max_health);
+    }
+
+    match tmpl.consume_message {
+        Some(msg) => format!("{}\n", msg),
+        None      => format!("You consume {}.\n", tmpl.short),
+    }
+}
+
+pub(super) fn parse_qty_target(input: &str) -> (u32, &str) {
+    let Some((first, rest)) = input.split_once(' ') else { return (0, input) };
+    let rest = rest.trim();
+    match first.parse::<u32>() {
+        Ok(n) if n > 0 && !rest.is_empty() => (n, rest),
+        _                                  => (0, input),  // 0 = "all"
+    }
+}
+
+pub(super) fn cmd_get(target: &str, client_id: u32, state: &mut GameState) -> String {
+    let (qty_req, name) = parse_qty_target(target);
+    let loc = match state.players.get(&client_id) {
+        Some(p) => p.core.location,
+        None    => return String::new(),
+    };
+
+    let result: Option<(usize, ObjectInstance, String, bool)> = match loc {
+        PlayerLocation::Area { zone_q, zone_r, area_id } => {
+            let area_ref = AreaRef { zone: HexCoord::new(zone_q, zone_r), area_id };
+            let area = match state.world.get_area(area_ref) {
+                Some(a) => a,
+                None    => return "(You are nowhere.)\n".to_string(),
+            };
+            let registry = &state.world.object_registry;
+            best_match(&area.objects, name, registry).and_then(|idx| {
+                let obj = &area.objects[idx];
+                registry.get(&obj.template_id)
+                    .map(|tmpl| (idx, obj.clone(), tmpl.short.clone(), tmpl.is_stackable()))
+            })
+        }
+        PlayerLocation::Room { room_id } => {
+            let room = match state.world.get_room(room_id) {
+                Some(r) => r,
+                None    => return "(You are nowhere.)\n".to_string(),
+            };
+            let registry = &state.world.object_registry;
+            best_match(&room.objects, name, registry).and_then(|idx| {
+                let obj = &room.objects[idx];
+                registry.get(&obj.template_id)
+                    .map(|tmpl| (idx, obj.clone(), tmpl.short.clone(), tmpl.is_stackable()))
+            })
+        }
+    };
+
+    // Fixture-category objects are fixed in place and cannot be picked up.
+    // Bonded items bound to another character cannot be picked up.
+    if let Some((_, ref obj, _, _)) = result {
+        if let Some(tmpl) = state.world.object_registry.get(&obj.template_id) {
+            // `get 3 locker`: the number is the item's place in the listing, not a quantity.
+            if qty_req > 0 && tmpl.is_personal() && tmpl.is_container() {
+                return take_from(Take::Nth(qty_req as usize), name, client_id, state);
+            }
+            if tmpl.category.is_fixture() {
+                return "You can't pick that up.\n".to_string();
+            }
+        }
+        if let Some(ref owner) = obj.bound_to {
+            let char_id = state.players.get(&client_id).map(|p| p.character_id.as_str()).unwrap_or("");
+            if owner != char_id {
+                return format!("That item belongs to someone else.\n");
+            }
+        }
+    }
+
+    let char_id = state.players.get(&client_id).map(|p| p.character_id.clone()).unwrap_or_default();
+
+    match result {
+        // Short forms of `get <item> from <container>`: `get <item> <container>`
+        // and `get <container>.<all|*|number|item>`.
+        None => {
+            let dotted = target.split_once('.').map(|(c, i)| (Take::parse(i.trim(), true), i.trim(), c.trim()));
+            let spaced = target.rsplit_once(' ').map(|(i, c)| (Take::parse(i.trim(), false), i.trim(), c));
+            let usable = |form: &(Take, &str, &str)| !form.1.is_empty() && find_container(form.2, client_id, state).is_ok();
+            // Without a dot the split is a guess, so it needs the item to be there.
+            let holds = |form: &(Take, &str, &str)| match form.0 {
+                Take::First(item) => container_holds(item, form.2, client_id, state),
+                _                 => true,
+            };
+            match dotted.filter(usable).or(spaced.filter(|f| usable(f) && holds(f))) {
+                Some((take, _, container)) => take_from(take, container, client_id, state),
+                None                       => format!("You don't see any '{}' here.\n", name),
+            }
+        }
+        Some((idx, mut obj, short, stackable)) => {
+            if stackable {
+                let available = obj.quantity;
+                let taking = if qty_req == 0 { available } else { qty_req.min(available) };
+                let remaining = available - taking;
+
+                if remaining > 0 {
+                    // Leave the rest on the floor by mutating the floor stack.
+                    match loc {
+                        PlayerLocation::Area { zone_q, zone_r, area_id } => {
+                            let area_ref = AreaRef { zone: HexCoord::new(zone_q, zone_r), area_id };
+                            if let Some(area) = state.world.get_area_mut(area_ref) {
+                                area.objects[idx].quantity = remaining;
+                            }
+                        }
+                        PlayerLocation::Room { room_id } => {
+                            if let Some(room) = state.world.get_room_mut(room_id) {
+                                room.objects[idx].quantity = remaining;
+                            }
+                        }
+                    }
+                } else {
+                    // Take the whole floor stack.
+                    match loc {
+                        PlayerLocation::Area { zone_q, zone_r, area_id } => {
+                            let area_ref = AreaRef { zone: HexCoord::new(zone_q, zone_r), area_id };
+                            if let Some(area) = state.world.get_area_mut(area_ref) {
+                                area.objects.remove(idx);
+                            }
+                        }
+                        PlayerLocation::Room { room_id } => {
+                            if let Some(room) = state.world.get_room_mut(room_id) {
+                                room.objects.remove(idx);
+                            }
+                        }
+                    }
+                }
+
+                obj.quantity = taking;
+                if remaining > 0 {
+                    // Ids name one stack each; clients key their item lists on them.
+                    obj.id = uuid::Uuid::new_v4().to_string();
+                }
+                let player = state.players.get_mut(&client_id).unwrap();
+                add_stacked(&mut player.inventory, obj, &state.world.object_registry);
+                if taking == 1 {
+                    format!("You pick up {}.\n", short)
+                } else {
+                    format!("You pick up {} x{}.\n", short, taking)
+                }
+            } else {
+                // Non-stackable: remove whole object, push to inventory.
+                match loc {
+                    PlayerLocation::Area { zone_q, zone_r, area_id } => {
+                        let area_ref = AreaRef { zone: HexCoord::new(zone_q, zone_r), area_id };
+                        if let Some(area) = state.world.get_area_mut(area_ref) {
+                            area.objects.remove(idx);
+                        }
+                    }
+                    PlayerLocation::Room { room_id } => {
+                        if let Some(room) = state.world.get_room_mut(room_id) {
+                            room.objects.remove(idx);
+                        }
+                    }
+                }
+                // Bind on first pickup for Bonded items.
+                if obj.bound_to.is_none() {
+                    if let Some(tmpl) = state.world.object_registry.get(&obj.template_id) {
+                        if tmpl.is_bonded_flag() {
+                            obj.bound_to = Some(char_id);
+                        }
+                    }
+                }
+                if let Some(p) = state.players.get_mut(&client_id) {
+                    p.inventory.push(obj);
+                }
+                format!("You pick up {}.\n", short)
+            }
+        }
+    }
+}
+
+pub(super) fn cmd_drop(target: &str, client_id: u32, state: &mut GameState) -> String {
+    let (qty_req, name) = parse_qty_target(target);
+    let (loc, result) = {
+        let player = match state.players.get(&client_id) {
+            Some(p) => p,
+            None    => return String::new(),
+        };
+        let registry = &state.world.object_registry;
+        let result = best_match(&player.inventory, name, registry).and_then(|idx| {
+            let obj = &player.inventory[idx];
+            registry.get(&obj.template_id)
+                .map(|tmpl| (idx, obj.clone(), tmpl.short.clone(), tmpl.is_stackable()))
+        });
+        (player.core.location, result)
+    };
+
+    match result {
+        None => format!("You aren't carrying any '{}'.\n", name),
+        Some((idx, mut obj, short, stackable)) => {
+            // NoDrop / Quest / Bonded items cannot be dropped.
+            if let Some(tmpl) = state.world.object_registry.get(&obj.template_id) {
+                if tmpl.is_no_drop() || tmpl.is_bonded_flag() {
+                    return format!("You can't drop {}.\n", short);
+                }
+            }
+            if let Some(inner) = undroppable_content(&obj, &state.world.object_registry) {
+                return format!("You can't drop {} while it holds {}.\n", short, inner);
+            }
+            if stackable {
+                let held = obj.quantity;
+                let dropping = if qty_req == 0 { held } else { qty_req.min(held) };
+                let remaining = held - dropping;
+
+                if remaining > 0 {
+                    state.players.get_mut(&client_id).unwrap().inventory[idx].quantity = remaining;
+                } else {
+                    state.players.get_mut(&client_id).unwrap().inventory.remove(idx);
+                }
+
+                obj.quantity = dropping;
+                if remaining > 0 {
+                    obj.id = uuid::Uuid::new_v4().to_string();
+                }
+                let target = merge_target(location_objects(loc, &state.world), &obj, &state.world.object_registry);
+                let floor = match loc {
+                    PlayerLocation::Area { zone_q, zone_r, area_id } => state.world
+                        .get_area_mut(AreaRef { zone: HexCoord::new(zone_q, zone_r), area_id })
+                        .map(|a| &mut a.objects),
+                    PlayerLocation::Room { room_id } => state.world.get_room_mut(room_id).map(|r| &mut r.objects),
+                };
+                if let Some(floor) = floor {
+                    match target {
+                        Some(i) => floor[i].quantity += dropping,
+                        None    => floor.push(obj),
+                    }
+                }
+                if dropping == 1 {
+                    format!("You drop {}.\n", short)
+                } else {
+                    format!("You drop {} x{}.\n", short, dropping)
+                }
+            } else {
+                state.players.get_mut(&client_id).unwrap().inventory.remove(idx);
+                match loc {
+                    PlayerLocation::Area { zone_q, zone_r, area_id } => {
+                        let area_ref = AreaRef { zone: HexCoord::new(zone_q, zone_r), area_id };
+                        if let Some(area) = state.world.get_area_mut(area_ref) {
+                            area.objects.push(obj);
+                        }
+                    }
+                    PlayerLocation::Room { room_id } => {
+                        if let Some(room) = state.world.get_room_mut(room_id) {
+                            room.objects.push(obj);
+                        }
+                    }
+                }
+                format!("You drop {}.\n", short)
+            }
+        }
+    }
+}
+
+/// Short name of the first NoDrop/Bonded item inside `obj`, at any depth.
+fn undroppable_content(obj: &ObjectInstance, registry: &ObjectRegistry) -> Option<String> {
+    obj.contents.iter().find_map(|inner| {
+        let tmpl = registry.get(&inner.template_id)?;
+        if tmpl.is_no_drop() || tmpl.is_bonded_flag() {
+            Some(tmpl.short.clone())
+        } else {
+            undroppable_content(inner, registry)
+        }
+    })
+}
+
+/// The stack in `objects` that `obj` would join. Items with a player-written
+/// name or description, or bound to a different owner, never merge.
+pub(super) fn merge_target(objects: &[ObjectInstance], obj: &ObjectInstance, registry: &ObjectRegistry) -> Option<usize> {
+    let stacks = registry.get(&obj.template_id).is_some_and(|t| t.is_stackable());
+    let plain = |o: &ObjectInstance| o.custom_name.is_none() && o.custom_desc.is_none();
+    if !stacks || !plain(obj) {
+        return None;
+    }
+    objects.iter().position(|o| o.template_id == obj.template_id && plain(o) && o.bound_to == obj.bound_to)
+}
+
+pub(super) fn add_stacked(objects: &mut Vec<ObjectInstance>, obj: ObjectInstance, registry: &ObjectRegistry) {
+    match merge_target(objects, &obj, registry) {
+        Some(i) => objects[i].quantity += obj.quantity,
+        None    => objects.push(obj),
+    }
+}
+
+pub(super) fn cmd_inventory(client_id: u32, state: &GameState) -> String {
+    let player = match state.players.get(&client_id) {
+        Some(p) => p,
+        None    => return String::new(),
+    };
+    if player.inventory.is_empty() {
+        return "You are carrying nothing.\n".to_string();
+    }
+    let registry = &state.world.object_registry;
+    let mut out = "You are carrying:\n".to_string();
+    for obj in &player.inventory {
+        let name = obj.short(registry);
+        let tmpl = registry.get(&obj.template_id);
+        let tag = if tmpl.map(|t| matches!(t.category, ObjectCategory::Quest)).unwrap_or(false) {
+            " {Y}[quest]{/}"
+        } else if obj.bound_to.is_some() {
+            " {C}[bound]{/}"
+        } else {
+            ""
+        };
+        if obj.quantity > 1 {
+            out.push_str(&format!("  {} x{}{}\n", name, obj.quantity, tag));
+        } else {
+            out.push_str(&format!("  {} ({}){}\n", name, obj.condition.colored_label(), tag));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::test_support::*;
+    use crate::world::{AreaRef, HexCoord};
+    
+    
+    
+    
+    
+
+    #[test]
+    fn inventory_empty() {
+        let mut state = make_state();
+        let (out, _) = execute(Command::Inventory, CLIENT, &mut state);
+        assert!(out.contains("nothing"));
+    }
+
+    // --- behavior gates (quest / bonded / no_drop) ---
+
+    #[test]
+    fn quest_item_cannot_be_dropped() {
+        let mut state = make_state_with_gated_items();
+        execute(Command::Get("relic".to_string()), CLIENT, &mut state);
+        assert!(state.players[&CLIENT].inventory.iter().any(|o| o.template_id == "relic"));
+        let (out, _) = execute(Command::Drop("relic".to_string()), CLIENT, &mut state);
+        assert!(out.contains("can't drop"), "got: {out}");
+        assert!(state.players[&CLIENT].inventory.iter().any(|o| o.template_id == "relic"));
+    }
+
+    #[test]
+    fn nodrop_item_cannot_be_dropped() {
+        let mut state = make_state_with_gated_items();
+        let (out, _) = execute(Command::Drop("key".to_string()), CLIENT, &mut state);
+        assert!(out.contains("can't drop"), "got: {out}");
+    }
+
+    #[test]
+    fn bonded_item_binds_to_picker() {
+        let mut state = make_state_with_gated_items();
+        execute(Command::Get("pass".to_string()), CLIENT, &mut state);
+        let pass = state.players[&CLIENT].inventory.iter().find(|o| o.template_id == "pass").unwrap();
+        assert_eq!(pass.bound_to.as_deref(), Some("tester"));
+    }
+
+    #[test]
+    fn bonded_item_cannot_be_dropped() {
+        let mut state = make_state_with_gated_items();
+        execute(Command::Get("pass".to_string()), CLIENT, &mut state);
+        let (out, _) = execute(Command::Drop("pass".to_string()), CLIENT, &mut state);
+        assert!(out.contains("can't drop"), "got: {out}");
+    }
+
+    #[test]
+    fn bonded_item_cannot_be_picked_up_by_another() {
+        let mut state = make_state_with_gated_items();
+        // Pre-bind the pass to a different character.
+        let start = AreaRef { zone: HexCoord::new(0, 0), area_id: 1 };
+        let pass = state.world.get_area_mut(start).unwrap()
+            .objects.iter_mut().find(|o| o.template_id == "pass").unwrap();
+        pass.bound_to = Some("alice".to_string());
+
+        let (out, _) = execute(Command::Get("pass".to_string()), CLIENT, &mut state);
+        assert!(out.contains("belongs to someone else"), "got: {out}");
+    }
+
+    #[test]
+    fn inventory_colors_the_condition() {
+        let mut state = make_state_with_container();
+        state.players.get_mut(&CLIENT).unwrap().inventory[1].condition = crate::world::object::Condition::Worn;
+        let (out, _) = execute(Command::Inventory, CLIENT, &mut state);
+        assert!(out.contains("a canvas bag ({g}good{/})"), "got: {out}");
+        assert!(out.contains("a pebble ({Y}worn{/})"), "got: {out}");
+    }
+
+    #[test]
+    fn equipment_colors_the_condition() {
+        let mut state = make_state_with_container();
+        let knife = ObjectInstance::new("pebble").with_condition(crate::world::object::Condition::Broken);
+        state.players.get_mut(&CLIENT).unwrap().equipment.main_hand = Some(knife);
+        let (out, _) = execute(Command::Equipment, CLIENT, &mut state);
+        assert!(out.contains("a pebble ({R}broken{/})"), "got: {out}");
+    }
+
+    #[test]
+    fn quest_items_show_tag_in_inventory() {
+        let mut state = make_state_with_gated_items();
+        execute(Command::Get("relic".to_string()), CLIENT, &mut state);
+        let (out, _) = execute(Command::Inventory, CLIENT, &mut state);
+        assert!(out.contains("[quest]"), "got: {out}");
+    }
+
+    #[test]
+    fn bonded_items_show_tag_in_inventory() {
+        let mut state = make_state_with_gated_items();
+        execute(Command::Get("pass".to_string()), CLIENT, &mut state);
+        let (out, _) = execute(Command::Inventory, CLIENT, &mut state);
+        assert!(out.contains("[bound]"), "got: {out}");
+    }
+
+    // --- stacking (get / drop with qty) ---
+
+    #[test]
+    fn get_stackable_merges_into_inventory() {
+        let mut state = make_state_with_stackables();
+        // Pre-seed inventory with 3 scraps
+        let mut seed = ObjectInstance::new("scrap");
+        seed.quantity = 3;
+        state.players.get_mut(&CLIENT).unwrap().inventory.push(seed);
+
+        let (out, _) = execute(Command::Get("scrap".to_string()), CLIENT, &mut state);
+        assert!(out.contains("scrap"), "got: {out}");
+        let inv = &state.players[&CLIENT].inventory;
+        let stack = inv.iter().find(|o| o.template_id == "scrap").unwrap();
+        assert_eq!(stack.quantity, 8, "3 held + 5 floor = 8");
+    }
+
+    #[test]
+    fn get_partial_quantity_leaves_rest_on_floor() {
+        let mut state = make_state_with_stackables();
+        let (out, _) = execute(Command::Get("2 scrap".to_string()), CLIENT, &mut state);
+        assert!(out.contains("x2"), "got: {out}");
+        assert_eq!(state.players[&CLIENT].inventory.iter().find(|o| o.template_id == "scrap").unwrap().quantity, 2);
+        // Floor stack should have 3 remaining
+        let start = AreaRef { zone: HexCoord::new(0, 0), area_id: 1 };
+        let floor = state.world.get_area(start).unwrap().objects.iter().find(|o| o.template_id == "scrap").unwrap();
+        assert_eq!(floor.quantity, 3);
+    }
+
+    #[test]
+    fn drop_partial_quantity_leaves_rest_in_inventory() {
+        let mut state = make_state_with_stackables();
+        execute(Command::Get("scrap".to_string()), CLIENT, &mut state);
+        let (out, _) = execute(Command::Drop("2 scrap".to_string()), CLIENT, &mut state);
+        assert!(out.contains("x2"), "got: {out}");
+        assert_eq!(state.players[&CLIENT].inventory.iter().find(|o| o.template_id == "scrap").unwrap().quantity, 3);
+    }
+
+    #[test]
+    fn drop_stackable_merges_onto_floor_stack() {
+        let mut state = make_state_with_stackables();
+        execute(Command::Get("scrap".to_string()), CLIENT, &mut state);
+        execute(Command::Drop("scrap".to_string()), CLIENT, &mut state);
+        // Original 5 dropped back → floor should have 5, merged
+        let start = AreaRef { zone: HexCoord::new(0, 0), area_id: 1 };
+        let floor_qty: u32 = state.world.get_area(start).unwrap().objects.iter()
+            .filter(|o| o.template_id == "scrap").map(|o| o.quantity).sum();
+        assert_eq!(floor_qty, 5);
+    }
+
+    #[test]
+    fn inventory_shows_quantity_for_stacks() {
+        let mut state = make_state_with_stackables();
+        execute(Command::Get("scrap".to_string()), CLIENT, &mut state);
+        let (out, _) = execute(Command::Inventory, CLIENT, &mut state);
+        assert!(out.contains("x5"), "got: {out}");
+    }
+
+    // --- consume (eat / drink / use) ---
+
+    #[test]
+    fn eat_heals_and_removes_item() {
+        let mut state = make_state_with_consumables();
+        state.players.get_mut(&CLIENT).unwrap().core.health = 60;
+        let (out, _) = execute(Command::Eat("ration".to_string()), CLIENT, &mut state);
+        assert!(out.contains("consume") || out.contains("ration"), "got: {out}");
+        assert_eq!(state.players[&CLIENT].core.health, 80);
+        assert!(!state.players[&CLIENT].inventory.iter().any(|o| o.template_id == "ration"));
+    }
+
+    #[test]
+    fn consume_capped_at_max_health() {
+        let mut state = make_state_with_consumables();
+        // player starts at full health (100)
+        let (_, _) = execute(Command::Eat("ration".to_string()), CLIENT, &mut state);
+        assert_eq!(state.players[&CLIENT].core.health, state.players[&CLIENT].core.max_health);
+    }
+
+    #[test]
+    fn use_item_shows_custom_message() {
+        let mut state = make_state_with_consumables();
+        let (out, _) = execute(Command::UseItem("stimpak".to_string()), CLIENT, &mut state);
+        assert!(out.contains("injector"), "got: {out}");
+    }
+
+    #[test]
+    fn consume_non_consumable_rejected() {
+        let mut state = make_state_with_consumables();
+        let (out, _) = execute(Command::Eat("rock".to_string()), CLIENT, &mut state);
+        assert!(out.contains("can't consume"), "got: {out}");
+        assert!(state.players[&CLIENT].inventory.iter().any(|o| o.template_id == "rock"));
+    }
+
+    #[test]
+    fn consume_missing_item_gives_error() {
+        let mut state = make_state_with_consumables();
+        let (out, _) = execute(Command::Eat("widget".to_string()), CLIENT, &mut state);
+        assert!(out.contains("aren't carrying"), "got: {out}");
+    }
+}
