@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
@@ -15,32 +15,11 @@ use crate::world::evolution::Evolution;
 use crate::mob::Equipment;
 use crate::world::{MonsterTemplate, ObjectInstance, PlayerLocation};
 
+/// One permanent file per character: name, account, roles, appearance.
+pub const CHARS_DIR: &str = "data/characters";
+
 /// One save file per character, written on logout and autosave.
 pub const PLAYERS_DIR: &str = "data/state/players";
-
-// --- Permissions ---
-
-/// Non-exclusive permission flags stored on each account.
-/// Admins implicitly satisfy any permission check — see `has_perm()`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Permission {
-    Player,   // baseline — all accounts
-    Remort,   // has completed a remort cycle
-    Builder,  // can create/edit world content in-game
-    Monitor,  // can observe other players
-    Dev,      // developer access (reboot, diagnostics)
-    Admin,    // full access; implicitly satisfies any permission check
-}
-
-/// Returns true if the set contains `perm` or the Admin wildcard.
-pub fn has_perm(permissions: &HashSet<Permission>, perm: Permission) -> bool {
-    permissions.contains(&Permission::Admin) || permissions.contains(&perm)
-}
-
-fn default_permissions() -> HashSet<Permission> {
-    [Permission::Player].into()
-}
 
 // --- Account file (one per account, permanent) ---
 
@@ -71,8 +50,12 @@ pub struct CharacterFile {
     // None → START_LOC until explicitly set.
     #[serde(default)]
     pub home_location: Option<PlayerLocation>,
-    #[serde(default = "default_permissions")]
-    pub permissions: HashSet<Permission>,
+    /// Role names (`design/roles.md`).
+    #[serde(default)]
+    pub roles: std::collections::BTreeSet<String>,
+    /// Read from files made before roles, and turned into roles on load.
+    #[serde(default, skip_serializing)]
+    pub permissions: Vec<crate::roles::LegacyPermission>,
     #[serde(default)]
     pub faction: Faction,
     /// Profession chosen at creation; None for characters made before professions existed.
@@ -214,7 +197,12 @@ pub fn write_account(accounts_dir: &Path, account: &AccountFile) -> io::Result<(
 
 pub fn load_character(chars_dir: &Path, id: &str) -> Option<CharacterFile> {
     let path = chars_dir.join(format!("{id}.json"));
-    serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
+    let mut file: CharacterFile = serde_json::from_str(&fs::read_to_string(path).ok()?).ok()?;
+    if file.roles.is_empty() {
+        file.roles = crate::roles::roles_from_legacy(&file.permissions);
+    }
+    file.permissions.clear();
+    Some(file)
 }
 
 pub fn write_character(chars_dir: &Path, character: &CharacterFile) -> io::Result<()> {

@@ -67,7 +67,8 @@ pub enum Command {
     Study(String),              // study [<archive|chip> <skill> [insight]]
     Group(String),              // group [invite <player>|accept|leave]
     Teach(String),              // teach [<player> <skill>|accept|stop]
-    Set(String),                // set <player> <attribute> <value>  [Admin]
+    Set(String),                // set <player> <attribute> <value>  [set]
+    Role(String),               // role [...]  [roles]
     Pref { name: Option<String>, value: Option<String> },  // pref [<name> [<value>]]
     Describe(DescribeArg),                                   // describe [<facts>|retry|accept|cancel]
     Say(String),                 // say <message>            — current location only
@@ -491,6 +492,12 @@ mod tests {
         assert!(matches!(parse("goto Ashvarga"), Ok(Command::GotoPlayer(n)) if n == "ashvarga"));
         assert!(matches!(parse("goto 28"), Ok(Command::Teleport(_))));
         assert!(matches!(parse("goto ash-varga"), Err(ParseError::MissingTarget(m)) if m.starts_with("Usage: teleport")));
+    }
+
+    #[test] fn parse_role() {
+        assert!(matches!(parse("role"), Ok(Command::Role(a)) if a.is_empty()));
+        assert!(matches!(parse("role assign Ash MOD"), Ok(Command::Role(a)) if a == "assign ash mod"));
+        assert!(matches!(parse("role grant mod"), Err(ParseError::MissingTarget(m)) if m.starts_with("Usage: role")));
     }
 
     #[test] fn parse_set() {

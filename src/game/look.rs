@@ -22,7 +22,7 @@ pub fn describe_location(client_id: u32, state: &GameState) -> String {
             }
         }
         PlayerLocation::Room { room_id } => {
-            let is_admin = state.players.get(&client_id).map(|p| p.is_admin).unwrap_or(false);
+            let is_admin = state.can(client_id, crate::roles::Perm::SeeHidden);
             let mob_lines = state.mob_lines_at(player.core.location, client_id);
             match state.world.get_room(room_id) {
                 Some(room) => room.render(&state.world.object_registry, is_admin, &mob_lines),

@@ -35,6 +35,7 @@ See `docs/architecture.md` for the full picture (IPC, sessions, persistence, reb
 src/
   lib.rs              shared library — declares all modules (imported by both binaries)
   proto.rs            IPC message types: GameMsg (gateway→game), GatewayMsg (game→gateway)
+  roles.rs            permissions (fixed), roles (data/state/roles.json), the built-in owner role
   game/               GameState and execute(); one file per topic, each with its own tests
     mod.rs            GameState, execute(), saves, clock, paging, GMCP
     look.rs           look, examine, read, area and room text
@@ -48,6 +49,8 @@ src/
     skills.rs         skills, skill; starting skills at login
     training.rs       skill checks and gains, stat growth, the outdoor exercise listener
     group.rs          groups: invite, accept, leave; last while members are online
+    roles.rs          the `role` command: make, change and give out roles
+    set.rs            `set <player> <attribute> <value>` for staff
     study.rs          study and Insight: active minutes earn it, study spends it
     teaching.rs       teaching in a group: a teacher beside a student multiplies gains
     admin.rs          builder/admin reports: ofind, mobgen, areainfo, eventlog
@@ -113,7 +116,7 @@ data/
   objects/            shared object templates (clothing, weapons, accessories)
   npcs/               NPC definitions, one JSON file per NPC
   world/              world map (`map.txt`) and global configs (`ai.json`, `clock.json`, `creation.json`, `stats.json`, `skills.json`, `help.json`)
-  state/              runtime: last_room_id, players/<id>.json (+ .bak)
+  state/              runtime: last_room_id, roles.json, players/<id>.json (+ .bak)
   accounts/, characters/, save/, wiped/   runtime, gitignored
 
 tools/

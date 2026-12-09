@@ -20,9 +20,8 @@ pub(super) async fn restore_character(
     };
     let display_name = char_file.as_ref().map_or(fallback_name.as_str(), |f| f.name.as_str());
     let account_id   = char_file.as_ref().map(|f| f.account_id.clone()).unwrap_or_default();
-    let permissions  = char_file.as_ref()
-        .map(|f| f.permissions.clone())
-        .unwrap_or_else(|| [Permission::Player].into());
+    let mut roles    = char_file.as_ref().map(|f| f.roles.clone()).unwrap_or_default();
+    roles.retain(|r| state.roles.exists(r));
 
     // Already online on another connection: take that session over. Loading a
     // second copy from disk would let the two copies duplicate items.
@@ -38,7 +37,7 @@ pub(super) async fn restore_character(
         }
         sessions.remove(&old);
         if let Some(p) = state.players.get_mut(&client_id) {
-            p.is_admin = has_perm(&permissions, Permission::Admin);
+            p.roles    = roles;
             p.faction  = char_file.as_ref().map(|f| f.faction).unwrap_or_default();
         }
         send(writer, GatewayMsg::Output {
@@ -52,7 +51,7 @@ pub(super) async fn restore_character(
             "Reconnected, {display_name}. Your other connection has been closed.\n\n{loc_desc}\n{{c}}>{{/}} "
         );
         send(writer, GatewayMsg::Output { client_id, text }).await;
-        return Ok(SessionState::Playing { account_id, character_id: character_id.to_string(), permissions });
+        return Ok(SessionState::Playing { account_id, character_id: character_id.to_string() });
     }
 
     // A new character never inherits a player file left over from a deleted
@@ -100,7 +99,7 @@ pub(super) async fn restore_character(
         state.restore_saved(client_id, cs);
     }
     if let Some(p) = state.players.get_mut(&client_id) {
-        p.is_admin        = has_perm(&permissions, Permission::Admin);
+        p.roles           = roles;
         p.faction         = char_file.as_ref().map(|f| f.faction).unwrap_or_default();
         p.profession      = char_file.as_ref().and_then(|f| f.profession.clone());
         p.appearance      = char_file.as_ref().and_then(|f| f.appearance.clone());
@@ -125,7 +124,7 @@ pub(super) async fn restore_character(
     };
     send(writer, GatewayMsg::Output { client_id, text }).await;
 
-    Ok(SessionState::Playing { account_id, character_id: character_id.to_string(), permissions })
+    Ok(SessionState::Playing { account_id, character_id: character_id.to_string() })
 }
 
 fn location_exists(loc: PlayerLocation, world: &World) -> bool {

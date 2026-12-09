@@ -5,7 +5,6 @@ pub(super) async fn on_command(
     input:        String,
     account_id:   String,
     character_id: String,
-    permissions:  HashSet<Permission>,
     state:        &mut GameState,
     writer:       &mut tokio::net::unix::OwnedWriteHalf,
     signal_tx:    &tokio::sync::mpsc::Sender<Signal>,
@@ -13,15 +12,15 @@ pub(super) async fn on_command(
     if let Some(text) = rustmud::describe::edit_input(state, client_id, &input) {
         let text = state.page(client_id, text);
         send(writer, GatewayMsg::Output { client_id, text }).await;
-        return Some(SessionState::Playing { account_id, character_id, permissions });
+        return Some(SessionState::Playing { account_id, character_id });
     }
     if let Some(text) = state.more_input(client_id, &input) {
         send(writer, GatewayMsg::Output { client_id, text }).await;
-        return Some(SessionState::Playing { account_id, character_id, permissions });
+        return Some(SessionState::Playing { account_id, character_id });
     }
     let text = match parse(&input) {
         Ok(Command::Shutdown) => {
-            if !has_perm(&permissions, Permission::Admin) {
+            if !state.can(client_id, Perm::Shutdown) {
                 "Permission denied.\n\n{c}>{/} ".to_string()
             } else {
                 send(writer, GatewayMsg::Broadcast {
@@ -32,7 +31,7 @@ pub(super) async fn on_command(
             }
         }
         Ok(Command::Reboot) => {
-            if !has_perm(&permissions, Permission::Dev) {
+            if !state.can(client_id, Perm::Reboot) {
                 "Permission denied.\n\n{c}>{/} ".to_string()
             } else {
                 send(writer, GatewayMsg::Broadcast {
@@ -43,7 +42,7 @@ pub(super) async fn on_command(
             }
         }
         Ok(Command::RebootRefresh) => {
-            if !has_perm(&permissions, Permission::Admin) {
+            if !state.can(client_id, Perm::Shutdown) {
                 "Permission denied.\n\n{c}>{/} ".to_string()
             } else {
                 send(writer, GatewayMsg::Broadcast {
@@ -52,31 +51,6 @@ pub(super) async fn on_command(
                 let _ = signal_tx.send(Signal::RebootRefresh).await;
                 "Reboot refresh signal sent.\n\n{c}>{/} ".to_string()
             }
-        }
-        Ok(Command::EventLog(count)) => format!("{}\n{{c}}>{{/}} ", event_log(count, &permissions, state)),
-        Ok(Command::Teleport(loc)) => {
-            if !has_perm(&permissions, Permission::Admin) {
-                "Permission denied.\n\n{c}>{/} ".to_string()
-            } else {
-                let output = teleport(loc, client_id, state);
-                format!("{output}\n{{c}}>{{/}} ")
-            }
-        }
-        Ok(Command::GotoPlayer(name)) => {
-            if !has_perm(&permissions, Permission::Admin) {
-                "Permission denied.\n\n{c}>{/} ".to_string()
-            } else {
-                let output = rustmud::game::goto_player(&name, client_id, state);
-                format!("{output}\n{{c}}>{{/}} ")
-            }
-        }
-        Ok(Command::Set(args)) => {
-            let output = rustmud::game::set::cmd_set(&args, &permissions, client_id, state);
-            format!("{output}\n{{c}}>{{/}} ")
-        }
-        Ok(cmd @ (Command::OFind(_) | Command::MobGen(_) | Command::AreaInfo)) => {
-            let output = builder_report(cmd, &permissions, client_id, state);
-            format!("{output}\n{{c}}>{{/}} ")
         }
         Ok(Command::Quit) => {
             let (output, _) = execute(Command::Quit, client_id, state);
@@ -104,5 +78,5 @@ pub(super) async fn on_command(
     };
     let text = state.page(client_id, text);
     send(writer, GatewayMsg::Output { client_id, text }).await;
-    Some(SessionState::Playing { account_id, character_id, permissions })
+    Some(SessionState::Playing { account_id, character_id })
 }

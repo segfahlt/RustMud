@@ -77,7 +77,7 @@ NeedUsername
 - Logging in to a character that is already online takes over the existing session (live inventory and position
   move to the new connection) instead of loading a second copy from disk.
 
-`SessionState::Playing` carries `{ account_id, character_id, permissions }`. Permissions are loaded from the character file at login and cached in the session — they don't refresh mid-session.
+`SessionState::Playing` carries `{ account_id, character_id }`. A player's roles are loaded from the character file at login onto the `Player`; permission checks go through `GameState::can(client_id, Perm)`, which reads the current roles, so role changes take effect at once (`design/roles.md`).
 
 On `GameMsg::Connect { character_id: Some(id) }` (reboot reconnect), the game skips straight to `Playing` by calling `restore_character()`.
 
@@ -92,8 +92,9 @@ All writes are atomic: write a temp file, fsync, rename over the target, fsync t
 | Path | Content | Written |
 |------|---------|---------|
 | `data/accounts/<username>.json` | Account: username, password_hash (argon2id), character list | on sign-up / new character / delete |
-| `data/characters/<id>.json` | Character: id, account_id, display name, home_location, permissions, faction, profession, appearance | on creation |
+| `data/characters/<id>.json` | Character: id, account_id, display name, home_location, roles (older files' permissions are converted on load), faction, profession, appearance | on creation |
 | `data/state/players/<id>.json` | Player state: location, health, inventory, equipment, last_area, page prefs, locker, description, description_facts (creation facts waiting for a first description), npc_history, stats, skills, study (Insight banked and active minutes toward the next), taught (points teachers added to each skill today) | on quit, disconnect, autosave, shutdown |
+| `data/state/roles.json` | Roles and their permissions; the owner role is built in and not stored here. Made with the starting roles (admin, dev, builder) when missing | on every `role` change |
 | `data/state/players/<id>.json.bak` | The previous good version of the player file | whenever the player file changes |
 | `data/save/state.json` | World state: floor objects in areas and rooms, generated mob templates, area evolution, game clock | autosave, shutdown, reboot |
 | `data/save/state.json.bak` | Copy of the world save taken at startup | startup |
@@ -134,7 +135,8 @@ All writes are atomic: write a temp file, fsync, rename over the target, fsync t
 src/
   lib.rs              — pub mod declarations
   proto.rs            — GameMsg / GatewayMsg IPC types
-  persist.rs          — all file I/O: accounts, characters, player state, world save, permissions
+  persist.rs          — all file I/O: accounts, characters, player state, world save
+  roles.rs            — permissions (fixed), roles (data/state/roles.json), the built-in owner role
   game/               — GameState and execute(); one file per topic, each with its own tests
     mod.rs            — GameState, execute(), saves, clock, paging, GMCP, mob generation trigger
     look.rs           — look, examine, read, area and room text
@@ -148,6 +150,8 @@ src/
     skills.rs         — skills, skill; starting skills at login
     training.rs       — skill checks and gains, stat growth, the outdoor exercise listener
     group.rs          — groups: invite, accept, leave; last while members are online
+    roles.rs          — the `role` command: make, change and give out roles
+    set.rs            — `set <player> <attribute> <value>` for staff
     study.rs          — study and Insight: active minutes earn it, study spends it
     teaching.rs       — teaching in a group: a teacher beside a student multiplies gains
     admin.rs          — builder/admin reports: ofind, mobgen, areainfo, eventlog
@@ -238,4 +242,4 @@ started again (by hand or by whatever runs it). The gateway keeps players connec
 - **New world data** → `src/world/` structs + loader file structs + checks in `World::validate()`
 - **New character data** → `CharacterFile` (rarely changes) or `CharacterSave` (changes in play) in `persist.rs`, with `#[serde(default)]` so old files still load
 - **New IPC message** → `proto.rs` + handler in gateway.rs `Event::GameMsg` match + sender in `src/bin/rustmud/`
-- **New permission** → `Permission` enum in `persist.rs` + check with `has_perm()` at the call site
+- **New permission** → `Perm` in `roles.rs` (name and description) + check with `state.can(client_id, Perm::X)` at the call site; add it to the starting roles if they should have it

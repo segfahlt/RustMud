@@ -16,7 +16,7 @@ pub(super) enum SessionState {
     /// the name has to be chosen again.
     NeedCharName        { account_id: String, draft: Option<Box<Draft>> },
     Creating            { account_id: String, draft: Box<Draft> },
-    Playing             { account_id: String, character_id: String, permissions: HashSet<Permission> },
+    Playing             { account_id: String, character_id: String },
 }
 
 pub(super) async fn dispatch(
@@ -58,8 +58,8 @@ pub(super) async fn dispatch(
             on_char_name(client_id, input, account_id, draft, state, writer).await,
         SessionState::Creating { account_id, draft } =>
             on_creating(client_id, input, account_id, draft, state, sessions, writer).await,
-        SessionState::Playing { account_id, character_id, permissions } =>
-            on_command(client_id, input, account_id, character_id, permissions, state, writer, signal_tx).await,
+        SessionState::Playing { account_id, character_id } =>
+            on_command(client_id, input, account_id, character_id, state, writer, signal_tx).await,
     }
 }
 
@@ -102,7 +102,7 @@ mod tests {
     #[test]
     fn quit_while_playing_is_left_to_the_game() {
         let playing = SessionState::Playing {
-            account_id: "a".into(), character_id: "c".into(), permissions: HashSet::new(),
+            account_id: "a".into(), character_id: "c".into(),
         };
         assert!(!quits_before_playing(&playing, "quit", &CreationConfig::default()));
     }

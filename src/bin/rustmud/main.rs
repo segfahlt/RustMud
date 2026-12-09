@@ -13,13 +13,14 @@ use tokio::net::UnixStream;
 use rustmud::clock::{format_game_time, unix_ms_now, GameClock, TimeConfig};
 use rustmud::commands::{parse, Command};
 use rustmud::faction::Faction;
-use rustmud::game::{builder_report, describe_location, event_log, execute, teleport, GameState};
+use rustmud::game::{describe_location, execute, GameState};
+use rustmud::roles::Perm;
 use rustmud::login_guard::{LoginGuard, Verdict};
 use rustmud::persist::{
-    backup_path, backup_world_save, character_belongs_to, character_name_taken, delete_character, remove_bound_from_saves, create_account, has_perm, hash_password, load_account,
+    backup_path, backup_world_save, character_belongs_to, character_name_taken, delete_character, remove_bound_from_saves, create_account, hash_password, load_account,
     load_character, load_player_with_fallback, load_world_save,
     migrate_character_saves, quarantine_player_save, retire_player_files, PlayerLoad, verify_password, write_account, write_character, write_player_save,
-    write_world_save, AccountFile, CharacterFile, CharacterRef, Permission, WorldSave, PLAYERS_DIR,
+    write_world_save, AccountFile, CharacterFile, CharacterRef, WorldSave, PLAYERS_DIR,
 };
 use rustmud::proto::{GameMsg, GatewayMsg};
 use rustmud::world::loader::{flush_room_id_sequence, load_world};
@@ -57,7 +58,7 @@ use wire::*;
 
 const SOCKET_PATH:  &str = "/tmp/rustmud.sock";
 const ACCOUNTS_DIR: &str = "data/accounts";
-const CHARS_DIR:    &str = "data/characters";
+use rustmud::persist::CHARS_DIR;
 const SAVE_PATH:    &str = "data/save/state.json";
 const CLOCK_CONFIG: &str = "data/world/clock.json";
 const CREATION_CONFIG: &str = "data/world/creation.json";

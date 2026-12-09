@@ -110,6 +110,10 @@ pub(super) fn load_game() -> (GameState, WorldSave, AiRunner) {
     state.creation    = creation;
     state.stats_cfg   = stats_cfg;
     state.skills_cfg  = skills_cfg;
+    state.roles = rustmud::roles::Roles::load(Path::new(rustmud::roles::ROLES_FILE)).unwrap_or_else(|e| {
+        eprintln!("Error loading roles: {e}");
+        std::process::exit(1);
+    });
     state.help_topics = help_topics;
     state.ai          = ai_cfg.clone();
     if ai_cfg.testing {

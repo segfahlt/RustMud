@@ -343,10 +343,11 @@ async fn finish_character(
     let is_first_character = std::fs::read_dir(Path::new(CHARS_DIR))
         .map(|mut d| d.next().is_none())
         .unwrap_or(true);
-    let permissions: HashSet<Permission> = if is_first_character {
-        [Permission::Player, Permission::Admin].into()
+    // The first character on a server owns it (design/roles.md).
+    let roles: std::collections::BTreeSet<String> = if is_first_character {
+        [rustmud::roles::OWNER.to_string()].into()
     } else {
-        [Permission::Player].into()
+        Default::default()
     };
 
     match retire_player_files(Path::new(PLAYERS_DIR), &char_id) {
@@ -365,7 +366,8 @@ async fn finish_character(
         account_id:    account_id.clone(),
         name:          input.clone(),
         home_location: None,
-        permissions,
+        roles,
+        permissions: vec![],
         faction:       Faction::default(),
         profession:    profession.as_ref().map(|p| p.id.clone()),
         appearance:    Some(draft.appearance.clone()),

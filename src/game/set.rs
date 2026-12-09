@@ -1,10 +1,8 @@
 //! `set <player> <attribute> <value>`: an admin changes an online player's
 //! stats, skills and vitals. Every change is logged and the player is told.
 
-use std::collections::HashSet;
-
 use super::*;
-use crate::persist::{has_perm, Permission};
+use crate::roles::Perm;
 use crate::skills::{Found, Tenths};
 use crate::stats::Ability;
 
@@ -24,8 +22,8 @@ enum Change {
     Gauge(&'static str, f32),
 }
 
-pub fn cmd_set(args: &str, permissions: &HashSet<Permission>, client_id: u32, state: &mut GameState) -> String {
-    if !has_perm(permissions, Permission::Admin) {
+pub fn cmd_set(args: &str, client_id: u32, state: &mut GameState) -> String {
+    if !state.can(client_id, Perm::Set) {
         return "Permission denied.\n".to_string();
     }
     let words: Vec<&str> = args.split_whitespace().collect();
@@ -200,18 +198,16 @@ mod tests {
         s
     }
 
-    fn admin() -> HashSet<Permission> {
-        [Permission::Player, Permission::Admin].into()
-    }
-
     fn set(s: &mut GameState, args: &str) -> String {
-        cmd_set(args, &admin(), CLIENT, s)
+        s.players.get_mut(&CLIENT).unwrap().roles = ["admin".to_string()].into();
+        cmd_set(args, CLIENT, s)
     }
 
     #[test]
-    fn only_admins() {
+    fn only_those_allowed() {
         let mut s = state();
-        assert_eq!(cmd_set("ash medicine 60", &[Permission::Player].into(), CLIENT, &mut s), "Permission denied.\n");
+        s.players.get_mut(&CLIENT).unwrap().roles = ["builder".to_string()].into();
+        assert_eq!(cmd_set("ash medicine 60", CLIENT, &mut s), "Permission denied.\n");
         assert_eq!(s.players[&ASH].skills.value("medicine"), Tenths(0));
     }
 

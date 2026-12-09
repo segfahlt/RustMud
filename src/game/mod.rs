@@ -31,6 +31,7 @@ mod ohelp;
 mod skills;
 mod stats;
 mod group;
+pub mod roles;
 pub mod set;
 mod study;
 pub mod teaching;
@@ -71,6 +72,11 @@ pub struct GameState {
     pub creation: CreationConfig,
     pub stats_cfg: crate::stats::StatsConfig,
     pub skills_cfg: crate::skills::SkillsConfig,
+    pub roles: crate::roles::Roles,
+    /// Where `role` saves roles and reads and writes character files; tests
+    /// point these at a temporary folder.
+    pub roles_path: std::path::PathBuf,
+    pub chars_dir: std::path::PathBuf,
     pub help_topics: crate::help::HelpTopics,
     /// GMCP messages (client, message, JSON data) waiting to go out, such as `Room.WrongDir`.
     pub gmcp_out: crate::gmcp::Out,
@@ -119,6 +125,9 @@ impl GameState {
             creation: CreationConfig::default(),
             stats_cfg: crate::stats::StatsConfig::default(),
             skills_cfg: crate::skills::SkillsConfig::default(),
+            roles: crate::roles::Roles::starting(),
+            roles_path: data_path(crate::roles::ROLES_FILE),
+            chars_dir: data_path(crate::persist::CHARS_DIR),
             help_topics: crate::help::HelpTopics::default(),
             gmcp_out: Vec::new(),
             gmcp_views: HashMap::new(),
@@ -350,6 +359,11 @@ impl GameState {
                 self.monsters.insert(id, instance);
             }
         }
+    }
+
+    /// Whether a connected player's roles allow `perm`.
+    pub fn can(&self, client_id: u32, perm: crate::roles::Perm) -> bool {
+        self.players.get(&client_id).is_some_and(|p| self.roles.allows(&p.roles, perm))
     }
 
     /// The names of the players in a place other than `viewer`, sorted.
@@ -661,12 +675,34 @@ fn run(cmd: Command, client_id: u32, state: &mut GameState) -> (String, bool) {
         Command::Pref { name, value } =>
             (crate::prefs::cmd_pref(name.as_deref(), value.as_deref(), client_id, state), true),
         Command::Quit            => ("Farewell.\n".to_string(), false),
-        // Admin commands are intercepted in the connection layer before reaching here.
-        Command::Shutdown | Command::Reboot | Command::RebootRefresh | Command::Teleport(_)
-        | Command::OFind(_) | Command::MobGen(_) | Command::AreaInfo | Command::EventLog(_) | Command::Set(_)
-        | Command::GotoPlayer(_) =>
+        Command::Teleport(loc)   => (guarded(state, client_id, crate::roles::Perm::Teleport, |s| teleport(loc, client_id, s)), true),
+        Command::GotoPlayer(n)   =>
+            (guarded(state, client_id, crate::roles::Perm::Teleport, |s| goto_player(&n, client_id, s)), true),
+        Command::Set(args)       => (set::cmd_set(&args, client_id, state), true),
+        Command::Role(args)      => (roles::cmd_role(&args, client_id, state), true),
+        Command::EventLog(count) => (admin::event_log(count, client_id, state), true),
+        cmd @ (Command::OFind(_) | Command::MobGen(_) | Command::AreaInfo) =>
+            (admin::builder_report(cmd, client_id, state), true),
+        // These signal the server, so the connection layer handles them.
+        Command::Shutdown | Command::Reboot | Command::RebootRefresh =>
             ("(admin command reached execute — this is a bug)\n".to_string(), true),
     }
+}
+
+/// A path in the game's data. In tests it is under a temporary folder, so no
+/// test can write to the real roles or characters.
+fn data_path(path: &str) -> std::path::PathBuf {
+    if cfg!(test) {
+        std::env::temp_dir().join(format!("rustmud-test-data-{}", std::process::id())).join(path)
+    } else {
+        path.into()
+    }
+}
+
+/// Runs `f` only for a player whose roles allow `perm`.
+fn guarded(state: &mut GameState, client_id: u32, perm: crate::roles::Perm,
+           f: impl FnOnce(&mut GameState) -> String) -> String {
+    if state.can(client_id, perm) { f(state) } else { "Permission denied.\n".to_string() }
 }
 
 pub(crate) fn location_objects(loc: PlayerLocation, world: &World) -> &[ObjectInstance] {

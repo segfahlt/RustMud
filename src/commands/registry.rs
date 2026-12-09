@@ -853,7 +853,7 @@ impl Registry {
                 name: "teleport", priority: 20, aliases: &["goto"], full_word_only: false,
                 category: Category::Admin,
                 usage: "teleport <room_id> | <q> <r> <area_id> | <player>",
-                description: "Teleport to a room, an outdoor area or a player. [Admin]",
+                description: "Go to a room, an outdoor area or a player. [teleport]",
                 details: "Moves you straight to a room by its number, to an outdoor area by its\n\
                         zone coordinates and area number, or to where an online player is.\n\
                         Examples: teleport 28, goto 0 0 3, goto ashvarga",
@@ -863,7 +863,7 @@ impl Registry {
                 name: "set", priority: 20, aliases: &[], full_word_only: true,
                 category: Category::Admin,
                 usage: "set <player> <attribute> <value>",
-                description: "Change an online player's stats, skills or vitals. [Admin]",
+                description: "Change an online player's stats, skills or vitals. [set]",
                 details: "Attributes: str dex con int wis cha (1 to the stat maximum); any skill\n\
                         by name (0-100, tenths allowed); hp and stamina (up to the maximum);\n\
                         insight; attunement, exposure, friction and composure (0-100).\n\
@@ -871,6 +871,21 @@ impl Registry {
                         the total cap; you are warned when they do.\n\
                         Examples: set ashvarga medicine 60, set tamsin con 14, set ash hp 20",
                 parse: parse_set,
+            },
+            CommandDef {
+                name: "role", priority: 20, aliases: &[], full_word_only: true,
+                category: Category::Admin,
+                usage: "role [perms|create|delete|who|grant|revoke|assign|remove ...]",
+                description: "Make roles, set their permissions, give them out. [roles]",
+                details: "role lists the roles and what they allow; role perms lists every\n\
+                        permission. role create <role> and role delete <role> make and\n\
+                        remove roles; role grant|revoke <role> <perm> changes one. role\n\
+                        assign|remove <player> <role> works for characters online or off,\n\
+                        and role who <role> lists who holds it. You can only hand out\n\
+                        permissions you hold. The owner role is built in and holds every\n\
+                        permission; it cannot be changed or given out.\n\
+                        Examples: role create mod, role grant mod events, role assign tamsin mod",
+                parse: parse_role,
             },
         ])
     }
@@ -1215,6 +1230,19 @@ fn parse_ohelp(rest: &str) -> Result<Command, ParseError> {
         return Ok(Command::OHelp(OHelpQuery::Desc(text.to_string())));
     }
     Ok(Command::OHelp(OHelpQuery::Search(rest.to_string())))
+}
+
+fn parse_role(rest: &str) -> Result<Command, ParseError> {
+    let rest = rest.trim().to_lowercase();
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    let ok = matches!(words.as_slice(),
+        [] | ["perms"] | ["create" | "delete" | "who", _] | ["grant" | "revoke" | "assign" | "remove", _, _]);
+    if !ok {
+        return Err(ParseError::MissingTarget(
+            "Usage: role, role perms, role create|delete|who <role>, role grant|revoke <role> <perm>, \
+             role assign|remove <player> <role>".to_string()));
+    }
+    Ok(Command::Role(rest))
 }
 
 fn parse_set(rest: &str) -> Result<Command, ParseError> {

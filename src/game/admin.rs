@@ -1,8 +1,8 @@
-use std::collections::HashSet;
 use std::path::Path;
 
 use super::*;
-use crate::persist::{has_perm, load_all_player_saves, Permission, PLAYERS_DIR};
+use crate::persist::{load_all_player_saves, PLAYERS_DIR};
+use crate::roles::Perm;
 
 /// One entry per copy of `id` in `objects`, at any depth: " x3" for a
 /// stack, " (in bag)" naming the container that holds it.
@@ -137,8 +137,8 @@ fn cmd_ofind(id: &str, state: &GameState) -> String {
     out
 }
 
-pub fn builder_report(cmd: Command, permissions: &HashSet<Permission>, client_id: u32, state: &GameState) -> String {
-    if !has_perm(permissions, Permission::Admin) && !has_perm(permissions, Permission::Builder) {
+pub fn builder_report(cmd: Command, client_id: u32, state: &GameState) -> String {
+    if !state.can(client_id, Perm::Build) {
         return "Permission denied.\n".to_string();
     }
     match cmd {
@@ -229,8 +229,8 @@ fn cmd_mobgen(coords: Option<(i32, i32, u32)>, client_id: u32, state: &GameState
     out
 }
 
-pub fn event_log(count: usize, permissions: &HashSet<Permission>, state: &GameState) -> String {
-    if has_perm(permissions, Permission::Admin) {
+pub fn event_log(count: usize, client_id: u32, state: &GameState) -> String {
+    if state.can(client_id, Perm::Events) {
         crate::events::log_report(state, count)
     } else {
         "Permission denied.\n".to_string()
@@ -271,25 +271,33 @@ mod tests {
         state.npcs.push(crate::npcs::NpcInstance { id: "priya".into(), location: PlayerLocation::room(10), equipment: npc_gear });
         assert!(cmd_ofind("pistol", &state).contains("  NPCs\n    priya            equipment [waist]"), "NPC gear");
     }
+    fn with_roles(state: &mut GameState, client: u32, roles: &[&str]) {
+        state.players.get_mut(&client).unwrap().roles = roles.iter().map(|r| r.to_string()).collect();
+    }
+
     #[test]
-    fn the_event_log_is_for_admins_only() {
+    fn the_event_log_needs_the_events_permission() {
         let mut state = state_with_player();
+        state.add_player(2, "q", "Q", PlayerLocation::area(HexCoord::new(0, 0), 1));
         state.remove_player(1);
-        assert_eq!(event_log(20, &HashSet::from([Permission::Player, Permission::Builder]), &state), "Permission denied.\n");
-        let out = event_log(20, &HashSet::from([Permission::Admin]), &state);
+        with_roles(&mut state, 2, &["builder"]);
+        assert_eq!(event_log(20, 2, &state), "Permission denied.\n");
+        with_roles(&mut state, 2, &["dev"]);
+        let out = event_log(20, 2, &state);
         assert!(out.contains("Last 1 of 1 log entries") && out.contains("Logout  P"), "{out}");
     }
     #[test]
     fn areainfo_is_refused_to_plain_players() {
         let state = state_with_player();
-        let out = builder_report(Command::AreaInfo, &HashSet::from([Permission::Player]), 1, &state);
+        let out = builder_report(Command::AreaInfo, 1, &state);
         assert_eq!(out, "Permission denied.\n");
     }
     #[test]
     fn areainfo_is_shown_to_builders_and_admins() {
-        let state = state_with_player();
-        for perm in [Permission::Builder, Permission::Admin] {
-            let out = builder_report(Command::AreaInfo, &HashSet::from([perm]), 1, &state);
+        let mut state = state_with_player();
+        for role in ["builder", "admin", crate::roles::OWNER] {
+            with_roles(&mut state, 1, &[role]);
+            let out = builder_report(Command::AreaInfo, 1, &state);
             assert!(out.contains("AREA INFO — Here"), "got: {out}");
         }
     }

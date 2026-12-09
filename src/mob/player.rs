@@ -211,8 +211,8 @@ pub struct Player {
     pub equipment:    Equipment,
     /// The outdoor Area the player last entered a building from.
     pub last_area:    Option<PlayerLocation>,
-    /// Cached from session permissions — controls admin-only display (e.g. room IDs).
-    pub is_admin:     bool,
+    /// Role names from the character file (`design/roles.md`).
+    pub roles:        std::collections::BTreeSet<String>,
     /// Cached from the character file — determines who hears faction channel chat.
     pub faction:      Faction,
     /// None follows the client's reported window; a page length of 0 turns paging off.
@@ -249,7 +249,7 @@ impl Player {
             inventory:    vec![],
             equipment:    Equipment::default(),
             last_area:    None,
-            is_admin:     false,
+            roles:        std::collections::BTreeSet::new(),
             faction:      Faction::default(),
             preferred_page_length: None,
             preferred_page_width:  None,

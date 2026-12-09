@@ -161,7 +161,7 @@ fn refusal(state: &mut GameState, client_id: u32, character_id: &str, now: u64) 
     if state.ai_busy.contains(character_id) {
         return Some("Your description is still being written.\n".to_string());
     }
-    let exempt = state.ai.testing || state.players.get(&client_id).is_some_and(|p| p.is_admin);
+    let exempt = state.ai.testing || state.can(client_id, crate::roles::Perm::AiUnlimited);
     over_limit(state, character_id, exempt, now).map(|wait| format!("{wait}\n"))
 }
 
@@ -569,7 +569,8 @@ mod tests {
         for admin in [true, false] {
             let mut s = state(true);
             s.ai.testing = !admin;
-            s.players.get_mut(&ME).unwrap().is_admin = admin;
+            s.players.get_mut(&ME).unwrap().roles =
+                if admin { [crate::roles::OWNER.to_string()].into() } else { Default::default() };
             for i in 0..(RATE_MAX as u64 + 3) {
                 let out = describe_at(DescribeArg::Redo, ME, &mut s, i);
                 assert!(out.contains("Writing"), "admin {admin}, call {i}: {out}");
