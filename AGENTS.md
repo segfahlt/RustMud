@@ -115,6 +115,10 @@ data/
   world/              world map (`map.txt`) and global configs (`ai.json`, `clock.json`, `creation.json`, `stats.json`, `skills.json`, `help.json`)
   state/              runtime: last_room_id, players/<id>.json (+ .bak)
   accounts/, characters/, save/, wiped/   runtime, gitignored
+
+tools/
+  mudplay/            MCP server that lets an agent play the game (held-open telnet sessions,
+                      GMCP state); registered in .mcp.json; tests: python3 -m unittest discover tools/mudplay
 ```
 
 ### Networking Architecture

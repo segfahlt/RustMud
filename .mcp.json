@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "mudplay": {
+      "command": "uv",
+      "args": ["run", "--quiet", "--script", "tools/mudplay/server.py"]
+    }
+  }
+}
