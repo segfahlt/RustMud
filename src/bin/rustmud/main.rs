@@ -13,7 +13,7 @@ use tokio::net::UnixStream;
 use rustmud::clock::{format_game_time, unix_ms_now, GameClock, TimeConfig};
 use rustmud::commands::{parse, Command};
 use rustmud::faction::Faction;
-use rustmud::game::{describe_location, execute, GameState};
+use rustmud::game::{describe_location, execute_caught, GameState};
 use rustmud::roles::Perm;
 use rustmud::login_guard::{LoginGuard, Verdict};
 use rustmud::persist::{
@@ -56,7 +56,6 @@ use session::*;
 use startup::*;
 use wire::*;
 
-const SOCKET_PATH:  &str = "/tmp/rustmud.sock";
 const ACCOUNTS_DIR: &str = "data/accounts";
 use rustmud::persist::CHARS_DIR;
 const SAVE_PATH:    &str = "data/save/state.json";
@@ -68,6 +67,12 @@ const HELP_TOPICS: &str = "data/world/help.json";
 
 #[tokio::main]
 async fn main() {
+    let run_dir = Path::new(rustmud::instance::RUN_DIR);
+    // Held for the life of the process: a second game would write its own
+    // stale world over the live save.
+    let _lock = rustmud::instance::prepare_run_dir(run_dir)
+        .and_then(|()| rustmud::instance::lock(run_dir, "game"))
+        .unwrap_or_else(|e| { eprintln!("Cannot start the game: {e}"); std::process::exit(1) });
     let (state, save, ai) = load_game();
     run(state, save, ai).await;
 }

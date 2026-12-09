@@ -57,7 +57,14 @@ Starting roles, made when the file does not exist yet:
 - **Owner is built in.** The `owner` role holds every permission, including
   any added later. It is not in `roles.json`, cannot be edited, deleted,
   assigned or removed with `role`, so nobody can lock the owner out. The first
-  character created on a server is the owner.
+  character created on a server is the owner, and its account is recorded in
+  `data/state/owner.json`. If the owner character is deleted, the owning
+  account's next character is the owner again; nobody else's ever is. When
+  the characters or the record cannot be read, no new character is owner.
+  A record naming an account that no longer exists (after a wipe) is
+  ignored, so the first character after a wipe owns the server again. An
+  older server whose owner predates the record gets one at startup, unless
+  several accounts hold the owner role; then it must be written by hand.
 - **No climbing.** A player can grant or revoke a permission, and change,
   assign, remove or delete a role, only if they hold every permission
   involved themselves: the permission, and all of the role's. A role manager

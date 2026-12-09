@@ -53,7 +53,7 @@ pub(super) async fn on_command(
             }
         }
         Ok(Command::Quit) => {
-            let (output, _) = execute(Command::Quit, client_id, state);
+            let (output, _) = execute_caught(Command::Quit, client_id, state);
             send_outbox(state, writer).await;
             send(writer, GatewayMsg::Output { client_id, text: output }).await;
             send(writer, GatewayMsg::Disconnect { client_id }).await;
@@ -62,7 +62,7 @@ pub(super) async fn on_command(
             return None;
         }
         Ok(cmd) => {
-            let (output, keep_playing) = execute(cmd, client_id, state);
+            let (output, keep_playing) = execute_caught(cmd, client_id, state);
             send_outbox(state, writer).await;
             if !keep_playing {
                 send(writer, GatewayMsg::Output { client_id, text: output }).await;

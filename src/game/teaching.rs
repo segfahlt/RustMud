@@ -271,6 +271,19 @@ mod tests {
     }
 
     #[test]
+    fn losing_the_gateway_ends_groups_and_lessons() {
+        let mut s = state();
+        teach(&mut s, CLIENT, "ash navigation");
+        teach(&mut s, ASH, "accept");
+        s.drop_all_connections();
+        assert!(s.players.is_empty() && s.outbox.is_empty());
+        s.add_player(CLIENT, "cy", "Cy", start_loc());
+        s.add_player(ASH, "di", "Di", start_loc());
+        assert!(!s.groups.together(CLIENT, ASH), "new clients with the old numbers start ungrouped");
+        assert!(s.lessons.is_empty() && s.teacher_for(ASH, "navigation").is_none());
+    }
+
+    #[test]
     fn offer_accept_and_stop() {
         let mut s = state();
         assert_eq!(teach(&mut s, CLIENT, "ash navigation"), "You offer to teach Ash Navigation.\n");

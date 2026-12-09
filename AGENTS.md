@@ -35,6 +35,7 @@ See `docs/architecture.md` for the full picture (IPC, sessions, persistence, reb
 src/
   lib.rs              shared library — declares all modules (imported by both binaries)
   proto.rs            IPC message types: GameMsg (gateway→game), GatewayMsg (game→gateway)
+  instance.rs         the private run folder (socket) and the one-copy-only locks
   roles.rs            permissions (fixed), roles (data/world/roles.json), the built-in owner role
   game/               GameState and execute(); one file per topic, each with its own tests
     mod.rs            GameState, execute(), saves, clock, paging, GMCP
@@ -125,7 +126,7 @@ tools/
 ```
 
 ### Networking Architecture
-Two separate binaries communicate over a Unix domain socket at `/tmp/rustmud.sock`:
+Two separate binaries communicate over a Unix domain socket at `data/run/rustmud.sock` (a folder only the server's user can open; both binaries run from the repo root). Each takes a lock in `data/run/` at start, so a second copy of either refuses to run:
 
 - **`gateway`** (port 4000) — durable; holds all player TCP connections. When the game is down it tells players to wait.
 - **`rustmud`** (game loop) — connects TO the gateway (not the other way). Can be freely killed and restarted. Players stay connected through a reboot.

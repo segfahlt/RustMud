@@ -15,7 +15,7 @@ use rustmud::proto::{GameMsg, GatewayMsg};
 use rustmud::telnet::{gmcp_frame, gmcp_route, GmcpIn, GmcpRoute, GmcpSupport, LineDecoder, DO_NAWS, WILL_GMCP};
 
 const TCP_ADDR:    &str = "0.0.0.0:4000";
-const SOCKET_PATH: &str = "/tmp/rustmud.sock";
+use rustmud::instance::SOCKET_PATH;
 
 /// Messages queued per client. A client that lets this many pile up is not
 /// reading its socket; it is dropped rather than allowed to stall everyone.
@@ -216,7 +216,12 @@ enum Event {
 
 #[tokio::main]
 async fn main() {
-    // Remove stale socket so the new listener binds cleanly.
+    let run_dir = std::path::Path::new(rustmud::instance::RUN_DIR);
+    // Held for the life of the process. Only with it is the socket left over
+    // from an earlier gateway, never a live one's, and safe to remove.
+    let _lock = rustmud::instance::prepare_run_dir(run_dir)
+        .and_then(|()| rustmud::instance::lock(run_dir, "gateway"))
+        .unwrap_or_else(|e| { eprintln!("Cannot start the gateway: {e}"); std::process::exit(1) });
     let _ = std::fs::remove_file(SOCKET_PATH);
 
     let (tx, mut rx) = mpsc::channel::<Event>(512);

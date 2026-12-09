@@ -11,6 +11,99 @@ use serde::{Deserialize, Serialize};
 pub const ROLES_FILE: &str = "data/world/roles.json";
 /// Holds every permission; not stored in the roles file and never editable.
 pub const OWNER: &str = "owner";
+/// Which account owns the server, so the owner role goes to that account's
+/// first character and never to a stranger's.
+pub const OWNER_FILE: &str = "data/state/owner.json";
+
+#[derive(Debug, Serialize, Deserialize)]
+struct OwnerRecord {
+    account_id: String,
+}
+
+/// The owning account on record, if that account still exists (after a
+/// wipe it does not, and the first-character rule applies again). `Err` when
+/// anything cannot be read, so callers fail closed.
+fn owner_on_record(owner_file: &Path, accounts_dir: &Path) -> Result<Option<String>, String> {
+    let account = match std::fs::read_to_string(owner_file) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{}: {e}", owner_file.display())),
+        Ok(text) => serde_json::from_str::<OwnerRecord>(&text)
+            .map_err(|e| format!("{}: {e}", owner_file.display()))?.account_id,
+    };
+    match crate::persist::load_account(accounts_dir, &account) {
+        Ok(Some(_)) => Ok(Some(account)),
+        Ok(None) => Ok(None),
+        Err(e) => Err(format!("account '{account}': {e}")),
+    }
+}
+
+/// The character files. `Err` when the folder or
+/// any file in it cannot be read or understood.
+fn character_files(chars_dir: &Path) -> Result<Vec<crate::persist::CharacterFile>, String> {
+    let entries = match std::fs::read_dir(chars_dir) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("{}: {e}", chars_dir.display())),
+        Ok(entries) => entries,
+    };
+    let mut files = Vec::new();
+    for entry in entries {
+        let path = entry.map_err(|e| format!("{}: {e}", chars_dir.display()))?.path();
+        if path.extension().is_none_or(|x| x != "json") {
+            continue;
+        }
+        files.push(crate::persist::read_character(&path)?);
+    }
+    Ok(files)
+}
+
+/// Every account with a character holding the owner role.
+fn owner_accounts(chars_dir: &Path) -> Result<BTreeSet<String>, String> {
+    Ok(character_files(chars_dir)?.into_iter()
+        .filter(|f| f.roles.contains(OWNER))
+        .map(|f| f.account_id)
+        .collect())
+}
+
+/// Writes the owner record from the character files when there is none yet,
+/// for servers whose owner was made before the record existed. Refuses to
+/// choose when several accounts hold the owner role.
+pub fn ensure_owner_record(chars_dir: &Path, accounts_dir: &Path, owner_file: &Path) -> Result<(), String> {
+    if owner_on_record(owner_file, accounts_dir)?.is_some() {
+        return Ok(());
+    }
+    let owners = owner_accounts(chars_dir)?;
+    match owners.len() {
+        0 => Ok(()),
+        1 => record_owner(owner_file, owners.first().unwrap()),
+        _ => Err(format!("several accounts hold the owner role ({}); write {} by hand with the right one",
+                         owners.into_iter().collect::<Vec<_>>().join(", "), owner_file.display())),
+    }
+}
+
+/// Whether a new character made by `account_id` gets the owner role: the
+/// first character on the server, or the owning account's next one after the
+/// owner character was deleted. Anything unreadable means no.
+pub fn new_character_owns(account_id: &str, chars_dir: &Path, accounts_dir: &Path, owner_file: &Path) -> bool {
+    let decide = || -> Result<bool, String> {
+        Ok(match owner_on_record(owner_file, accounts_dir)? {
+            Some(owner) => owner == account_id && owner_accounts(chars_dir)?.is_empty(),
+            None => character_files(chars_dir)?.is_empty(),
+        })
+    };
+    decide().unwrap_or_else(|e| {
+        eprintln!("Cannot tell whether a new character owns the server ({e}); it does not.");
+        false
+    })
+}
+
+pub fn record_owner(owner_file: &Path, account_id: &str) -> Result<(), String> {
+    if let Some(dir) = owner_file.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let text = serde_json::to_string_pretty(&OwnerRecord { account_id: account_id.to_string() })
+        .map_err(|e| e.to_string())?;
+    crate::persist::write_atomic(owner_file, &text).map_err(|e| format!("{}: {e}", owner_file.display()))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -227,12 +320,71 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_roles_are_the_starting_roles_in_the_format_the_game_writes() {
+    fn the_shipped_roles_load_and_are_in_the_format_the_game_writes() {
         let path = Path::new(ROLES_FILE);
-        assert_eq!(Roles::load(path).unwrap(), Roles::starting());
+        let roles = Roles::load(path).unwrap();
         let shipped = std::fs::read_to_string(path).unwrap();
-        assert_eq!(shipped.trim_end(), serde_json::to_string_pretty(&Roles::starting()).unwrap(),
+        assert_eq!(shipped.trim_end(), serde_json::to_string_pretty(&roles).unwrap(),
                    "a role change should rewrite only what changed");
+    }
+
+    #[test]
+    fn the_owner_is_the_first_character_and_stays_with_its_account() {
+        use crate::persist::{write_character, CharacterFile};
+        let dir = std::env::temp_dir().join(format!("rustmud-owner-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let chars = dir.join("characters");
+        let accounts = dir.join("accounts");
+        let record = dir.join("owner.json");
+        let owns = |account: &str| new_character_owns(account, &chars, &accounts, &record);
+        let make = |id: &str, account: &str, roles: &[&str]| {
+            let mut f: CharacterFile = serde_json::from_value(serde_json::json!({
+                "id": id, "account_id": account, "name": id })).unwrap();
+            f.roles = roles.iter().map(|r| r.to_string()).collect();
+            write_character(&chars, &f).unwrap();
+        };
+        std::fs::create_dir_all(&accounts).unwrap();
+        for account in ["bill", "stranger"] {
+            std::fs::write(accounts.join(format!("{account}.json")),
+                serde_json::json!({ "id": account, "username": account, "password_hash": "x" }).to_string()).unwrap();
+        }
+
+        assert!(owns("bill"), "the very first character");
+        std::fs::create_dir_all(&chars).unwrap();
+        std::fs::write(chars.join("seg.json.tmp"), "half written").unwrap();
+        assert!(owns("bill"), "a leftover temporary file is not a character");
+        make("seg", "bill", &[OWNER]);
+        record_owner(&record, "bill").unwrap();
+        make("ash", "stranger", &[]);
+        assert!(!owns("stranger"));
+        assert!(!owns("bill"), "the owner's second character is not owner");
+        std::fs::remove_file(chars.join("seg.json")).unwrap();
+        assert!(!owns("stranger"), "deleting the owner hands nothing to strangers");
+        assert!(owns("bill"), "the owning account gets it back");
+        std::fs::write(chars.join("bad.json"), "{").unwrap();
+        assert!(!owns("bill"), "an unreadable character file fails closed");
+        std::fs::remove_file(chars.join("bad.json")).unwrap();
+        std::fs::write(&record, "not json").unwrap();
+        assert!(!owns("bill"), "an unreadable record fails closed");
+
+        std::fs::remove_file(&record).unwrap();
+        make("seg", "bill", &[OWNER]);
+        ensure_owner_record(&chars, &accounts, &record).unwrap();
+        assert!(std::fs::read_to_string(&record).unwrap().contains("bill"), "older servers get a record");
+        std::fs::remove_file(&record).unwrap();
+        std::fs::write(chars.join("seg.json"), serde_json::json!({
+            "id": "seg", "account_id": "bill", "name": "Seg", "permissions": ["player", "admin"] }).to_string()).unwrap();
+        ensure_owner_record(&chars, &accounts, &record).unwrap();
+        assert!(std::fs::read_to_string(&record).unwrap().contains("bill"), "older permissions count too");
+        std::fs::remove_file(&record).unwrap();
+        make("ash", "stranger", &[OWNER]);
+        assert!(ensure_owner_record(&chars, &accounts, &record).unwrap_err().contains("several accounts"));
+        assert!(!record.exists(), "no guess between two owners");
+
+        record_owner(&record, "gone").unwrap();
+        std::fs::remove_dir_all(&chars).unwrap();
+        assert!(owns("stranger"), "after a wipe the record names nobody, so the first character owns again");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

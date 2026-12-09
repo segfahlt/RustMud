@@ -496,6 +496,24 @@ impl GameState {
         self.more.remove(&client_id);
     }
 
+    /// Forgets every connection when the gateway is lost. A new gateway numbers
+    /// its clients from 1 again, so nothing keyed by client may survive.
+    pub fn drop_all_connections(&mut self) {
+        self.players.clear();
+        self.more.clear();
+        self.reported_windows.clear();
+        self.gmcp_views.clear();
+        self.gmcp_clients.clear();
+        self.gmcp_out.clear();
+        self.editing.clear();
+        self.held.clear();
+        self.notes.clear();
+        self.outbox.clear();
+        self.proposals.clear();
+        self.groups = Default::default();
+        self.lessons = Default::default();
+    }
+
     /// (page length, page width) for a client; length None means paging is off.
     pub fn page_size(&self, client_id: u32) -> (Option<u16>, u16) {
         let reported = self.reported_windows.get(&client_id).copied();
@@ -616,7 +634,26 @@ impl GameState {
     }
 }
 
-// Returns (output_text, keep_playing).
+/// `execute`, but a panic in a command is logged and the game carries on.
+/// The trade-off: a command stopped halfway may leave its change half made,
+/// and the next save keeps it; without this, the panic ends the game and
+/// every player loses everything since the last save.
+pub fn execute_caught(cmd: Command, client_id: u32, state: &mut GameState) -> (String, bool) {
+    caught_reply(client_id, state, |state| execute(cmd, client_id, state))
+}
+
+fn caught_reply(client_id: u32, state: &mut GameState, f: impl FnOnce(&mut GameState) -> (String, bool)) -> (String, bool) {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(state))) {
+        Ok(reply) => reply,
+        Err(_) => {
+            eprintln!("PANIC in a command from client {client_id}; the game carries on");
+            state.notes.remove(&client_id);
+            ("Something went wrong and that command did not finish. It has been logged.\n".to_string(), true)
+        }
+    }
+}
+
+/// Returns (output_text, keep_playing).
 pub fn execute(cmd: Command, client_id: u32, state: &mut GameState) -> (String, bool) {
     state.note_activity(client_id, unix_ms_now() / 60_000);
     let (mut out, prompt) = run(cmd, client_id, state);
@@ -732,6 +769,19 @@ mod tests {
     
     use crate::world::EvolutionStage;
     use crate::world::object::FixturePermanence;
+
+    #[test]
+    fn a_panic_in_a_command_is_caught_and_reported() {
+        let mut state = make_state();
+        assert_eq!(caught_reply(CLIENT, &mut state, |_| ("fine\n".into(), false)), ("fine\n".into(), false));
+        state.notes.insert(CLIENT, vec!["left over\n".into()]);
+        let (out, keep_playing) = caught_reply(CLIENT, &mut state, |_| panic!("deliberate test panic"));
+        assert_eq!(out, "Something went wrong and that command did not finish. It has been logged.\n");
+        assert!(keep_playing, "the player stays connected");
+        assert!(!state.notes.contains_key(&CLIENT), "half-made notes are dropped");
+        let (out, _) = execute_caught(Command::Score, CLIENT, &mut state);
+        assert!(!out.contains("Something went wrong"), "a normal command is untouched");
+    }
 
     #[test]
     fn deleting_a_character_destroys_its_bound_items_everywhere() {

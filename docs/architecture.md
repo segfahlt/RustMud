@@ -14,7 +14,7 @@ Players (TCP)
 │  - Stores character_id per connection       │
 │  - Survives game reboots                    │
 └───────────────┬─────────────────────────────┘
-                │ Unix socket (/tmp/rustmud.sock)
+                │ Unix socket (data/run/rustmud.sock)
                 │ Newline-delimited JSON (GameMsg / GatewayMsg)
                 ▼
 ┌─────────────────────────────────────────────┐
@@ -135,6 +135,7 @@ All writes are atomic: write a temp file, fsync, rename over the target, fsync t
 src/
   lib.rs              — pub mod declarations
   proto.rs            — GameMsg / GatewayMsg IPC types
+  instance.rs         — the private run folder (socket) and the one-copy-only locks
   persist.rs          — all file I/O: accounts, characters, player state, world save
   roles.rs            — permissions (fixed), roles (data/world/roles.json), the built-in owner role
   game/               — GameState and execute(); one file per topic, each with its own tests

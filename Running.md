@@ -19,7 +19,7 @@ cargo run --bin gateway
 You should see:
 ```
 Gateway listening on 0.0.0.0:4000
-Waiting for game on /tmp/rustmud.sock
+Waiting for game on data/run/rustmud.sock
 ```
 
 ## 3. Start the game loop

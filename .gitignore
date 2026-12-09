@@ -12,5 +12,8 @@ worldgen/pyvenv.cfg
 worldgen/.venv/
 data/wiped/
 data/state/last_room_id
+data/state/owner.json
 # Python bytecode (tools/mudplay)
 __pycache__/
+# Socket and locks shared by the running game and gateway
+data/run/

@@ -19,6 +19,7 @@ pub mod prefs;
 pub mod proto;
 pub mod roles;
 pub mod help;
+pub mod instance;
 pub mod skills;
 pub mod stats;
 pub mod telnet;

@@ -34,7 +34,7 @@ pub(super) enum Signal {
 
 pub(super) async fn connect_with_retry() -> UnixStream {
     loop {
-        match UnixStream::connect(SOCKET_PATH).await {
+        match UnixStream::connect(rustmud::instance::SOCKET_PATH).await {
             Ok(s)  => return s,
             Err(_) => tokio::time::sleep(Duration::from_secs(1)).await,
         }
@@ -117,7 +117,7 @@ pub(super) async fn handle_msg(
 pub(super) async fn run(mut state: GameState, mut save: WorldSave, ai: AiRunner) {
     let mut sessions: HashMap<u32, SessionState> = HashMap::new();
 
-    eprintln!("Game loop started. Connecting to gateway at {SOCKET_PATH}...");
+    eprintln!("Game loop started. Connecting to gateway at {}...", rustmud::instance::SOCKET_PATH);
 
     let ctrl_c = tokio::signal::ctrl_c();
     tokio::pin!(ctrl_c);
@@ -182,7 +182,7 @@ pub(super) async fn run(mut state: GameState, mut save: WorldSave, ai: AiRunner)
                     for (area, stage) in state.tick() {
                         eprintln!("Area {},{}:{} is now {stage:?}.", area.zone.q, area.zone.r, area.area_id);
                     }
-                    // The hour changes and creatures move without any player acting.
+                    // The hour changes without any player acting.
                     send_gmcp(&mut state, &mut writer).await;
                 }
 
@@ -245,15 +245,7 @@ pub(super) async fn run(mut state: GameState, mut save: WorldSave, ai: AiRunner)
 
         eprintln!("Gateway disconnected. Reconnecting...");
         do_save(&state, &sessions, &mut save, false);
-        state.players.clear();
-        state.more.clear();
-        state.reported_windows.clear();
-        state.gmcp_views.clear();
-        state.gmcp_clients.clear();
-        state.gmcp_out.clear();
-        state.editing.clear();
-        state.held.clear();
-        state.proposals.clear();
+        state.drop_all_connections();
         sessions.clear();
         auth_tx.cancel_all();
         auth_tx.ips.lock().unwrap().clear();

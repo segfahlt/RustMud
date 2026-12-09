@@ -114,6 +114,9 @@ pub(super) fn load_game() -> (GameState, WorldSave, AiRunner) {
         eprintln!("Error loading roles: {e}");
         std::process::exit(1);
     });
+    if let Err(e) = rustmud::roles::ensure_owner_record(Path::new(CHARS_DIR), Path::new(ACCOUNTS_DIR), Path::new(rustmud::roles::OWNER_FILE)) {
+        eprintln!("Could not record the server's owner: {e}");
+    }
     state.help_topics = help_topics;
     state.ai          = ai_cfg.clone();
     if ai_cfg.testing {

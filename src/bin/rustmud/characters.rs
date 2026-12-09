@@ -340,15 +340,57 @@ async fn finish_character(
     }
     let profession = draft.profession.map(|n| state.creation.professions[n].clone());
 
-    let is_first_character = std::fs::read_dir(Path::new(CHARS_DIR))
-        .map(|mut d| d.next().is_none())
-        .unwrap_or(true);
+    let owner_file = Path::new(rustmud::roles::OWNER_FILE);
+    let is_owner = rustmud::roles::new_character_owns(&account_id, Path::new(CHARS_DIR), Path::new(ACCOUNTS_DIR), owner_file);
     // The first character on a server owns it (design/roles.md).
-    let roles: std::collections::BTreeSet<String> = if is_first_character {
+    let roles: std::collections::BTreeSet<String> = if is_owner {
         [rustmud::roles::OWNER.to_string()].into()
     } else {
         Default::default()
     };
+
+    let not_saved = |why: String| GatewayMsg::Output {
+        client_id,
+        text: format!("Your character could not be saved ({why}). Nothing was created; try again in a moment.\nPick a name: "),
+    };
+    if let Err(e) = write_character(Path::new(CHARS_DIR), &CharacterFile {
+        id:            char_id.clone(),
+        account_id:    account_id.clone(),
+        name:          input.clone(),
+        home_location: None,
+        roles,
+        permissions: vec![],
+        faction:       Faction::default(),
+        profession:    profession.as_ref().map(|p| p.id.clone()),
+        appearance:    Some(draft.appearance.clone()),
+    }) {
+        eprintln!("Could not write character '{char_id}': {e}");
+        send(writer, not_saved(e.to_string())).await;
+        return Some(SessionState::NeedCharName { account_id, draft: Some(Box::new(draft)) });
+    }
+
+    let listed = match load_account(Path::new(ACCOUNTS_DIR), &account_id) {
+        Ok(Some(mut account)) => {
+            account.characters.push(CharacterRef { id: char_id.clone(), name: input.clone() });
+            write_account(Path::new(ACCOUNTS_DIR), &account).map_err(|e| e.to_string())
+        }
+        Ok(None) => Err("the account is missing".to_string()),
+        Err(e)   => Err(e.to_string()),
+    };
+    if let Err(why) = listed {
+        eprintln!("Could not add '{char_id}' to account '{account_id}': {why}");
+        // Without the account listing the character could never be reached again.
+        if let Err(e) = std::fs::remove_file(Path::new(CHARS_DIR).join(format!("{char_id}.json"))) {
+            eprintln!("Could not remove the unlisted character file for '{char_id}': {e}");
+        }
+        send(writer, not_saved(why)).await;
+        return Some(SessionState::NeedCharName { account_id, draft: Some(Box::new(draft)) });
+    }
+
+    let recorded = if is_owner { rustmud::roles::record_owner(owner_file, &account_id) } else { Ok(()) };
+    if let Err(e) = recorded {
+        eprintln!("Could not record the server's owner: {e}");
+    }
 
     match retire_player_files(Path::new(PLAYERS_DIR), &char_id) {
         Ok(moved) => for p in moved {
@@ -361,30 +403,8 @@ async fn finish_character(
         eprintln!("Destroyed {leftover} leftover item(s) bound to an earlier '{char_id}'");
     }
 
-    write_character(Path::new(CHARS_DIR), &CharacterFile {
-        id:            char_id.clone(),
-        account_id:    account_id.clone(),
-        name:          input.clone(),
-        home_location: None,
-        roles,
-        permissions: vec![],
-        faction:       Faction::default(),
-        profession:    profession.as_ref().map(|p| p.id.clone()),
-        appearance:    Some(draft.appearance.clone()),
-    }).unwrap_or_else(|e| eprintln!("Could not write character: {e}"));
-
-    match load_account(Path::new(ACCOUNTS_DIR), &account_id) {
-        Ok(Some(mut account)) => {
-            account.characters.push(CharacterRef { id: char_id.clone(), name: input.clone() });
-            write_account(Path::new(ACCOUNTS_DIR), &account)
-                .unwrap_or_else(|e| eprintln!("Could not update account: {e}"));
-        }
-        Ok(None) => eprintln!("Account '{account_id}' vanished while creating character '{char_id}'"),
-        Err(e)   => eprintln!("Could not update account '{account_id}': {e}"),
-    }
-
-    let welcome_suffix = if is_first_character {
-        " (Admin access granted — you are the first player.)"
+    let welcome_suffix = if is_owner {
+        " (You are the owner of this server.)"
     } else {
         ""
     };

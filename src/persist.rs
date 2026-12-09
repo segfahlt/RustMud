@@ -196,13 +196,19 @@ pub fn write_account(accounts_dir: &Path, account: &AccountFile) -> io::Result<(
 // --- Character I/O ---
 
 pub fn load_character(chars_dir: &Path, id: &str) -> Option<CharacterFile> {
-    let path = chars_dir.join(format!("{id}.json"));
-    let mut file: CharacterFile = serde_json::from_str(&fs::read_to_string(path).ok()?).ok()?;
+    read_character(&chars_dir.join(format!("{id}.json"))).ok()
+}
+
+/// Reads one character file, converting older permissions to roles. Unlike
+/// `load_character`, says why it failed.
+pub fn read_character(path: &Path) -> Result<CharacterFile, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut file: CharacterFile = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     if file.roles.is_empty() {
         file.roles = crate::roles::roles_from_legacy(&file.permissions);
     }
     file.permissions.clear();
-    Some(file)
+    Ok(file)
 }
 
 pub fn write_character(chars_dir: &Path, character: &CharacterFile) -> io::Result<()> {
