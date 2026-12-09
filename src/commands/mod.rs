@@ -64,6 +64,7 @@ pub enum Command {
     PointBuy(String),           // pointbuy [<stat> <score>|suggested|reset|done|back]
     Skills(Option<String>),     // skills [all|<group>|<era>]
     Skill { name: String, trend: crate::stats::Trend },  // skill <name> raise|lower|lock
+    Study(String),              // study [<archive|chip> <skill> [insight]]
     Pref { name: Option<String>, value: Option<String> },  // pref [<name> [<value>]]
     Describe(DescribeArg),                                   // describe [<facts>|retry|accept|cancel]
     Say(String),                 // say <message>            — current location only
@@ -462,6 +463,15 @@ mod tests {
         assert!(matches!(parse("skill"),          Err(ParseError::MissingTarget(m)) if m.starts_with("Usage")));
         assert!(matches!(parse("skill fab"),      Err(ParseError::MissingTarget(m)) if m.starts_with("Usage")));
         assert!(matches!(parse("skill fab grow"), Err(ParseError::MissingTarget(m)) if m.starts_with("Usage")));
+    }
+
+    #[test] fn parse_study() {
+        assert!(matches!(parse("study"), Ok(Command::Study(a)) if a.is_empty()));
+        assert!(matches!(parse("study Archive Botany 10"), Ok(Command::Study(a)) if a == "archive botany 10"));
+    }
+    #[test] fn parse_study_rejects_symbols() {
+        assert!(matches!(parse("study archive botany -5"), Err(ParseError::MissingTarget(m)) if m.starts_with("Usage")));
+        assert!(matches!(parse("study archive bows & thrown"), Ok(Command::Study(a)) if a == "archive bows & thrown"));
     }
 
     // --- time / areainfo ---

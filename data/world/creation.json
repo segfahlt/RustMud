@@ -2,7 +2,8 @@
   "personal_item_count": 5,
   "worn_at_start": ["ship_suit"],
   "every_locker": [
-    {"template_id": "colony_boots", "quantity": 1}
+    {"template_id": "colony_boots", "quantity": 1},
+    {"template_id": "datapad", "quantity": 1}
   ],
   "professions": [
     {

@@ -65,6 +65,15 @@ fn parse_stat(rest: &str) -> Result<Command, ParseError> {
     Ok(Command::Stat { ability, trend })
 }
 
+fn parse_study(rest: &str) -> Result<Command, ParseError> {
+    let rest = rest.trim().to_lowercase();
+    if rest.split_whitespace().last().is_some_and(|w| w.starts_with('-')) {
+        return Err(ParseError::MissingTarget(
+            "Usage: study <archive|chip> <skill> [insight] (for example: study archive botany 10)".to_string()));
+    }
+    Ok(Command::Study(rest))
+}
+
 fn parse_skill(rest: &str) -> Result<Command, ParseError> {
     let usage = || ParseError::MissingTarget("Usage: skill <name> raise|lower|lock (for example: skill fab lock)".to_string());
     let (name, trend) = rest.rsplit_once(char::is_whitespace).ok_or_else(usage)?;
@@ -672,6 +681,22 @@ impl Registry {
                         Example: skill fab lock\n\
                         See also: skills.",
                 parse: parse_skill,
+            },
+            CommandDef {
+                name: "study", priority: 35, aliases: &[], full_word_only: false,
+                category: Category::Info,
+                usage: "study [<archive|chip> <skill> [insight]]",
+                description: "Spend Insight to learn from a data chip or the archive.",
+                details: "You earn Insight by playing and study spends it at once. A data\n\
+                        chip, read on a datapad or at an archive terminal, teaches its own\n\
+                        skills at the full rate; the archive at a terminal teaches any skill\n\
+                        except the body and field skills, more slowly. Study takes a skill\n\
+                        only so far; after that, practice and teaching. Without an amount,\n\
+                        as much Insight as you have goes in. study alone shows your Insight\n\
+                        and what you can study here; help insight gives the numbers.\n\
+                        Examples: study, study archive botany 10, study medical medicine\n\
+                        See also: skills, help training, help insight.",
+                parse: parse_study,
             },
             CommandDef {
                 name: "stat", priority: 30, aliases: &[], full_word_only: false,

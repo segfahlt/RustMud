@@ -9,6 +9,7 @@ impl GameState {
     pub fn restore_skills(&mut self, client_id: u32, saved: Option<&CharacterSave>) -> bool {
         let cfg = &self.skills_cfg;
         let Some(p) = self.players.get_mut(&client_id) else { return false };
+        p.study = saved.map(|cs| cs.study).unwrap_or_default();
         match saved.and_then(|cs| cs.skills.clone()) {
             Some(mut skills) => {
                 for id in skills.retain_known(|id| cfg.skill(id).is_some()) {

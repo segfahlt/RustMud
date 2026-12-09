@@ -30,6 +30,7 @@ mod movement;
 mod ohelp;
 mod skills;
 mod stats;
+mod study;
 pub mod training;
 #[cfg(test)]
 mod test_support;
@@ -449,7 +450,8 @@ impl GameState {
         if let Some(p) = self.players.remove(&client_id) {
             self.proposals.remove(&p.character_id);
             let cooldown = std::time::Duration::from_secs(self.skills_cfg.training.gain.cooldown_secs);
-            if self.recent.get(&p.character_id).is_some_and(|r| r.idle_for(cooldown)) {
+            let minute = unix_ms_now() / 60_000;
+            if self.recent.get(&p.character_id).is_some_and(|r| r.idle_for(cooldown, minute)) {
                 self.recent.remove(&p.character_id);
             }
         }
@@ -519,6 +521,7 @@ impl GameState {
             npc_history: p.npc_history.clone(),
             stats:      Some(p.stats.clone()),
             skills:     Some(p.skills.clone()),
+            study:      p.study,
         })
     }
 
@@ -578,6 +581,7 @@ impl GameState {
 
 // Returns (output_text, keep_playing).
 pub fn execute(cmd: Command, client_id: u32, state: &mut GameState) -> (String, bool) {
+    state.note_activity(client_id, unix_ms_now() / 60_000);
     let (mut out, prompt) = run(cmd, client_id, state);
     if let Some(lines) = state.notes.remove(&client_id) {
         out.extend(lines);
@@ -628,6 +632,7 @@ fn run(cmd: Command, client_id: u32, state: &mut GameState) -> (String, bool) {
         Command::PointBuy(args)  => (stats::cmd_pointbuy(&args, client_id, state), true),
         Command::Skills(filter)  => (skills::cmd_skills(filter.as_deref(), client_id, state), true),
         Command::Skill { name, trend } => (skills::cmd_skill(&name, trend, client_id, state), true),
+        Command::Study(args)     => (study::cmd_study(&args, client_id, state), true),
         Command::Pref { name, value } =>
             (crate::prefs::cmd_pref(name.as_deref(), value.as_deref(), client_id, state), true),
         Command::Quit            => ("Farewell.\n".to_string(), false),

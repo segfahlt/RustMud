@@ -93,7 +93,7 @@ All writes are atomic: write a temp file, fsync, rename over the target, fsync t
 |------|---------|---------|
 | `data/accounts/<username>.json` | Account: username, password_hash (argon2id), character list | on sign-up / new character / delete |
 | `data/characters/<id>.json` | Character: id, account_id, display name, home_location, permissions, faction, profession, appearance | on creation |
-| `data/state/players/<id>.json` | Player state: location, health, inventory, equipment, last_area, page prefs, locker, description, description_facts (creation facts waiting for a first description), npc_history, stats, skills | on quit, disconnect, autosave, shutdown |
+| `data/state/players/<id>.json` | Player state: location, health, inventory, equipment, last_area, page prefs, locker, description, description_facts (creation facts waiting for a first description), npc_history, stats, skills, study (Insight banked and active minutes toward the next) | on quit, disconnect, autosave, shutdown |
 | `data/state/players/<id>.json.bak` | The previous good version of the player file | whenever the player file changes |
 | `data/save/state.json` | World state: floor objects in areas and rooms, generated mob templates, area evolution, game clock | autosave, shutdown, reboot |
 | `data/save/state.json.bak` | Copy of the world save taken at startup | startup |
@@ -106,7 +106,7 @@ All writes are atomic: write a temp file, fsync, rename over the target, fsync t
 |------|---------|
 | `data/zones/*.json` | Outdoor zones: areas, gateways, object and mob templates |
 | `data/buildings/*.json` | Building interiors: rooms, exits, object and mob templates |
-| `data/objects/*.json` | Shared object templates (clothing, weapons, accessories) |
+| `data/objects/*.json` | Shared object templates (clothing, weapons, accessories, study terminals and datapads) |
 | `data/npcs/*.json` | Data-driven NPC definitions, greetings, topics, and personas |
 | `data/world/map.txt` | World map shown by `wmap` |
 | `data/world/ai.json` | AI provider and per-use configuration (`key_env`, caps, models) |
@@ -147,6 +147,7 @@ src/
     stats.rs          — score, stat, pointbuy; stats at login and creation
     skills.rs         — skills, skill; starting skills at login
     training.rs       — skill checks and gains, stat growth, the outdoor exercise listener
+    study.rs          — study and Insight: active minutes earn it, study spends it
     admin.rs          — builder/admin reports: ofind, mobgen, areainfo, eventlog
   color.rs            — {tag} colour codes, escape_player_text()
   telnet.rs           — LineDecoder: strips telnet negotiation, NAWS/GMCP framing, handles backspace, caps line length

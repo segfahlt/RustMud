@@ -1,0 +1,32 @@
+{
+  "object_templates": [
+    {
+      "id": "peri_terminal",
+      "names": ["terminal", "archive terminal", "peri terminal", "archive"],
+      "short": "a PERI archive terminal",
+      "room_look": "A PERI archive terminal is bolted to the wall, its screen dimmed to a slow amber pulse.",
+      "description": "A wall-mounted terminal in a scuffed Corporate housing, wired into the PERI archive: the Earth reference library the colony ships carried, frozen on the day of departure. A slot beneath the screen takes data chips.",
+      "category": "structural",
+      "weight": "heavy",
+      "bulk": "huge",
+      "material": "electronic",
+      "flags": ["CORPORATE_ISSUE"],
+      "value": 0,
+      "study": "archive"
+    },
+    {
+      "id": "datapad",
+      "names": ["datapad", "pad", "reader"],
+      "short": "a datapad",
+      "room_look": "A datapad lies here, its screen dark.",
+      "description": "A palm-sized Corporate datapad with a rubberised edge and a chip slot on its side. It reads data chips and nothing else; the network it was built for is a long way off.",
+      "category": "tool",
+      "weight": "tiny",
+      "bulk": "small",
+      "material": "electronic",
+      "flags": ["CORPORATE_ISSUE"],
+      "value": 30,
+      "study": "reader"
+    }
+  ]
+}

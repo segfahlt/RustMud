@@ -44,6 +44,7 @@ pub(super) fn load_game() -> (GameState, WorldSave, AiRunner) {
     let stages: Vec<&str> = stats_cfg.attunement_stages.iter().map(|s| s.name.as_str()).collect();
     let mut skills_errors = skills_cfg.validate(&profession_ids, &stages);
     skills_errors.extend(skills_cfg.treatment_problems(&world.object_registry));
+    skills_errors.extend(skills_cfg.study_problems(&world.object_registry));
     if !skills_errors.is_empty() {
         for e in &skills_errors {
             eprintln!("{SKILLS_CONFIG}: {e}");

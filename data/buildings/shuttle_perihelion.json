@@ -55,7 +55,8 @@
       "material": "paper",
       "flags": ["CORPORATE_ISSUE"],
       "value": 0,
-      "read": "FIRST DAYS ON KEPLER-442b — A Colonial Logistics Orientation\n\n1. Keep this guide. Replacements are billed to your account.\n2. Take stock of your gear: 'inventory' and 'equipment' list it; 'wield' and 'wear' put it to use.\n3. 'look' and 'examine' describe your surroundings. Unfamiliar objects should be examined before handling.\n4. Speak with 'say'; reach others with 'tell', 'gossip' or 'ooc'.\n5. 'time' gives local time. A local day is shorter than you are used to.\n6. 'pref' adjusts your terminal; 'help' lists everything else.\n\nReport to The Receiving for intake processing. Welcome to Firstfall."
+      "read": "FIRST DAYS ON KEPLER-442b — A Colonial Logistics Orientation\n\n1. Keep this guide. Replacements are billed to your account.\n2. Take stock of your gear: 'inventory' and 'equipment' list it; 'wield' and 'wear' put it to use.\n3. 'look' and 'examine' describe your surroundings. Unfamiliar objects should be examined before handling.\n4. Speak with 'say'; reach others with 'tell', 'gossip' or 'ooc'.\n5. 'time' gives local time. A local day is shorter than you are used to.\n6. 'pref' adjusts your terminal; 'help' lists everything else.\n\nReport to The Receiving for intake processing. Welcome to Firstfall.",
+      "study": {"teaches": ["foraging", "navigation", "cooking"]}
     },
     {
       "id": "service_rifle",
@@ -166,7 +167,8 @@
       "bulk": "tiny",
       "material": "electronic",
       "flags": ["EARTH_ORIGIN"],
-      "value": 50
+      "value": 50,
+      "study": {"teaches": ["medicine", "pharmacology", "surgery"]}
     },
     {
       "id": "engineer_toolkit",
@@ -205,7 +207,8 @@
       "bulk": "tiny",
       "material": "electronic",
       "flags": ["CORPORATE_ISSUE"],
-      "value": 50
+      "value": 50,
+      "study": {"teaches": ["mechanics", "electronics", "power_engineering", "signals"]}
     },
     {
       "id": "spare_components",
@@ -284,7 +287,8 @@
       "bulk": "tiny",
       "material": "electronic",
       "flags": ["CORPORATE_ISSUE"],
-      "value": 50
+      "value": 50,
+      "study": {"teaches": ["research", "xenobiology"]}
     },
     {
       "id": "earth_seed_kit",
@@ -336,7 +340,8 @@
       "bulk": "tiny",
       "material": "electronic",
       "flags": ["EARTH_ORIGIN"],
-      "value": 40
+      "value": 40,
+      "study": {"teaches": ["cultivation", "botany"]}
     },
     {
       "id": "work_clothes",
@@ -416,7 +421,8 @@
       "bulk": "tiny",
       "material": "electronic",
       "flags": ["CORPORATE_ISSUE"],
-      "value": 50
+      "value": 50,
+      "study": {"teaches": ["mining", "navigation"]}
     },
     {
       "id": "trade_data_chip",
@@ -429,7 +435,8 @@
       "bulk": "tiny",
       "material": "electronic",
       "flags": ["EARTH_ORIGIN"],
-      "value": 50
+      "value": 50,
+      "study": {"teaches": ["bargaining", "appraisal", "logistics"]}
     },
     {
       "id": "blank_ledger",
@@ -685,7 +692,8 @@
       "bulk": "tiny",
       "material": "electronic",
       "flags": ["EARTH_ORIGIN"],
-      "value": 60
+      "value": 60,
+      "study": {"teaches": ["research"]}
     },
     {
       "id": "encrypted_comms_unit",
@@ -856,7 +864,8 @@
       "bulk": "tiny",
       "material": "electronic",
       "flags": ["EARTH_ORIGIN"],
-      "value": 60
+      "value": 60,
+      "study": {"teaches": ["law", "administration"]}
     },
     {
       "id": "colonial_charter",
@@ -990,7 +999,8 @@
       "bulk": "tiny",
       "material": "electronic",
       "flags": ["CORPORATE_ISSUE"],
-      "value": 50
+      "value": 50,
+      "study": {"teaches": ["administration", "investigation"]}
     },
     {
       "id": "ship_suit",
@@ -1148,7 +1158,8 @@
       "exits": {
         "west": { "type": "room", "room_id": 2 },
         "south": { "type": "room", "room_id": 4 }
-      }
+      },
+      "objects": [{"template_id": "peri_terminal"}]
     },
     {
       "id": 4,

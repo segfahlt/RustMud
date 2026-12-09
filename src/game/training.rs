@@ -20,14 +20,22 @@ pub const XENOBIOLOGY: &str = "xenobiology";
 /// told that the cap holds their skills back.
 #[derive(Debug, Clone, Default)]
 pub struct Recent {
-    last_gain: HashMap<String, Instant>,
-    told_cap:  bool,
+    last_gain:   HashMap<String, Instant>,
+    told_cap:    bool,
+    last_minute: Option<u64>,
 }
 
 impl Recent {
-    /// No cooldown is still running, so forgetting this changes nothing.
-    pub fn idle_for(&self, cooldown: Duration) -> bool {
-        self.last_gain.values().all(|t| t.elapsed() >= cooldown)
+    /// Whether `minute` (real minutes since the epoch) is one not seen yet.
+    pub fn new_minute(&mut self, minute: u64) -> bool {
+        self.last_minute.replace(minute) != Some(minute)
+    }
+
+    /// No cooldown is still running and `minute` has not been counted, so
+    /// forgetting this changes nothing: a relog in the same minute must not
+    /// count that minute twice.
+    pub fn idle_for(&self, cooldown: Duration, minute: u64) -> bool {
+        self.last_gain.values().all(|t| t.elapsed() >= cooldown) && self.last_minute != Some(minute)
     }
 }
 
@@ -504,14 +512,18 @@ mod tests {
         }
 
         #[test]
-        fn logging_out_keeps_a_running_cooldown_only() {
+        fn logging_out_keeps_a_running_cooldown_or_this_minute_only() {
             let mut s = state(50);
             set_stage(&mut s, EvolutionStage::Pristine);
             execute(Command::Go(Direction::North), CLIENT, &mut s);
             s.remove_player(CLIENT);
             assert!(s.recent.contains_key("tester"), "a fresh gain is still cooling down");
-            assert!(s.recent["tester"].idle_for(Duration::ZERO) && !s.recent["tester"].idle_for(Duration::from_secs(30)));
+            assert!(s.recent["tester"].idle_for(Duration::ZERO, 0) && !s.recent["tester"].idle_for(Duration::from_secs(30), 0));
             s.skills_cfg.training.gain.cooldown_secs = 0;
+            s.add_player(CLIENT, "tester", "Tester", start_loc());
+            s.remove_player(CLIENT);
+            assert!(s.recent.contains_key("tester"), "the minute just counted is kept");
+            s.recent.get_mut("tester").unwrap().last_minute = Some(0);
             s.add_player(CLIENT, "tester", "Tester", start_loc());
             s.remove_player(CLIENT);
             assert!(!s.recent.contains_key("tester"), "nothing left to remember");

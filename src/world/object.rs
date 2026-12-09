@@ -267,6 +267,19 @@ impl Default for Condition {
 // ObjectTemplate  (the blueprint — shared by all instances of this object)
 // ---------------------------------------------------------------------------
 
+/// In data: `"study": {"teaches": ["medicine"]}`, `"study": "reader"` or
+/// `"study": "archive"`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StudyUse {
+    /// A source studied at the specialist rate: skill ids from `skills.json`.
+    Teaches(Vec<String>),
+    /// A handheld device that reads data chips.
+    Reader,
+    /// A terminal holding the Earth archive; it also reads data chips.
+    Archive,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Treatment {
     /// A skill id from `data/world/skills.json`.
@@ -348,6 +361,10 @@ pub struct ObjectTemplate {
     /// `health_restore`, failure half, and the use trains the skill.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub treatment:       Option<Treatment>,
+    /// What the item does for `study`: a data chip's skills, a handheld
+    /// reader, or an archive terminal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub study:           Option<StudyUse>,
 
     // --- Container fields ---
 

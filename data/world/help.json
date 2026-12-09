@@ -88,9 +88,19 @@
         "Only real challenges count. A task more than {challenge_margin} points below your skill teaches nothing, so ground you know well stops teaching you. A skill rises at most once every {gain_cooldown} seconds.",
         "When a skill rises, one of the stats that govern it may rise by 1, a low stat much more readily than a high one.",
         "Your skills together hold at most {skill_cap} points. At the cap, a skill rises only by taking 0.1 from a skill you have set to lower ('skill <name> lower').",
-        "In the game now: walking out into the wild and between outdoor areas trains Conditioning and Navigation, most on untrodden ground, and Navigation more where the coherence field is dense. Using a medical kit or similar on a wound tests and trains Medicine. Examining a creature closely trains Xenobiology, more for creatures higher in the food chain. Not in the game yet: study, teaching and the other skills' training."
+        "In the game now: walking out into the wild and between outdoor areas trains Conditioning and Navigation, most on untrodden ground, and Navigation more where the coherence field is dense. Using a medical kit or similar on a wound tests and trains Medicine. Examining a creature closely trains Xenobiology, more for creatures higher in the food chain. Study turns Insight into skill at once, up to {study_ceiling} (see 'help study'). Not in the game yet: teaching and the other skills' training."
       ],
       "see_also": ["skills", "skill", "stats"]
+    },
+    {
+      "name": "Insight",
+      "keywords": [],
+      "text": [
+        "Insight is what you have learned by being out in the world, ready to put into a skill. You earn one for every {insight_minutes} minutes in which you do something; idle time earns nothing. You can hold at most {insight_cap}, and nothing builds up while you are full.",
+        "Spend it with 'study': at a PERI archive terminal on any skill except the body and field skills, {general_cost} Insight for each 0.1, or from a data chip on its own skills, {specialist_cost} for each 0.1. A datapad reads chips anywhere; a terminal reads them too. Study takes a skill no further than {study_ceiling}.",
+        "Terminals stand in the Perihelion's corridor and in Firstfall's Records Room. Every new arrival's locker holds a datapad; anyone can read chips at a terminal. Printed sources, such as the colonist survival guide, need no reader."
+      ],
+      "see_also": ["study", "training", "skills"]
     },
     {
       "name": "Hit points",

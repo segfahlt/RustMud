@@ -15,6 +15,14 @@
       "stages": {"pristine": 60, "marked": 50, "path": 40, "footpath": 30, "trail": 20, "road": 10},
       "navigation_coherence": 0.3,
       "creatures": {"grazer": 10, "scavenger": 20, "predator": 35, "apex": 55, "coherence": 50}
+    },
+    "study": {
+      "minutes_per_insight": 4,
+      "insight_cap": 100,
+      "ceiling": 30,
+      "specialist_cost": 1,
+      "general_cost": 2,
+      "archive_excludes": ["body", "coherence"]
     }
   },
   "ranks": [

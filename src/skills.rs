@@ -194,6 +194,24 @@ pub struct Training {
     pub check:    CheckRules,
     pub gain:     GainRules,
     pub exertion: Exertion,
+    pub study:    StudyRules,
+}
+
+/// Study turns Insight, earned by playing, into skill at once. The design is
+/// "Study" in `design/skills.md`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct StudyRules {
+    /// Active minutes (a minute in which the player typed a command) per Insight.
+    pub minutes_per_insight: u32,
+    /// The most Insight a character can hold.
+    pub insight_cap:         u32,
+    /// Study takes no skill past this many points.
+    pub ceiling:             u16,
+    /// Insight per 0.1 point from a data chip, and from the archive.
+    pub specialist_cost:     u32,
+    pub general_cost:        u32,
+    /// Skill groups the archive cannot teach: what a body or the field must learn itself.
+    pub archive_excludes:    Vec<String>,
 }
 
 impl Default for Training {
@@ -205,6 +223,36 @@ impl Default for Training {
                 related_min: 40.0, related_bonus: 0.25, related_max: 2.0,
             },
             exertion: Exertion { stages: HashMap::new(), navigation_coherence: 0.0, creatures: HashMap::new() },
+            study: StudyRules {
+                minutes_per_insight: 4, insight_cap: 100, ceiling: 30, specialist_cost: 1, general_cost: 2,
+                archive_excludes: vec![],
+            },
+        }
+    }
+}
+
+/// Insight held for study, and the active minutes counted toward the next.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StudyBank {
+    pub insight: u32,
+    #[serde(default)]
+    pub minutes: u32,
+}
+
+impl StudyBank {
+    pub fn is_empty(&self) -> bool {
+        *self == StudyBank::default()
+    }
+
+    /// Counts one active minute. Nothing builds up while the bank is full.
+    pub fn active_minute(&mut self, rules: &StudyRules) {
+        if self.insight >= rules.insight_cap {
+            return;
+        }
+        self.minutes += 1;
+        if self.minutes >= rules.minutes_per_insight {
+            self.minutes = 0;
+            self.insight += 1;
         }
     }
 }
@@ -293,6 +341,11 @@ impl SkillsConfig {
             }
         }
         errors.extend(self.training.problems());
+        for g in &self.training.study.archive_excludes {
+            if !group_ids.contains(g.as_str()) {
+                errors.push(format!("training.study.archive_excludes names unknown group '{g}'"));
+            }
+        }
         for id in ["conditioning", "navigation", "medicine", "xenobiology"] {
             if !seen.contains(id) {
                 errors.push(format!("skill '{id}' is trained by the game but is not in the list"));
@@ -356,6 +409,30 @@ impl SkillsConfig {
         errors
     }
 
+    /// Data chips that name unknown skills, or skills no source can teach:
+    /// field skills, and the groups the archive leaves out (the body's).
+    pub fn study_problems(&self, registry: &crate::world::ObjectRegistry) -> Vec<String> {
+        let mut errors = Vec::new();
+        for t in registry.values() {
+            let Some(crate::world::object::StudyUse::Teaches(ids)) = &t.study else { continue };
+            if ids.is_empty() {
+                errors.push(format!("object '{}' teaches nothing", t.id));
+            }
+            for id in ids {
+                match self.skill(id) {
+                    None => errors.push(format!("object '{}' teaches unknown skill '{id}'", t.id)),
+                    Some(def) if def.attunement.is_some() =>
+                        errors.push(format!("object '{}' teaches {}, which needs Attunement, not study", t.id, def.name)),
+                    Some(def) if self.training.study.archive_excludes.contains(&def.group) =>
+                        errors.push(format!("object '{}' teaches {}, which only doing can teach", t.id, def.name)),
+                    Some(_) => {}
+                }
+            }
+        }
+        errors.sort();
+        errors
+    }
+
     pub fn skill(&self, id: &str) -> Option<&SkillDef> {
         self.skills.iter().find(|s| s.id == id)
     }
@@ -415,6 +492,13 @@ impl Training {
         }
         if g.challenge_margin < 0.0 || g.related_bonus < 0.0 || g.related_max < 1.0 {
             errors.push("training.gain: challenge_margin and related_bonus cannot be negative, nor related_max below 1".to_string());
+        }
+        let st = &self.study;
+        if st.minutes_per_insight == 0 || st.insight_cap == 0 || st.specialist_cost == 0 || st.general_cost == 0 {
+            errors.push("training.study: minutes_per_insight, insight_cap and the costs must be above 0".to_string());
+        }
+        if st.ceiling == 0 || st.ceiling > 100 {
+            errors.push("training.study.ceiling must be from 1 to 100".to_string());
         }
         for (what, map, keys) in [("stages", &e.stages, &TRAFFIC_STAGES[..]), ("creatures", &e.creatures, &TIERS[..])] {
             for k in keys {
@@ -555,6 +639,27 @@ mod tests {
         assert_eq!(cfg.treatment_problems(&registry), [
             "object 'inert_kit' has a treatment but is not a consumable that restores health",
             "object 'medical_kit' is a treatment with unknown skill 'juggling'",
+        ]);
+    }
+
+    #[test]
+    fn study_sources_must_teach_known_skills_without_attunement() {
+        let world = crate::world::loader::load_world(Path::new("data")).unwrap();
+        let cfg = SkillsConfig::load(Path::new("data/world/skills.json")).unwrap();
+        assert_eq!(cfg.study_problems(&world.object_registry), Vec::<String>::new(), "the shipped items");
+        use crate::world::object::StudyUse;
+        let mut registry = crate::world::ObjectRegistry::new();
+        let mut chip = world.object_registry["medical_data_chip"].clone();
+        chip.study = Some(StudyUse::Teaches(vec!["juggling".into(), "psionics".into(), "conditioning".into()]));
+        registry.insert(chip.id.clone(), chip.clone());
+        chip.id = "empty_chip".into();
+        chip.study = Some(StudyUse::Teaches(vec![]));
+        registry.insert(chip.id.clone(), chip);
+        assert_eq!(cfg.study_problems(&registry), [
+            "object 'empty_chip' teaches nothing",
+            "object 'medical_data_chip' teaches Conditioning, which only doing can teach",
+            "object 'medical_data_chip' teaches Psionics, which needs Attunement, not study",
+            "object 'medical_data_chip' teaches unknown skill 'juggling'",
         ]);
     }
 

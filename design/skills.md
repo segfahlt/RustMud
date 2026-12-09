@@ -92,12 +92,31 @@ the top.
 
 ### 2. Study
 
-Earth knowledge: the Perihelion archive (`kb`), manuals, data chips and
-terminals. An engineer can study robotics long before anyone builds a robot.
+Earth knowledge: the PERI archive, data chips and, later, manuals. An
+engineer can study robotics long before anyone builds a robot.
 
-- Studying a source takes real time and gives gain chances, like practice.
-- Better sources (a specialist manual over a general archive entry) give
-  better chances.
+Study is instant; earning it takes the time (decided 2026-12-09, so nobody
+sits alone in a room for twenty minutes on a quiet server):
+
+- **Insight** is earned by playing: one for every 4 active minutes (a
+  minute in which the player typed a command). Idle time earns nothing. A
+  character holds at most 100, shown on `score`, saved with the character.
+- **`study <archive|chip> <skill> [insight]`** spends it at once. A data chip
+  teaches its own skills at the specialist rate, 1 Insight per 0.1; the
+  archive teaches any skill except the body and field (coherence) groups,
+  at the general rate, 2 per 0.1. Without an amount, as much as the player
+  has goes in. `study` alone shows the bank and what can be studied here.
+- **Where:** PERI archive terminals (a fixture, `data/objects/study.json`)
+  in the Perihelion's corridor and Firstfall's Records Room; data chips are
+  read at a terminal or on a datapad, which every new character's locker
+  holds. Each chip lists its skills in its `study` field.
+- Study fills only free room under the total cap, and only skills set to
+  raise; it does not give way from lowering skills and does not roll stat
+  growth. It is the one way to open a skill that cannot be used untrained,
+  such as Surgery, short of a teacher.
+- Reaching 30 from 0 costs 300 Insight from a chip (about 20 hours of active
+  play) or 600 from the archive. All numbers are in `training.study` in
+  `data/world/skills.json`.
 
 ### 3. Salvage and tinkering
 

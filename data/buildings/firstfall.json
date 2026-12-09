@@ -416,7 +416,8 @@
       ],
       "exits": {
         "north": { "type": "room", "room_id": 23 }
-      }
+      },
+      "objects": [{"template_id": "peri_terminal"}]
     },
     {
       "id": 27,

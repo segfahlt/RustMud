@@ -235,6 +235,7 @@ pub struct Player {
     pub npc_history:  std::collections::HashMap<String, crate::npcs::NpcHistory>,
     pub stats:        crate::stats::CharacterStats,
     pub skills:       crate::skills::CharacterSkills,
+    pub study:        crate::skills::StudyBank,
     /// A `pointbuy` sheet in progress. Not saved: an unfinished sheet starts over.
     pub point_buy:    Option<crate::stats::PointBuy>,
 }
@@ -260,6 +261,7 @@ impl Player {
             npc_history:  std::collections::HashMap::new(),
             stats:        crate::stats::CharacterStats::default(),
             skills:       crate::skills::CharacterSkills::default(),
+            study:        crate::skills::StudyBank::default(),
             point_buy:    None,
         }
     }
