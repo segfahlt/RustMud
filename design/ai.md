@@ -95,14 +95,19 @@ appearance; skipped, it works from the rest). The facts are saved with the
 character until a description written from them arrives. If the player
 leaves first, or the call fails (daily cap, provider error, a reply that
 breaks the rules), a word-list description stands in and the next login asks
-again. Accepting a description of their own with `describe` ends the wait. It uses the pronouns the appearance
+again. Those retries count against the hourly limit, and after three tries (counted
+when sent and saved with the character, so leaving early or a restart does not
+reset them) the facts are set aside and the player is told to use `describe`, so
+a reply that keeps failing is not paid for at every login. Accepting a description of their own with `describe` ends the wait. It uses the pronouns the appearance
 names and gives age as an impression, not a number. Characters created
 before appearances get no gendered words and only "they". Characters
 created before descriptions get one the next time they log in.
 
-Fallback: a short description assembled from word lists. It does not use the
-creation facts; the player can turn them into a description later with
-`describe <facts>`.
+Fallback: a short description built from the character's appearance (build,
+height, age as an impression, skin, hair, eyes, and their notable feature if
+they chose one); characters without an appearance get plain word lists. It
+never adds a scar or mark nobody chose. It does not use the creation facts;
+the player can turn them into a description later with `describe <facts>`.
 
 ### Players setting their own
 
@@ -140,14 +145,17 @@ given are turned into a description that follows those rules, so players
 never have to learn them.
 
 The rules for player descriptions are lighter than for rooms. The prompt asks
-for: two to four sentences, what can be seen at a glance, written
+for: one to three sentences (short when little is given), what can be seen at a glance, written
 about the character in the third person, and nothing that decides another
 player's reaction.
 
 Descriptions hold only what a photograph of the person would show: a plain
 portrait, the person alone against a blank background (that is how the
-prompt puts it to the model). Height, build, face, skin, hair, eyes, hands,
-marks, scars, apparent age. No behaviour, manner or habits ("speaks little",
+prompt puts it to the model), and only the details given: the model may not
+add scars, marks, tattoos, calluses, injuries or any feature the appearance or
+facts do not state, nor read them into the profession or belongings (an early
+prompt listing "hands, marks, scars" gave characters scars they never chose).
+No behaviour, manner or habits ("speaks little",
 "moves with economy", "always chewing something"), even when the player's
 facts name one (decided 2026-12-09); a mark a habit leaves on the body stays
 (bitten nails, nicotine-stained fingers). Facts with nothing visible get the

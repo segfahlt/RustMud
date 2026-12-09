@@ -70,6 +70,10 @@ pub struct CharacterFile {
 
 /// The parts of a character that change during play. Kept in its own file per
 /// character so saving a departing player touches nothing else.
+fn is_zero(n: &u8) -> bool {
+    *n == 0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CharacterSave {
     pub location:   PlayerLocation,
@@ -94,6 +98,9 @@ pub struct CharacterSave {
     /// who leaves before it arrives gets it from them at the next login.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description_facts: Option<String>,
+    /// First descriptions asked for from `description_facts` so far.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub description_tries: u8,
     /// What each NPC remembers of this character, by NPC id.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub npc_history: HashMap<String, crate::npcs::NpcHistory>,
@@ -702,6 +709,7 @@ mod tests {
             locker:     vec![make_obj("rope")],
             description: Some("A tall figure.".into()),
             description_facts: None,
+            description_tries: 2,
             npc_history: HashMap::from([("priya".to_string(), crate::npcs::NpcHistory {
                 first_met: 100, last_met: 200, times_talked: 2, topics: vec!["gate".into()],
             })]),

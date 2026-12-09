@@ -269,11 +269,16 @@ set on a frontier colony world called The Eye. Another player reads the \
 description when they look at this character.
 
 Rules:
-- Two to four sentences, one paragraph, under 500 characters.
+- One to three sentences, one paragraph, under 500 characters. Short is \
+right when little is given; never pad.
 - Describe only what a photograph of this person would show: a plain \
-portrait, the person alone against a blank background. Height, build, face, \
-skin, hair, eyes, hands, marks, scars, apparent age. A photograph has no \
+portrait, the person alone against a blank background. A photograph has no \
 voice, smell, movement, personality or past, so neither does the description.
+- Use only the details you are given. Never add a scar, mark, tattoo, \
+burn, callus, injury, missing part, freckles, wrinkles, weathering or any \
+other distinguishing feature that the appearance or the player's facts do \
+not state. The player chose how their character looks; anything added is a \
+feature they did not choose.
 - The description is shown whenever someone looks, whatever the character is \
 doing: standing, sitting, asleep, fighting, or walking away. So never \
 describe a posture, position, movement or action (stands, sits, leans, moves, \
@@ -281,8 +286,8 @@ walks, watches, holds), and never mention surroundings (a room, a crowd, the \
 dock, the light).
 - Never describe behaviour, manner or habits: how the character speaks, moves, acts \
 or pays attention, or what they tend to do (\"speaks little\", \"moves with \
-economy\", \"misses nothing\", \"always chewing something\"). A mark a habit leaves \
-on the body can be seen, so it stays (bitten nails, nicotine-stained fingers).
+economy\", \"misses nothing\", \"always chewing something\"). If the player's \
+facts name a mark a habit leaves on the body, it can be seen, so it stays.
 - Never state or imply history, experience or what the character is used to \
 (\"someone used to working alone\", \"years of service\", \"the look of a \
 soldier\"). Describe the body, not the life behind it.
@@ -301,7 +306,7 @@ pub fn initial_prompt(name: &str, profession: Option<&str>, items: &[String], ap
     let who = match appearance {
         Some(_) => "- Use the appearance given, and the pronouns it names. Give the age as an \
             impression (\"in their early thirties\"), never as a number. Not every detail has to \
-            appear; choose what makes the person distinct.",
+            appear.",
         None => "- The character's gender is unknown: use no gendered words and no pronouns other \
             than \"they\".",
     };
@@ -318,10 +323,11 @@ pub fn initial_prompt(name: &str, profession: Option<&str>, items: &[String], ap
     if let Some(looks) = appearance {
         user.push_str(&tagged("appearance", looks));
     }
-    user.push_str(&format!("Profession: {}\n", profession.unwrap_or("unknown")));
+    user.push_str(&format!("Profession (says nothing about the body: never turn it into marks, \
+        muscles or wear): {}\n", profession.unwrap_or("unknown")));
     if !items.is_empty() {
-        user.push_str("Personal belongings brought from Earth (only a hint at the kind of person; \
-            do not describe them as carried or worn):\n");
+        user.push_str("Personal belongings brought from Earth (only a hint at the kind of person, \
+            never at their body; do not describe them as carried or worn):\n");
         user.push_str(&tagged("belongings", &items.join(", ")));
     }
     if let Some(facts) = facts {
@@ -364,32 +370,75 @@ pub fn facts_prompt(name: &str, facts: &str, appearance: Option<&str>) -> (Strin
 }
 
 const BUILDS: &[&str] = &[
-    "A lean, weathered figure", "A broad-shouldered figure", "A compact, wiry figure",
+    "A lean figure", "A broad-shouldered figure", "A compact, wiry figure",
     "A tall, rangy figure", "A sturdy, square-built figure", "A slight, narrow-framed figure",
 ];
 const DETAILS: &[&str] = &[
-    "with close-cropped hair and a sun-creased face",
-    "with calloused hands and a faded scar along one knuckle",
-    "with ink-stained fingers and fine lines at the corners of the eyes",
-    "with hair tied back out of the way and a crooked nose that was broken once",
-    "with pale skin and deep-set, dark eyes",
-    "with a faint scatter of freckles across the nose",
-];
-const MARKS: &[&str] = &[
-    "A thin white scar runs along the jaw.",
-    "The hands are broad, the knuckles thick and nicked.",
-    "Faded ink shows on the inside of one wrist.",
-    "One ear carries a small notch at the top.",
-    "The eyebrows are heavy and meet over the nose.",
-    "A spray of old burn marks speckles the back of one hand.",
+    "with close-cropped dark hair and steady brown eyes",
+    "with straight fair hair and grey eyes",
+    "with dark hair tied back and hazel eyes",
+    "with short brown hair and deep-set dark eyes",
+    "with a shaved head and pale eyes",
+    "with long black hair and dark eyes",
 ];
 
-/// Used when no AI reply is available: built from word lists, chosen by a
-/// hash of the character id so it is stable for the same character.
-pub fn fallback_description(character_id: &str) -> String {
+/// Used when no AI reply is available. With an appearance it says only what
+/// the player chose; without one (older characters) it is built from plain
+/// word lists, chosen by a hash of the character id so it stays the same.
+/// Neither adds marks or scars the player did not choose.
+pub fn fallback_description(character_id: &str, appearance: Option<&crate::appearance::Appearance>) -> String {
+    if let Some(a) = appearance {
+        return from_appearance(a);
+    }
     let h = character_id.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
     let pick = |list: &[&'static str], shift: u32| list[((h >> shift) % list.len() as u64) as usize];
-    format!("{} {}. {}", pick(BUILDS, 0), pick(DETAILS, 16), pick(MARKS, 32))
+    format!("{} {}.", pick(BUILDS, 0), pick(DETAILS, 16))
+}
+
+fn from_appearance(a: &crate::appearance::Appearance) -> String {
+    use crate::appearance::{BUILDS, EYES, HAIR_COLORS, HAIR_STYLES, HEIGHTS, SKINS};
+    let (noun, their) = match a.sex.as_str() {
+        "female" => ("woman", "her"),
+        "male"   => ("man", "his"),
+        _        => ("person", "their"),
+    };
+    let age = match a.age {
+        ..=19 => format!("in {their} late teens"),
+        20..=24 => format!("in {their} early twenties"),
+        25..=29 => format!("in {their} late twenties"),
+        30..=39 => format!("in {their} thirties"),
+        40..=49 => format!("in {their} forties"),
+        50..=59 => format!("in {their} fifties"),
+        _ => format!("in {their} sixties or older"),
+    };
+    let listed = [(&a.height, HEIGHTS), (&a.build, BUILDS), (&a.skin, SKINS), (&a.hair_color, HAIR_COLORS),
+                  (&a.hair_style, HAIR_STYLES), (&a.eyes, EYES)].iter().all(|(v, list)| list.contains(&v.as_str()));
+    let feature = a.feature.as_deref().map(str::trim).filter(|f| !f.is_empty())
+        .map_or(String::new(), |f| format!(" One thing others notice: {}.", f.trim_end_matches('.')));
+    if !listed {
+        // Words the player typed need not fit a sentence, so they are listed.
+        let article = if noun.starts_with(['a', 'e', 'i', 'o', 'u']) { "An" } else { "A" };
+        let hair = match a.hair_style.as_str() {
+            "bald" | "shaved" => a.hair_style.clone(),
+            style => format!("{}, {style}", a.hair_color),
+        };
+        return format!("{article} {noun} {age}. Height: {}. Build: {}. Skin: {}. Hair: {hair}. Eyes: {}.{feature}",
+            a.height, a.build, a.skin, a.eyes);
+    }
+    let height = match a.height.as_str() {
+        "average" => "",
+        "below average" => "short, ",
+        h => &format!("{h}, "),
+    };
+    let hair = match a.hair_style.as_str() {
+        "bald" => "a bald head".to_string(),
+        "shaved" => "a shaved head".to_string(),
+        style => format!("{style} {} hair", a.hair_color),
+    };
+    let build = if a.build == "average" { "average-built".to_string() } else { a.build.clone() };
+    let who = format!("{height}{build} {noun}");
+    let article = if who.starts_with(['a', 'e', 'i', 'o', 'u']) { "An" } else { "A" };
+    format!("{article} {who} {age}, with {} skin, {hair} and {} eyes.{feature}", a.skin, a.eyes)
 }
 
 #[cfg(test)]
@@ -558,7 +607,8 @@ mod tests {
     #[test]
     fn the_rules_forbid_posture_surroundings_and_gear() {
         let phrases = ["what a photograph of this person would show", "never describe a posture", "never mention surroundings", "Clothing, gear and carried things",
-            "Never describe behaviour, manner or habits", "A mark a habit leaves", "Never state or imply history"];
+            "Never describe behaviour, manner or habits", "facts name a mark a habit leaves", "Never state or imply history",
+            "Use only the details you are given"];
         for phrase in phrases {
             assert!(DESCRIPTION_RULES.contains(phrase), "{phrase}");
         }
@@ -566,9 +616,50 @@ mod tests {
 
     #[test]
     fn the_fallback_is_stable_and_plain() {
-        let a = fallback_description("abc");
-        assert_eq!(a, fallback_description("abc"));
+        let a = fallback_description("abc", None);
+        assert_eq!(a, fallback_description("abc", None));
         assert!(clean_reply(&a, MAX_DESCRIPTION_CHARS).is_ok());
+        for id in ["abc", "c-me", "segfahlt", "tamsin", "x", "ashvarga"] {
+            let text = fallback_description(id, None).to_lowercase();
+            for invented in ["scar", "ink", "burn", "callous", "broken", "notch", "freckle", "nick"] {
+                assert!(!text.contains(invented), "{id}: '{text}' adds {invented}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_fallback_says_only_what_the_appearance_chose() {
+        let mut a = crate::appearance::Appearance {
+            sex: "female".into(), age: 34, height: "tall".into(), build: "athletic".into(),
+            skin: "olive".into(), hair_color: "auburn".into(), hair_style: "braided".into(),
+            eyes: "green".into(), feature: None,
+        };
+        assert_eq!(fallback_description("x", Some(&a)),
+                   "A tall, athletic woman in her thirties, with olive skin, braided auburn hair and green eyes.");
+        a.height = "average".into();
+        a.build = "average".into();
+        a.sex = "other".into();
+        a.hair_style = "shaved".into();
+        a.feature = Some("scar across the chin.".into());
+        assert_eq!(fallback_description("x", Some(&a)),
+                   "An average-built person in their thirties, with olive skin, a shaved head and green eyes. \
+                    One thing others notice: scar across the chin.");
+        a.age = 18;
+        a.build = "built like a cargo loader".into();
+        assert_eq!(fallback_description("x", Some(&a)),
+                   "A person in their late teens. Height: average. Build: built like a cargo loader. Skin: olive. \
+                    Hair: shaved. Eyes: green. One thing others notice: scar across the chin.");
+    }
+
+    #[test]
+    fn the_description_prompt_forbids_inventing_features() {
+        let (system, user) = initial_prompt("Tamsin", Some("Medical"), &["a field kit".into()], Some("Sex: female"), None);
+        assert!(system.contains("Never add a scar, mark, tattoo"), "{system}");
+        assert!(!system.contains("hands, marks, scars"), "no checklist that invites inventing them");
+        assert!(!system.contains("choose what makes the person distinct"));
+        assert!(user.contains("says nothing about the body"), "{user}");
+        let (facts_system, _) = facts_prompt("Tamsin", "tall", None);
+        assert!(facts_system.contains("Never add a scar, mark, tattoo"), "the facts prompt shares the rule");
     }
 
     #[test]

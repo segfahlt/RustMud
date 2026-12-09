@@ -12,6 +12,9 @@ const RATE_WINDOW_MS: u64 = 60 * 60 * 1000;
 /// AI-written descriptions a character may ask for in an hour. First
 /// descriptions, which the game asks for itself, are not counted.
 pub const RATE_MAX: usize = 5;
+/// First descriptions from creation facts that may fail before the facts are
+/// set aside, so a reply that keeps failing is not paid for at every login.
+pub const FIRST_TRIES: u8 = 3;
 
 #[derive(Debug, Clone)]
 pub struct Proposal {
@@ -57,6 +60,7 @@ fn describe_at(arg: DescribeArg, client_id: u32, state: &mut GameState, now: u64
                     if let Some(p) = state.players.get_mut(&client_id) {
                         p.description = Some(text.clone());
                         p.description_facts = None;
+                        p.description_tries = 0;
                     }
                     format!("Your description is now:\n  {}\n", escape_player_text(&text))
                 }
@@ -169,6 +173,9 @@ fn refusal(state: &mut GameState, client_id: u32, character_id: &str, now: u64) 
 fn over_limit(state: &mut GameState, key: &str, exempt: bool, now: u64) -> Option<String> {
     let times = state.describe_times.entry(key.to_string()).or_default();
     times.retain(|&t| now.saturating_sub(t) < RATE_WINDOW_MS);
+    // An exempt player is never counted, so the newest few are all it needs.
+    let excess = times.len().saturating_sub(RATE_MAX);
+    times.drain(..excess);
     if times.is_empty() {
         state.describe_times.remove(key);
         return None;
@@ -180,6 +187,15 @@ fn over_limit(state: &mut GameState, key: &str, exempt: bool, now: u64) -> Optio
     let minutes = wait_ms.div_ceil(60_000).max(1);
     Some(format!("You can have {RATE_MAX} descriptions written an hour. The next one is available in \
         {minutes} minute{}.", if minutes == 1 { "" } else { "s" }))
+}
+
+/// Forgets request times older than the hourly window, for everyone; run on
+/// the clock tick so players who never ask again are not kept for ever.
+pub fn prune(state: &mut GameState, now: u64) {
+    state.describe_times.retain(|_, times| {
+        times.retain(|&t| now.saturating_sub(t) < RATE_WINDOW_MS);
+        !times.is_empty()
+    });
 }
 
 /// Counts a description asked for during creation against the account's
@@ -230,7 +246,10 @@ fn ask(state: &mut GameState, client_id: u32, character_id: &str, facts: Option<
 /// Gives a character without a description their first one: from the AI when
 /// it is set up, otherwise straight away from word lists. The AI also gets the
 /// facts given at creation, if any. While those facts wait, a word-list
-/// description stands in and the AI is asked again at each login.
+/// description stands in and the AI is asked again at each login: those
+/// retries count against the hourly limit, and after `FIRST_TRIES` tries
+/// the facts are set aside. Tries are counted when sent and saved with the
+/// character, so logging out before a reply or a restart does not reset them.
 pub fn ensure_description(state: &mut GameState, client_id: u32) {
     let Some(p) = state.players.get(&client_id) else { return };
     let settled = p.description.is_some() && p.description_facts.is_none();
@@ -239,11 +258,35 @@ pub fn ensure_description(state: &mut GameState, client_id: u32) {
     }
     let character_id = p.character_id.clone();
     if !state.ai.has_use(USE) {
-        if let Some(p) = state.players.get_mut(&client_id) {
-            p.description.get_or_insert_with(|| ai::fallback_description(&character_id));
-        }
+        stand_in(state, client_id);
         return;
     }
+    if p.description_facts.is_some() {
+        let tries = p.description_tries;
+        if tries >= FIRST_TRIES {
+            if let Some(p) = state.players.get_mut(&client_id) {
+                p.description_facts = None;
+                p.description_tries = 0;
+            }
+            stand_in(state, client_id);
+            state.push_outbox(client_id, "{y}Your description couldn't be written from the facts you gave \
+                at creation. Type {G}describe{/}{y} to have one written.{/}\n".to_string());
+            return;
+        }
+        if tries > 0 {
+            let now = crate::clock::unix_ms_now();
+            let exempt = state.ai.testing || state.can(client_id, crate::roles::Perm::AiUnlimited);
+            if over_limit(state, &character_id, exempt, now).is_some() {
+                stand_in(state, client_id);
+                return;
+            }
+            state.describe_times.entry(character_id.clone()).or_default().push(now);
+        }
+        if let Some(p) = state.players.get_mut(&client_id) {
+            p.description_tries = tries.saturating_add(1);
+        }
+    }
+    let Some(p) = state.players.get(&client_id) else { return };
     let facts = p.description_facts.clone();
     let Some((system, user)) = fresh_prompt(state, client_id, facts.as_deref()) else { return };
     state.ai_busy.insert(character_id.clone());
@@ -276,6 +319,15 @@ fn fresh_prompt(state: &GameState, client_id: u32, facts: Option<&str>) -> Optio
     Some(ai::initial_prompt(&p.core.name, profession.as_deref(), &items, looks.as_deref(), facts))
 }
 
+/// A word-list description, from the appearance when there is one, for a
+/// character who has none.
+fn stand_in(state: &mut GameState, client_id: u32) {
+    if let Some(p) = state.players.get_mut(&client_id) {
+        let text = ai::fallback_description(&p.character_id, p.appearance.as_ref());
+        p.description.get_or_insert(text);
+    }
+}
+
 /// Hands a finished AI call back to the character it was for, if they are
 /// still online. A first description that failed falls back to word lists.
 pub fn on_reply(state: &mut GameState, reply: AiReply) {
@@ -286,9 +338,12 @@ pub fn on_reply(state: &mut GameState, reply: AiReply) {
             let Some(p) = state.players.get_mut(&client_id) else { return };
             match reply.result {
                 // Only a stand-in can be here while facts wait: 'describe accept' clears them.
-                Ok(text) if p.description_facts.take().is_some() => p.description = Some(text),
+                Ok(text) if p.description_facts.take().is_some() => {
+                    p.description = Some(text);
+                    p.description_tries = 0;
+                }
                 Ok(text) => { p.description.get_or_insert(text); }
-                Err(_) => { p.description.get_or_insert_with(|| ai::fallback_description(&reply.character_id)); }
+                Err(_) => stand_in(state, client_id),
             }
         }
         Purpose::CreationDescription { .. } => {}
@@ -597,7 +652,7 @@ mod tests {
         assert_eq!(s.ai_queue[0].purpose, Purpose::InitialDescription);
         assert!(s.ai_queue[0].user.contains("Ash"));
         on_reply(&mut s, reply(Purpose::InitialDescription, Err("HTTP 500")));
-        assert_eq!(s.players[&ME].description, Some(ai::fallback_description("c-me")));
+        assert_eq!(s.players[&ME].description, Some(ai::fallback_description("c-me", None)));
     }
 
     #[test]
@@ -652,13 +707,55 @@ mod tests {
     }
 
     #[test]
+    fn first_description_retries_are_limited() {
+        let mut s = state(true);
+        s.players.get_mut(&ME).unwrap().description_facts = Some("wiry".into());
+        for _ in 0..FIRST_TRIES {
+            ensure_description(&mut s, ME);
+            on_reply(&mut s, reply(Purpose::InitialDescription, Err("markup in reply")));
+        }
+        assert_eq!(s.ai_queue.len(), FIRST_TRIES as usize);
+        assert_eq!(s.describe_times["c-me"].len(), FIRST_TRIES as usize - 1, "retries count against the hour");
+        s.take_outbox();
+        ensure_description(&mut s, ME);
+        assert_eq!(s.ai_queue.len(), FIRST_TRIES as usize, "no call after the last failure");
+        assert_eq!(s.players[&ME].description_facts, None, "the facts are set aside");
+        assert!(s.players[&ME].description.is_some(), "the stand-in stays");
+        let told: String = s.take_outbox().into_iter().map(|(_, t)| t).collect();
+        assert!(told.contains("couldn't be written from the facts"), "{told}");
+    }
+
+    #[test]
+    fn tries_count_when_sent_so_leaving_before_the_reply_counts_too() {
+        let mut s = state(true);
+        let p = s.players.get_mut(&ME).unwrap();
+        p.description_facts = Some("wiry".into());
+        p.description_tries = FIRST_TRIES;
+        assert_eq!(p.description, None, "the reply never arrived, so no stand-in yet");
+        ensure_description(&mut s, ME);
+        assert!(s.ai_queue.is_empty(), "no more calls");
+        let p = &s.players[&ME];
+        assert_eq!((p.description_facts.as_deref(), p.description_tries), (None, 0));
+        assert!(p.description.is_some(), "a stand-in instead");
+    }
+
+    #[test]
+    fn old_request_times_are_forgotten() {
+        let mut s = state(true);
+        s.describe_times.insert("gone".into(), vec![0]);
+        s.describe_times.insert("recent".into(), vec![RATE_WINDOW_MS]);
+        prune(&mut s, RATE_WINDOW_MS + 1);
+        assert_eq!(s.describe_times.keys().collect::<Vec<_>>(), ["recent"]);
+    }
+
+    #[test]
     fn a_failed_first_description_keeps_the_facts_for_the_next_login() {
         let mut s = state(true);
         s.players.get_mut(&ME).unwrap().description_facts = Some("wiry".into());
         ensure_description(&mut s, ME);
         on_reply(&mut s, reply(Purpose::InitialDescription, Err("daily cap reached")));
         let p = &s.players[&ME];
-        assert_eq!(p.description, Some(ai::fallback_description("c-me")), "a stand-in meanwhile");
+        assert_eq!(p.description, Some(ai::fallback_description("c-me", None)), "a stand-in meanwhile");
         assert_eq!(p.description_facts.as_deref(), Some("wiry"));
         ensure_description(&mut s, ME);
         assert_eq!(s.ai_queue.len(), 2, "asked again");

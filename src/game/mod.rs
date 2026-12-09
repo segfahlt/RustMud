@@ -256,6 +256,7 @@ impl GameState {
 
     pub fn tick(&mut self) -> Vec<(AreaRef, crate::world::EvolutionStage)> {
         self.clock.observe(unix_ms_now());
+        crate::describe::prune(self, unix_ms_now());
         let now = self.clock.now();
         self.world.update_evolution(now, &self.time_cfg.evolution)
     }
@@ -325,9 +326,14 @@ impl GameState {
     }
 
     /// Load generated templates from save back into the mob registry and
-    /// re-register them in generated_mob_templates for future saves.
+    /// re-register them in generated_mob_templates for future saves. A builder's
+    /// template with the same id wins: the saved one is dropped.
     pub fn restore_generated_mobs(&mut self, templates: HashMap<String, MonsterTemplate>) {
         for (id, tmpl) in templates {
+            if self.world.mob_registry.contains_key(&id) {
+                eprintln!("Dropped saved generated creature '{id}': the world data has a creature with that id");
+                continue;
+            }
             self.world.mob_registry.insert(id.clone(), tmpl.clone());
             self.generated_mob_templates.insert(id, tmpl);
         }
@@ -572,6 +578,7 @@ impl GameState {
             locker:     p.locker.clone(),
             description: p.description.clone(),
             description_facts: p.description_facts.clone(),
+            description_tries: p.description_tries,
             npc_history: p.npc_history.clone(),
             stats:      Some(p.stats.clone()),
             skills:     Some(p.skills.clone()),
@@ -601,6 +608,7 @@ impl GameState {
         p.locker    = cs.locker.clone();
         p.description = cs.description.clone();
         p.description_facts = cs.description_facts.clone();
+        p.description_tries = cs.description_tries;
         p.npc_history = cs.npc_history.clone();
     }
 
@@ -629,7 +637,12 @@ impl GameState {
         for (&room_id, room) in self.world.rooms() {
             save.room_objects.insert(room_id, room.objects.clone());
         }
-        save.generated_mob_templates = self.generated_mob_templates.clone();
+        // Creatures are not saved, so a type no living creature uses would
+        // only pile up: every restart generates new ones.
+        save.generated_mob_templates = self.generated_mob_templates.iter()
+            .filter(|(id, _)| self.monsters.values().any(|m| &m.template_id == *id))
+            .map(|(id, t)| (id.clone(), t.clone()))
+            .collect();
         save.clock = Some(self.clock);
     }
 }
@@ -1321,6 +1334,29 @@ mod tests {
         set_game_time(&mut state, 100 * GAME_DAY);
         state.tick();
         assert_eq!(state.world.get_area(area2()).unwrap().evolution.stage, EvolutionStage::Pristine);
+    }
+
+    #[test]
+    fn only_creature_types_in_use_are_saved_and_data_ids_win() {
+        let mut state = make_state();
+        let tmpl = |id: &str, short: &str| -> MonsterTemplate { serde_json::from_value(serde_json::json!({
+            "id": id, "names": ["beast"], "short": short, "description": "A beast.", "room_look": "A beast is here.",
+            "health_min": 5, "health_max": 5,
+            "combat": { "attack": 1, "defense": 1, "damage_min": 1, "damage_max": 2, "xp_value": 1 },
+        })).unwrap() };
+        for id in ["velk", "orra"] {
+            state.generated_mob_templates.insert(id.into(), tmpl(id, "a generated beast"));
+        }
+        state.monsters.insert(901, MonsterInstance::spawn(901, &tmpl("velk", "a velk"), start_loc()));
+        let mut save = WorldSave::default();
+        state.capture_world(&mut save);
+        assert_eq!(save.generated_mob_templates.keys().collect::<Vec<_>>(), ["velk"], "orra has no living creature");
+
+        let mut state = make_state();
+        state.world.mob_registry.insert("velk".into(), tmpl("velk", "a builder's velk"));
+        state.restore_generated_mobs(save.generated_mob_templates);
+        assert_eq!(state.world.mob_registry["velk"].short, "a builder's velk", "the world data wins");
+        assert!(state.generated_mob_templates.is_empty());
     }
 
     #[test]

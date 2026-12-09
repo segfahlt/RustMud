@@ -229,6 +229,9 @@ pub struct Player {
     pub description:  Option<String>,
     /// Facts given at creation, kept until the first description is written from them.
     pub description_facts: Option<String>,
+    /// First descriptions asked for from those facts, so a reply that keeps
+    /// failing is given up on rather than paid for at every login.
+    pub description_tries: u8,
     /// From the character file; None for characters made before appearances.
     pub appearance:   Option<crate::appearance::Appearance>,
     /// What each NPC remembers of this player, by NPC id.
@@ -258,6 +261,7 @@ impl Player {
             profession:   None,
             description:  None,
             description_facts: None,
+            description_tries: 0,
             appearance:   None,
             npc_history:  std::collections::HashMap::new(),
             stats:        crate::stats::CharacterStats::default(),

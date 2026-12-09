@@ -263,6 +263,9 @@ pub struct Draft {
     description_note: Option<String>,
     /// A request begun here that the server has not yet sent.
     unsent:         Option<u64>,
+    /// The request sent and not yet answered. At most one is out at a time
+    /// (design/ai.md): a newer one waits until this one comes back.
+    in_flight:      Option<u64>,
     requests:       u32,
     /// Where this draft's request numbers start: no two drafts share one, so a
     /// late reply to an abandoned draft can't match a new one.
@@ -306,6 +309,7 @@ impl Draft {
             writing:    None,
             description_note: None,
             unsent:     None,
+            in_flight:  None,
             requests:   0,
             request_base: NEXT_DRAFT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) << 32,
         }
@@ -383,9 +387,9 @@ impl Draft {
                     String::new()
                 }
                 "restart"   => {
-                    let kept = (self.appearance.clone(), self.ai_description, self.requests, self.request_base);
+                    let kept = (self.appearance.clone(), self.ai_description, self.requests, self.request_base, self.in_flight);
                     *self = Draft::new(self.name.clone());
-                    (self.appearance, self.ai_description, self.requests, self.request_base) = kept;
+                    (self.appearance, self.ai_description, self.requests, self.request_base, self.in_flight) = kept;
                     String::new()
                 }
                 _ => "{R}Type 'yes' to create this character, 'back' to change it, or 'restart'.{/}\n".to_string(),
@@ -623,10 +627,12 @@ impl Draft {
         match input.to_lowercase().as_str() {
             "back" => {
                 self.writing = None;
+                self.unsent = None;
                 self.step = Step::Facts;
             }
             "skip" => {
                 self.writing = None;
+                self.unsent = None;
                 self.description = None;
                 self.description_note = None;
                 self.step = Step::Confirm;
@@ -670,12 +676,25 @@ impl Draft {
     /// The request the player just asked for, for the server to send: its
     /// number, which the reply must bring back.
     pub fn take_description_request(&mut self) -> Option<u64> {
-        self.unsent.take()
+        if self.in_flight.is_some() {
+            return None;
+        }
+        self.in_flight = self.unsent.take();
+        self.in_flight
+    }
+
+    /// Notes that the answer to `request` came back, used or not, so the next
+    /// request may go out.
+    pub fn reply_arrived(&mut self, request: u64) {
+        if self.in_flight == Some(request) {
+            self.in_flight = None;
+        }
     }
 
     /// Takes the answer to `request`: the description, or a note for the player
     /// on why there is none. False if the player has moved on and it was dropped.
     pub fn description_reply(&mut self, request: u64, result: Result<String, String>) -> bool {
+        self.reply_arrived(request);
         if self.writing != Some(request) || self.step != Step::Description {
             return false;
         }

@@ -21,7 +21,7 @@
       "model": "deepseek-flash",
       "timeout_ms": 15000,
       "max_tokens": 300,
-      "temperature": 0.9
+      "temperature": 0.6
     }
   }
 }

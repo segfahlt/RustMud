@@ -274,16 +274,28 @@ fn send_creation_description(client_id: u32, account_id: &str, draft: &mut Draft
 }
 
 /// Hands a description written during creation to the player still waiting
-/// for it, and returns the screen to show them.
-fn apply_creation_reply(reply: rustmud::ai::AiReply, request: u64, state: &GameState,
-                        sessions: &mut HashMap<u32, SessionState>) -> Option<String> {
-    let Some(SessionState::Creating { account_id, draft }) = sessions.get_mut(&reply.client_id) else { return None };
+/// for it, and returns the screen to show them. A request that waited for
+/// this one to come back goes out now.
+fn apply_creation_reply(reply: rustmud::ai::AiReply, request: u64, state: &mut GameState,
+                        sessions: &mut HashMap<u32, SessionState>, now: u64) -> Option<String> {
+    let client_id = reply.client_id;
+    // Request numbers are never shared between drafts, so the number alone
+    // frees the draft to send its next one, even after a rename or a taken name.
+    match sessions.get_mut(&client_id) {
+        Some(SessionState::Creating { draft, .. }) => draft.reply_arrived(request),
+        Some(SessionState::NeedCharName { draft: Some(draft), .. }) => draft.reply_arrived(request),
+        _ => {}
+    }
+    let Some(SessionState::Creating { account_id, draft }) = sessions.get_mut(&client_id) else { return None };
     if reply.character_id != creation_key(account_id, draft) {
         return None;
     }
     let result = reply.result.map_err(|_| "Your description couldn't be written just now.".to_string());
-    draft.description_reply(request, result)
-        .then(|| draft.screen(&state.creation, &state.stats_cfg, &state.world.object_registry))
+    let answered = draft.description_reply(request, result);
+    if let Some(refused) = send_creation_description(client_id, account_id, draft, state, now) {
+        return Some(refused);
+    }
+    answered.then(|| draft.screen(&state.creation, &state.stats_cfg, &state.world.object_registry))
 }
 
 /// The creation request a reply answers, if it is one: such replies go to the
@@ -298,12 +310,12 @@ pub(super) fn creation_request(reply: &rustmud::ai::AiReply) -> Option<u64> {
 pub(super) async fn on_creation_reply(
     reply:    rustmud::ai::AiReply,
     request:  u64,
-    state:    &GameState,
+    state:    &mut GameState,
     sessions: &mut HashMap<u32, SessionState>,
     writer:   &mut tokio::net::unix::OwnedWriteHalf,
 ) {
     let client_id = reply.client_id;
-    if let Some(text) = apply_creation_reply(reply, request, state, sessions) {
+    if let Some(text) = apply_creation_reply(reply, request, state, sessions, unix_ms_now()) {
         send(writer, GatewayMsg::Output { client_id, text }).await;
     }
 }
@@ -558,17 +570,73 @@ mod tests {
         let rustmud::ai::Purpose::CreationDescription { request } = state.ai_queue[0].purpose else { panic!() };
         let mut sessions = HashMap::from([(7, SessionState::Creating { account_id: "acct".into(), draft })]);
         let theirs = reply(7, "creation:other:ann", request, Ok("Theirs."));
-        assert_eq!(apply_creation_reply(theirs, request, &state, &mut sessions), None,
+        assert_eq!(apply_creation_reply(theirs, request, &mut state, &mut sessions, 0), None,
                    "another account's reply on a reused connection number");
-        assert_eq!(apply_creation_reply(reply(8, &key, request, Ok("A.")), request, &state, &mut sessions), None,
+        assert_eq!(apply_creation_reply(reply(8, &key, request, Ok("A.")), request, &mut state, &mut sessions, 0), None,
                    "no such session");
         let ours = reply(7, &key, request, Ok("A wiry figure."));
         assert_eq!(creation_request(&ours), Some(request), "routed to the creation session");
-        let shown = apply_creation_reply(ours, request, &state, &mut sessions).unwrap();
+        let shown = apply_creation_reply(ours, request, &mut state, &mut sessions, 0).unwrap();
         assert!(shown.contains("A wiry figure."), "{shown}");
         let in_game = rustmud::ai::AiReply { client_id: 7, character_id: "ann".into(),
             purpose: rustmud::ai::Purpose::ProposedDescription, result: Ok("x".into()) };
         assert_eq!(creation_request(&in_game), None, "in-game replies go to describe::on_reply");
+    }
+
+    #[test]
+    fn only_one_creation_description_is_out_at_a_time() {
+        let mut state = game_state();
+        let mut draft = describing(&state);
+        assert_eq!(send_creation_description(7, "acct", &mut draft, &mut state, 0), None);
+        let key = state.ai_queue[0].character_id.clone();
+        let rustmud::ai::Purpose::CreationDescription { request: first } = state.ai_queue[0].purpose else { panic!() };
+        state.ai_queue.clear();
+        for line in ["back", "tall and wiry"] {
+            draft.input(line, &state.creation, &state.stats_cfg, &state.world.object_registry);
+        }
+        assert_eq!(send_creation_description(7, "acct", &mut draft, &mut state, 0), None);
+        assert!(state.ai_queue.is_empty(), "the new request waits for the first to come back");
+        let mut sessions = HashMap::from([(7, SessionState::Creating { account_id: "acct".into(), draft })]);
+        assert_eq!(apply_creation_reply(reply(7, &key, first, Ok("Old.")), first, &mut state, &mut sessions, 0), None,
+                   "the first answer is stale");
+        assert_eq!(state.ai_queue.len(), 1, "and the waiting one goes out");
+        assert!(state.ai_queue[0].user.contains("tall and wiry"), "{}", state.ai_queue[0].user);
+    }
+
+    #[test]
+    fn nothing_goes_out_after_the_player_moves_on() {
+        let mut state = game_state();
+        let mut draft = describing(&state);
+        send_creation_description(7, "acct", &mut draft, &mut state, 0);
+        let key = state.ai_queue[0].character_id.clone();
+        let rustmud::ai::Purpose::CreationDescription { request: first } = state.ai_queue[0].purpose else { panic!() };
+        state.ai_queue.clear();
+        for line in ["back", "tall and wiry", "skip"] {
+            draft.input(line, &state.creation, &state.stats_cfg, &state.world.object_registry);
+        }
+        send_creation_description(7, "acct", &mut draft, &mut state, 0);
+        let mut sessions = HashMap::from([(7, SessionState::Creating { account_id: "acct".into(), draft })]);
+        apply_creation_reply(reply(7, &key, first, Ok("Old.")), first, &mut state, &mut sessions, 0);
+        assert!(state.ai_queue.is_empty(), "the skipped request is never sent");
+        assert!(state.describe_times.get("account:acct").is_none_or(|t| t.len() == 1), "nor counted");
+    }
+
+    #[test]
+    fn a_reply_frees_a_draft_waiting_for_a_new_name() {
+        let mut state = game_state();
+        let mut draft = describing(&state);
+        send_creation_description(7, "acct", &mut draft, &mut state, 0);
+        let rustmud::ai::Purpose::CreationDescription { request } = state.ai_queue[0].purpose else { panic!() };
+        state.ai_queue.clear();
+        draft.input("skip", &state.creation, &state.stats_cfg, &state.world.object_registry);
+        let mut sessions = HashMap::from([(7, SessionState::NeedCharName { account_id: "acct".into(),
+                                                                            draft: Some(draft) })]);
+        apply_creation_reply(reply(7, "creation:acct:other", request, Ok("Old.")), request, &mut state, &mut sessions, 0);
+        let Some(SessionState::NeedCharName { draft: Some(mut draft), .. }) = sessions.remove(&7) else { panic!() };
+        for line in ["back", "retry"] {
+            draft.input(line, &state.creation, &state.stats_cfg, &state.world.object_registry);
+        }
+        assert!(draft.take_description_request().is_some(), "not stuck behind the old request");
     }
 
     #[test]
