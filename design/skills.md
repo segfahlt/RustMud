@@ -150,8 +150,9 @@ without.
 
 There are no prerequisites. Instead, related skills make learning faster: a
 skilled fabricator gains in Machining more readily than a novice does.
-Proposed: each related skill at 40 or more adds a quarter to the gain chance,
-at most doubling it. Each skill lists its related skills in the data file.
+Each related skill at 40 or more adds a quarter to the gain chance. Each
+skill lists two or three related skills in the data file, so the most is
+1.75 times; `related_max` (2.0) caps it should longer lists come later.
 Difficulty does the rest; a novice can attempt advanced work and will mostly
 fail.
 
@@ -575,8 +576,9 @@ arrive; today the answer is an empty list, `src/gmcp.rs`).
   against its food-chain tier: grazer 10, scavenger 20, predator 35,
   coherence 50, apex 55. "Not yet studied" is left to the challenge rule and
   cooldown rather than a per-species record.
-- **Related skills:** the rule is built, but no skill in `skills.json` lists
-  its related skills yet.
+- **Related skills:** every skill lists two or three (2026-12-09), one way:
+  Medicine listing Botany means a botanist learns Medicine faster, not the
+  reverse. Startup refuses unknown ids and a skill naming itself.
 
 ---
 

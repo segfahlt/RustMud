@@ -279,9 +279,16 @@ impl SkillsConfig {
             }
         }
         for s in &self.skills {
+            let mut listed = HashSet::new();
             for r in &s.related {
+                if !listed.insert(r.as_str()) {
+                    errors.push(format!("skill '{}' lists related skill '{r}' twice", s.id));
+                }
                 if !seen.contains(r.as_str()) {
                     errors.push(format!("skill '{}' names unknown related skill '{r}'", s.id));
+                }
+                if *r == s.id {
+                    errors.push(format!("skill '{}' names itself as related", s.id));
                 }
             }
         }
@@ -477,6 +484,9 @@ mod tests {
         let cfg = SkillsConfig::load(Path::new("data/world/skills.json")).unwrap();
         assert_eq!(cfg.validate(&ids, &STAGES), Vec::<String>::new());
         assert_eq!(cfg.skills.len(), 58);
+        for s in &cfg.skills {
+            assert!((2..=3).contains(&s.related.len()), "{} lists two or three related skills", s.id);
+        }
         for (id, start) in &cfg.professions {
             let mut values: Vec<u16> = start.values().copied().collect();
             values.sort();
@@ -498,13 +508,13 @@ mod tests {
         cfg.skills[1].group = "magic".into();
         cfg.skills[2].stats.clear();
         cfg.skills[3].attunement = Some("cosmic".into());
-        cfg.skills[4].related = vec!["juggling".into()];
+        cfg.skills[4].related = vec!["juggling".into(), cfg.skills[4].id.clone(), "melee".into(), "melee".into()];
         cfg.professions.get_mut("trade").unwrap().insert("dancing".into(), 120);
         cfg.cap = 30;
         cfg.skills[0].name = "Firearms".into();
         cfg.skills[2].name = "Combat".into();
         let errors = cfg.validate(&["military", "trade", "medical"], &STAGES);
-        for want in ["unknown group 'magic'", "one or two stats", "stage 'cosmic'", "related skill 'juggling'",
+        for want in ["unknown group 'magic'", "one or two stats", "stage 'cosmic'", "related skill 'juggling'", "names itself as related", "related skill 'melee' twice",
                      "unknown skill 'dancing'", "dancing above 100", "above the cap of 30",
                      "'medical' has no starting skills", "name 'Firearms' is used twice",
                      "'fabrication' has the name of a group"] {

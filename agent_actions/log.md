@@ -216,3 +216,7 @@ Categories: `Code` `Architecture` `Refactor` `Fix` `Config` `Docs` `Design` `Pla
 ## 2026-12-09T16:46:48Z | Fix
 **Files:** `src/game/training.rs`, `src/game/mod.rs`, `src/skills.rs`, `src/help.rs`
 **Description:** Fixes from the code review of skill gains. A skill that cannot be used untrained (Surgery, Explosives) can no longer be learned from 0 by failing at it. Gains from walking now follow the new place's description: listener gains are held as notes for the acting player and `execute()` appends them, instead of the outbox, which was sent first. Startup also refuses a treatment on an item that is not a healing consumable; `treatment_problems` is tested against the shipped items. The `training` block in skills.json is required (its old default could never pass validation). Cooldowns are dropped at logout once none is running. The help gain chance is rounded. `Debug` on `Rules` and `Exercise`. Checked live: the gain line comes after the area text.
+
+## 2026-12-09T16:55:37Z | Config
+**Files:** `data/world/skills.json`, `src/skills.rs`, `design/skills.md`
+**Description:** Every one of the 58 skills now lists two or three related skills (user-approved draft), so the related-skills bonus to gain chance takes effect: a quarter more per related skill at 40 or more, so at most 1.75 times with three. Lists run one way. Startup now also refuses a skill naming itself as related; a test checks every shipped skill lists two or three.

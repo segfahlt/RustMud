@@ -119,7 +119,8 @@
       "era": "survival",
       "group": "body",
       "stats": ["str", "dex"],
-      "description": "Climbing, swimming, jumping"
+      "description": "Climbing, swimming, jumping",
+      "related": ["conditioning", "hauling"]
     },
     {
       "id": "botany",
@@ -127,7 +128,8 @@
       "era": "survival",
       "group": "knowledge",
       "stats": ["int", "wis"],
-      "description": "Alien plants: what is safe, what is useful"
+      "description": "Alien plants: what is safe, what is useful",
+      "related": ["foraging", "cultivation", "pharmacology"]
     },
     {
       "id": "bows_thrown",
@@ -135,7 +137,8 @@
       "era": "survival",
       "group": "combat",
       "stats": ["dex", "str"],
-      "description": "Bows, crossbows, slings, thrown spears: what is left when the ammunition runs out"
+      "description": "Bows, crossbows, slings, thrown spears: what is left when the ammunition runs out",
+      "related": ["carpentry", "tracking"]
     },
     {
       "id": "butchery",
@@ -143,7 +146,8 @@
       "era": "survival",
       "group": "wilderness",
       "stats": ["dex", "wis"],
-      "description": "Harvesting hides, meat, organs and field-active tissue from creatures"
+      "description": "Harvesting hides, meat, organs and field-active tissue from creatures",
+      "related": ["xenobiology", "medicine"]
     },
     {
       "id": "conditioning",
@@ -151,7 +155,8 @@
       "era": "survival",
       "group": "body",
       "stats": ["con"],
-      "description": "Raises HP and stamina; gains from exertion, not from a command"
+      "description": "Raises HP and stamina; gains from exertion, not from a command",
+      "related": ["athletics", "hauling"]
     },
     {
       "id": "construction",
@@ -160,7 +165,8 @@
       "group": "crafting",
       "stats": ["str", "int"],
       "description": "camps and shelters at first; buildings, walls and towers later",
-      "crafting": true
+      "crafting": true,
+      "related": ["carpentry", "hauling"]
     },
     {
       "id": "cooking",
@@ -169,7 +175,8 @@
       "group": "crafting",
       "stats": ["wis", "int"],
       "description": "food and drink with effects",
-      "crafting": true
+      "crafting": true,
+      "related": ["foraging", "botany"]
     },
     {
       "id": "field_sense",
@@ -178,7 +185,8 @@
       "group": "coherence",
       "stats": ["wis"],
       "description": "Reading coherence density and change; needs early Attunement",
-      "attunement": "early"
+      "attunement": "early",
+      "related": ["navigation", "precursor_studies"]
     },
     {
       "id": "firearms",
@@ -186,7 +194,8 @@
       "era": "survival",
       "group": "combat",
       "stats": ["dex"],
-      "description": "Earth guns; ammunition is finite; raises Friction when fired"
+      "description": "Earth guns; ammunition is finite; raises Friction when fired",
+      "related": ["repair", "tactics"]
     },
     {
       "id": "foraging",
@@ -194,7 +203,8 @@
       "era": "survival",
       "group": "wilderness",
       "stats": ["wis"],
-      "description": "Edible and useful plants"
+      "description": "Edible and useful plants",
+      "related": ["botany", "perception"]
     },
     {
       "id": "hauling",
@@ -202,7 +212,8 @@
       "era": "survival",
       "group": "body",
       "stats": ["str", "con"],
-      "description": "Carrying capacity, moving heavy loads"
+      "description": "Carrying capacity, moving heavy loads",
+      "related": ["athletics", "conditioning"]
     },
     {
       "id": "lockpicking",
@@ -210,7 +221,8 @@
       "era": "survival",
       "group": "subterfuge",
       "stats": ["dex"],
-      "description": "Locks and closed containers"
+      "description": "Locks and closed containers",
+      "related": ["repair", "electronics"]
     },
     {
       "id": "medicine",
@@ -218,7 +230,8 @@
       "era": "survival",
       "group": "medical",
       "stats": ["wis", "int"],
-      "description": "Diagnosis and treatment"
+      "description": "Diagnosis and treatment",
+      "related": ["surgery", "pharmacology", "botany"]
     },
     {
       "id": "melee",
@@ -226,7 +239,8 @@
       "era": "survival",
       "group": "combat",
       "stats": ["str", "dex"],
-      "description": "Knives, machetes, batons, spears"
+      "description": "Knives, machetes, batons, spears",
+      "related": ["unarmed", "tactics"]
     },
     {
       "id": "navigation",
@@ -234,7 +248,8 @@
       "era": "survival",
       "group": "wilderness",
       "stats": ["wis", "int"],
-      "description": "Keeping your bearings in the wild and in dense coherence"
+      "description": "Keeping your bearings in the wild and in dense coherence",
+      "related": ["tracking", "field_sense"]
     },
     {
       "id": "perception",
@@ -242,7 +257,8 @@
       "era": "survival",
       "group": "wilderness",
       "stats": ["wis"],
-      "description": "Noticing hidden exits, ambushes, caches"
+      "description": "Noticing hidden exits, ambushes, caches",
+      "related": ["tracking", "stealth"]
     },
     {
       "id": "persuasion",
@@ -250,7 +266,8 @@
       "era": "survival",
       "group": "social",
       "stats": ["cha"],
-      "description": "Convincing people: favours, information, a change of mind"
+      "description": "Convincing people: favours, information, a change of mind",
+      "related": ["bargaining", "streetwise"]
     },
     {
       "id": "repair",
@@ -258,7 +275,8 @@
       "era": "survival",
       "group": "technical",
       "stats": ["int", "dex"],
-      "description": "Keeping Earth gear working; restores condition"
+      "description": "Keeping Earth gear working; restores condition",
+      "related": ["mechanics", "electronics", "toolmaking"]
     },
     {
       "id": "research",
@@ -266,7 +284,8 @@
       "era": "survival",
       "group": "knowledge",
       "stats": ["int"],
-      "description": "Identifying unknown things; uploads to kb"
+      "description": "Identifying unknown things; uploads to kb",
+      "related": ["investigation", "xenobiology", "precursor_studies"]
     },
     {
       "id": "scavenging",
@@ -274,7 +293,8 @@
       "era": "survival",
       "group": "wilderness",
       "stats": ["wis", "int"],
-      "description": "Finding useful salvage"
+      "description": "Finding useful salvage",
+      "related": ["repair", "perception", "appraisal"]
     },
     {
       "id": "stealth",
@@ -282,7 +302,8 @@
       "era": "survival",
       "group": "subterfuge",
       "stats": ["dex"],
-      "description": "Moving unseen and unheard"
+      "description": "Moving unseen and unheard",
+      "related": ["perception", "athletics"]
     },
     {
       "id": "tactics",
@@ -290,7 +311,8 @@
       "era": "survival",
       "group": "combat",
       "stats": ["int", "wis"],
-      "description": "Initiative, fighting in groups"
+      "description": "Initiative, fighting in groups",
+      "related": ["leadership", "melee", "firearms"]
     },
     {
       "id": "tailoring",
@@ -299,7 +321,8 @@
       "group": "crafting",
       "stats": ["dex"],
       "description": "clothing, packs, hides",
-      "crafting": true
+      "crafting": true,
+      "related": ["butchery", "carpentry"]
     },
     {
       "id": "toolmaking",
@@ -308,7 +331,8 @@
       "group": "crafting",
       "stats": ["dex", "int"],
       "description": "simple tools and weapons from stone, bone, wood and scrap",
-      "crafting": true
+      "crafting": true,
+      "related": ["fabrication", "carpentry"]
     },
     {
       "id": "tracking",
@@ -316,7 +340,8 @@
       "era": "survival",
       "group": "wilderness",
       "stats": ["wis"],
-      "description": "Following creatures and people"
+      "description": "Following creatures and people",
+      "related": ["perception", "xenobiology"]
     },
     {
       "id": "unarmed",
@@ -324,7 +349,8 @@
       "era": "survival",
       "group": "combat",
       "stats": ["str", "dex"],
-      "description": "Fighting without a weapon"
+      "description": "Fighting without a weapon",
+      "related": ["melee", "athletics"]
     },
     {
       "id": "xenobiology",
@@ -332,7 +358,8 @@
       "era": "survival",
       "group": "knowledge",
       "stats": ["int", "wis"],
-      "description": "Alien creatures: weak points, behaviour, uses"
+      "description": "Alien creatures: weak points, behaviour, uses",
+      "related": ["butchery", "medicine", "research"]
     },
     {
       "id": "animal_handling",
@@ -340,7 +367,8 @@
       "era": "building",
       "group": "land",
       "stats": ["wis", "cha"],
-      "description": "Taming, herding and riding"
+      "description": "Taming, herding and riding",
+      "related": ["xenobiology", "tracking"]
     },
     {
       "id": "appraisal",
@@ -348,7 +376,8 @@
       "era": "building",
       "group": "knowledge",
       "stats": ["int", "wis"],
-      "description": "What something is worth"
+      "description": "What something is worth",
+      "related": ["bargaining", "scavenging", "research"]
     },
     {
       "id": "bargaining",
@@ -356,7 +385,8 @@
       "era": "building",
       "group": "social",
       "stats": ["cha", "int"],
-      "description": "Prices when buying and selling"
+      "description": "Prices when buying and selling",
+      "related": ["persuasion", "appraisal"]
     },
     {
       "id": "carpentry",
@@ -365,7 +395,8 @@
       "group": "crafting",
       "stats": ["dex", "str"],
       "description": "alien timber: furniture, frames, bows",
-      "crafting": true
+      "crafting": true,
+      "related": ["construction", "toolmaking"]
     },
     {
       "id": "cultivation",
@@ -373,7 +404,8 @@
       "era": "building",
       "group": "land",
       "stats": ["wis", "con"],
-      "description": "Growing food on alien soil"
+      "description": "Growing food on alien soil",
+      "related": ["botany", "animal_handling"]
     },
     {
       "id": "electronics",
@@ -382,7 +414,8 @@
       "group": "technical",
       "stats": ["int", "dex"],
       "description": "devices, circuits",
-      "crafting": true
+      "crafting": true,
+      "related": ["signals", "systems", "repair"]
     },
     {
       "id": "explosives",
@@ -391,7 +424,8 @@
       "group": "technical",
       "stats": ["int", "dex"],
       "description": "No untrained use",
-      "untrained": false
+      "untrained": false,
+      "related": ["chemistry", "mining"]
     },
     {
       "id": "fabrication",
@@ -400,7 +434,8 @@
       "group": "crafting",
       "stats": ["int", "str"],
       "description": "metal goods, tools, weapons, parts",
-      "crafting": true
+      "crafting": true,
+      "related": ["smelting", "toolmaking", "machining"]
     },
     {
       "id": "mechanics",
@@ -409,7 +444,8 @@
       "group": "technical",
       "stats": ["int", "str"],
       "description": "engines, machines",
-      "crafting": true
+      "crafting": true,
+      "related": ["repair", "machining", "heavy_equipment"]
     },
     {
       "id": "mining",
@@ -417,7 +453,8 @@
       "era": "building",
       "group": "land",
       "stats": ["str", "con"],
-      "description": "Prospecting and extracting ore and stone"
+      "description": "Prospecting and extracting ore and stone",
+      "related": ["hauling", "explosives"]
     },
     {
       "id": "pharmacology",
@@ -426,7 +463,8 @@
       "group": "medical",
       "stats": ["int"],
       "description": "medicines and compounds from local plants",
-      "crafting": true
+      "crafting": true,
+      "related": ["botany", "chemistry", "medicine"]
     },
     {
       "id": "precursor_studies",
@@ -434,7 +472,8 @@
       "era": "building",
       "group": "knowledge",
       "stats": ["int", "wis"],
-      "description": "Reading ruins and glyphs; the scholar's way into the Precursors, no Attunement needed"
+      "description": "Reading ruins and glyphs; the scholar's way into the Precursors, no Attunement needed",
+      "related": ["research", "investigation"]
     },
     {
       "id": "signals",
@@ -442,7 +481,8 @@
       "era": "building",
       "group": "technical",
       "stats": ["int"],
-      "description": "Relay towers, the PERI uplink, comm gear"
+      "description": "Relay towers, the PERI uplink, comm gear",
+      "related": ["electronics", "systems"]
     },
     {
       "id": "smelting",
@@ -451,7 +491,8 @@
       "group": "crafting",
       "stats": ["con", "int"],
       "description": "ore into metal",
-      "crafting": true
+      "crafting": true,
+      "related": ["mining", "fabrication"]
     },
     {
       "id": "streetwise",
@@ -459,7 +500,8 @@
       "era": "building",
       "group": "subterfuge",
       "stats": ["cha", "wis"],
-      "description": "The informal colony: who sells what, who to avoid"
+      "description": "The informal colony: who sells what, who to avoid",
+      "related": ["persuasion", "stealth"]
     },
     {
       "id": "surgery",
@@ -468,7 +510,8 @@
       "group": "medical",
       "stats": ["dex", "int"],
       "description": "Serious wounds; no untrained use",
-      "untrained": false
+      "untrained": false,
+      "related": ["medicine", "xenobiology"]
     },
     {
       "id": "administration",
@@ -476,7 +519,8 @@
       "era": "industry",
       "group": "social",
       "stats": ["int", "cha"],
-      "description": "Running an organisation; records and permits"
+      "description": "Running an organisation; records and permits",
+      "related": ["law", "logistics", "leadership"]
     },
     {
       "id": "chemistry",
@@ -485,7 +529,8 @@
       "group": "crafting",
       "stats": ["int"],
       "description": "fuels, plastics, refined compounds",
-      "crafting": true
+      "crafting": true,
+      "related": ["pharmacology", "smelting"]
     },
     {
       "id": "heavy_equipment",
@@ -493,7 +538,8 @@
       "era": "industry",
       "group": "technical",
       "stats": ["dex", "con"],
-      "description": "Operating industrial machines"
+      "description": "Operating industrial machines",
+      "related": ["mechanics", "piloting"]
     },
     {
       "id": "investigation",
@@ -501,7 +547,8 @@
       "era": "industry",
       "group": "knowledge",
       "stats": ["int", "wis"],
-      "description": "Finding what is hidden in records, places and people"
+      "description": "Finding what is hidden in records, places and people",
+      "related": ["perception", "research", "streetwise"]
     },
     {
       "id": "law",
@@ -509,7 +556,8 @@
       "era": "industry",
       "group": "social",
       "stats": ["int"],
-      "description": "Contracts, claims, governance"
+      "description": "Contracts, claims, governance",
+      "related": ["administration", "persuasion"]
     },
     {
       "id": "leadership",
@@ -517,7 +565,8 @@
       "era": "industry",
       "group": "social",
       "stats": ["cha", "wis"],
-      "description": "Leading groups and factions"
+      "description": "Leading groups and factions",
+      "related": ["persuasion", "tactics"]
     },
     {
       "id": "logistics",
@@ -525,7 +574,8 @@
       "era": "industry",
       "group": "social",
       "stats": ["int"],
-      "description": "Supply chains, caravans, trade networks"
+      "description": "Supply chains, caravans, trade networks",
+      "related": ["administration", "hauling", "bargaining"]
     },
     {
       "id": "machining",
@@ -534,7 +584,8 @@
       "group": "crafting",
       "stats": ["int", "dex"],
       "description": "precision parts",
-      "crafting": true
+      "crafting": true,
+      "related": ["fabrication", "mechanics"]
     },
     {
       "id": "piloting",
@@ -542,7 +593,8 @@
       "era": "industry",
       "group": "technical",
       "stats": ["dex", "int"],
-      "description": "Vehicles, and one day the shuttle"
+      "description": "Vehicles, and one day the shuttle",
+      "related": ["navigation", "mechanics"]
     },
     {
       "id": "power_engineering",
@@ -550,7 +602,8 @@
       "era": "industry",
       "group": "technical",
       "stats": ["int"],
-      "description": "Generators and grids (memory/design_power.md)"
+      "description": "Generators and grids (memory/design_power.md)",
+      "related": ["electronics", "mechanics"]
     },
     {
       "id": "psionics",
@@ -560,7 +613,8 @@
       "stats": ["wis", "cha"],
       "description": "Precursor abilities; needs high Attunement",
       "untrained": false,
-      "attunement": "high"
+      "attunement": "high",
+      "related": ["field_sense", "relic_use"]
     },
     {
       "id": "relic_use",
@@ -569,7 +623,8 @@
       "group": "coherence",
       "stats": ["wis", "int"],
       "description": "Precursor relics; needs developed Attunement",
-      "attunement": "developed"
+      "attunement": "developed",
+      "related": ["field_sense", "precursor_studies"]
     },
     {
       "id": "resonance_crafting",
@@ -578,7 +633,8 @@
       "group": "crafting",
       "stats": ["wis", "int"],
       "description": "working field-active materials; the planet's answer to enchanting",
-      "crafting": true
+      "crafting": true,
+      "related": ["field_sense", "fabrication", "relic_use"]
     },
     {
       "id": "robotics",
@@ -587,7 +643,8 @@
       "group": "technical",
       "stats": ["int", "dex"],
       "description": "drones and automation",
-      "crafting": true
+      "crafting": true,
+      "related": ["electronics", "mechanics", "systems"]
     },
     {
       "id": "systems",
@@ -595,7 +652,8 @@
       "era": "industry",
       "group": "technical",
       "stats": ["int"],
-      "description": "Software, networks, PERI terminals; hacking"
+      "description": "Software, networks, PERI terminals; hacking",
+      "related": ["electronics", "signals"]
     }
   ]
 }
