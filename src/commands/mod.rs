@@ -90,6 +90,7 @@ pub enum Command {
     Reboot,                     // graceful game restart [Admin|Dev]
     RebootRefresh,              // game restart + player reset [Admin]
     Teleport(PlayerLocation),   // teleport to room/area  [Admin]
+    GotoPlayer(String),         // teleport <player>  [Admin]
 }
 
 // --- ParseError ---
@@ -379,7 +380,7 @@ mod tests {
     #[test]
     fn parse_teleport_no_args()  { assert!(matches!(parse("teleport"),     Err(ParseError::MissingTarget(_)))); }
     #[test]
-    fn parse_teleport_bad_id()   { assert!(matches!(parse("teleport abc"), Err(ParseError::MissingTarget(_)))); }
+    fn parse_teleport_bad_id()   { assert!(matches!(parse("teleport 12x"), Err(ParseError::MissingTarget(_)))); }
     #[test]
     fn parse_teleport_two_args() { assert!(matches!(parse("teleport 0 1"), Err(ParseError::MissingTarget(_)))); }
 
@@ -484,6 +485,12 @@ mod tests {
         assert!(matches!(parse("teach accept"), Ok(Command::Teach(a)) if a == "accept"));
         assert!(matches!(parse("teach bob"), Err(ParseError::MissingTarget(m)) if m.starts_with("Usage: teach")));
         assert!(matches!(parse("group invite"), Err(ParseError::MissingTarget(m)) if m.starts_with("Usage: group")));
+    }
+
+    #[test] fn parse_goto_player() {
+        assert!(matches!(parse("goto Ashvarga"), Ok(Command::GotoPlayer(n)) if n == "ashvarga"));
+        assert!(matches!(parse("goto 28"), Ok(Command::Teleport(_))));
+        assert!(matches!(parse("goto ash-varga"), Err(ParseError::MissingTarget(m)) if m.starts_with("Usage: teleport")));
     }
 
     #[test] fn parse_set() {

@@ -62,6 +62,14 @@ pub(super) async fn on_command(
                 format!("{output}\n{{c}}>{{/}} ")
             }
         }
+        Ok(Command::GotoPlayer(name)) => {
+            if !has_perm(&permissions, Permission::Admin) {
+                "Permission denied.\n\n{c}>{/} ".to_string()
+            } else {
+                let output = rustmud::game::goto_player(&name, client_id, state);
+                format!("{output}\n{{c}}>{{/}} ")
+            }
+        }
         Ok(Command::Set(args)) => {
             let output = rustmud::game::set::cmd_set(&args, &permissions, client_id, state);
             format!("{output}\n{{c}}>{{/}} ")

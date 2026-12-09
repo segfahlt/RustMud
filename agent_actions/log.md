@@ -248,3 +248,11 @@ Categories: `Code` `Architecture` `Refactor` `Fix` `Config` `Docs` `Design` `Pla
 ## 2026-12-09T20:56:58Z | Fix
 **Files:** `src/game/set.rs`
 **Description:** Fixes from the code review of `set`. Stats match only by exact short or full name, so a skill prefix such as "const" (Construction) no longer sets CON. Stat changes are refused for characters still waiting on point-buy, whose sheet would replace them. Gauges are stored to one decimal, as shown. Cap warnings: skills at or over the cap (practice is already blocked at it), the stat total at or over its cap, and only after a change of that kind. Not changed: like the other admin commands, `set` is handled in the connection layer, where the session's permissions are, so it is tested through `cmd_set` rather than `execute()`.
+
+## 2026-12-09T21:01:44Z | Code
+**Files:** `src/game/movement.rs`, `src/game/mod.rs`, `src/game/comms.rs`, `src/bin/rustmud/playing.rs`, `src/commands/mod.rs`, `src/commands/registry.rs`
+**Description:** At the user's request, `goto` (and `teleport`) take a player's name as well as a room number or area coordinates: `goto ashvarga` moves an admin to where that online player is. Admin only, like the rest of teleport.
+
+## 2026-12-09T21:03:48Z | Fix
+**Files:** `src/game/movement.rs`, `src/game/comms.rs`
+**Description:** Fixes from the code review of `goto <player>`: going to a player already in the same place says so instead of redrawing the room and forgetting `last_area`; `goto <own name>` says "That's you."; the not-online reply capitalises the name; the test moved to movement.rs beside the function. Not changed: the Admin check lives in the connection layer with the other admin commands, so it has no unit test; verified live instead (a non-admin is refused).

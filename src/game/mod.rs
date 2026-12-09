@@ -40,7 +40,7 @@ mod test_support;
 
 pub use admin::{builder_report, event_log};
 pub use look::{area_info, describe_location};
-pub use movement::teleport;
+pub use movement::{goto_player, teleport};
 use comms::*;
 use containers::*;
 use equipment::*;
@@ -651,7 +651,8 @@ fn run(cmd: Command, client_id: u32, state: &mut GameState) -> (String, bool) {
         Command::Quit            => ("Farewell.\n".to_string(), false),
         // Admin commands are intercepted in the connection layer before reaching here.
         Command::Shutdown | Command::Reboot | Command::RebootRefresh | Command::Teleport(_)
-        | Command::OFind(_) | Command::MobGen(_) | Command::AreaInfo | Command::EventLog(_) | Command::Set(_) =>
+        | Command::OFind(_) | Command::MobGen(_) | Command::AreaInfo | Command::EventLog(_) | Command::Set(_)
+        | Command::GotoPlayer(_) =>
             ("(admin command reached execute — this is a bug)\n".to_string(), true),
     }
 }

@@ -149,6 +149,21 @@ pub(super) fn enter_fixture(dir: Direction, client_id: u32, state: &mut GameStat
     }
 }
 
+/// `teleport <player>`: to where an online player is.
+pub fn goto_player(name: &str, client_id: u32, state: &mut GameState) -> String {
+    let Some(target) = state.find_player_by_name(name) else {
+        return format!("'{}' is not online.\n", escape_player_text(&capitalize(name)));
+    };
+    if target == client_id {
+        return "That's you.\n".to_string();
+    }
+    let loc = state.players[&target].core.location;
+    if state.players.get(&client_id).is_some_and(|p| p.core.location == loc) {
+        return format!("You are already where {} is.\n", state.players[&target].core.name);
+    }
+    teleport(loc, client_id, state)
+}
+
 pub fn teleport(loc: PlayerLocation, client_id: u32, state: &mut GameState) -> String {
     let exists = match loc {
         PlayerLocation::Room { room_id } =>
@@ -180,6 +195,19 @@ mod tests {
     
     
     
+
+    #[test]
+    fn goto_a_player() {
+        let mut state = make_state();
+        state.add_player(2, "ash", "Ash", PlayerLocation::room(ROOM_ID));
+        let out = goto_player("ash", CLIENT, &mut state);
+        assert_eq!(state.players[&CLIENT].core.location, PlayerLocation::room(ROOM_ID), "{out}");
+        assert_eq!(goto_player("nobody", CLIENT, &mut state), "'Nobody' is not online.\n");
+        assert_eq!(goto_player("tester", CLIENT, &mut state), "That's you.\n");
+        state.players.get_mut(&CLIENT).unwrap().last_area = Some(start_loc());
+        assert_eq!(goto_player("ash", CLIENT, &mut state), "You are already where Ash is.\n");
+        assert!(state.players[&CLIENT].last_area.is_some(), "nothing moved, nothing forgotten");
+    }
 
     #[test]
     fn go_north_moves_player() {

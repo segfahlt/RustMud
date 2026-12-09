@@ -852,11 +852,11 @@ impl Registry {
             CommandDef {
                 name: "teleport", priority: 20, aliases: &["goto"], full_word_only: false,
                 category: Category::Admin,
-                usage: "teleport <room_id>  |  teleport <q> <r> <area_id>",
-                description: "Teleport to a room or outdoor area. [Admin]",
-                details: "Moves you straight to a room by its number, or to an outdoor area by its\n\
-                        zone coordinates and area number.\n\
-                        Examples: teleport 28, goto 0 0 3",
+                usage: "teleport <room_id> | <q> <r> <area_id> | <player>",
+                description: "Teleport to a room, an outdoor area or a player. [Admin]",
+                details: "Moves you straight to a room by its number, to an outdoor area by its\n\
+                        zone coordinates and area number, or to where an online player is.\n\
+                        Examples: teleport 28, goto 0 0 3, goto ashvarga",
                 parse: parse_teleport,
             },
             CommandDef {
@@ -1227,8 +1227,9 @@ fn parse_set(rest: &str) -> Result<Command, ParseError> {
 
 fn parse_teleport(rest: &str) -> Result<Command, ParseError> {
     let parts: Vec<&str> = rest.split_whitespace().collect();
-    let usage = "Usage: teleport <room_id>  or  teleport <q> <r> <area_id>";
+    let usage = "Usage: teleport <room_id>  or  teleport <q> <r> <area_id>  or  teleport <player>";
     match parts.as_slice() {
+        [name] if name.chars().all(|c| c.is_ascii_alphabetic()) => Ok(Command::GotoPlayer(name.to_lowercase())),
         [id] => {
             let room_id = id.parse::<u32>()
                 .map_err(|_| ParseError::MissingTarget(usage.to_string()))?;
