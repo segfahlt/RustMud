@@ -137,7 +137,7 @@ fn show(state: &GameState, client_id: u32, character_id: &str) -> String {
         For a longer list, type {{G}}describe edit{{/}} and enter the facts line by line.\n\
         Or type {{G}}describe redo{{/}} for a fresh one written from your appearance.\n\
         A good description shows what a photograph would: build, face, hair, eyes, marks and \
-        scars. It doesn't tell a life story, and it doesn't tell anyone how to feel. You don't need to \
+        scars. It leaves out habits and manner, tells no life story, and doesn't tell anyone how to feel. You don't need to \
         write it yourself: your facts are turned into a description that follows those rules, \
         and you see it before it is used.\n");
     if let Some(text) = state.proposals.get(character_id).and_then(|p| p.text.as_deref()) {

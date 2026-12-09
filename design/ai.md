@@ -147,16 +147,18 @@ player's reaction.
 Descriptions hold only what a photograph of the person would show: a plain
 portrait, the person alone against a blank background (that is how the
 prompt puts it to the model). Height, build, face, skin, hair, eyes, hands,
-marks, scars, apparent age. No behaviour or manner ("speaks little",
-"moves with economy") unless the player's facts name a habit, and then only
-as a tendency. No history or experience, stated or implied ("someone used to
-working alone", "years of service"): the body, not the life behind it.
+marks, scars, apparent age. No behaviour, manner or habits ("speaks little",
+"moves with economy", "always chewing something"), even when the player's
+facts name one (decided 2026-12-09); a mark a habit leaves on the body stays
+(bitten nails, nicotine-stained fingers). Facts with nothing visible get the
+"nothing to describe" answer even when an appearance is on record. No
+history or experience, stated or implied ("someone used to working alone",
+"years of service"): the body, not the life behind it.
 
 One room rule also applies: nothing that changes. A description is shown
 whenever someone looks, whether the character is standing, sitting, asleep or
 fighting, so it never describes a posture, position or current action ("he
-stands by the door"), never mentions surroundings, and writes habits as
-tendencies ("is rarely without something to chew"). Clothing, gear and
+stands by the door") and never mentions surroundings. Clothing, gear and
 carried things are left out unless the player's facts ask for them, since
 they change too (`examine` lists what a player wears and holds separately).
 

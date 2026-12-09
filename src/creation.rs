@@ -283,7 +283,8 @@ pub enum Outcome {
 const FACTS_PROMPT: &str = "{C}=== {W}What do others notice about you?{C} ==={/}\n\
 List a few things someone would see: build, face, hair, eyes, marks, scars. Your\n\
 description is written from these and your appearance, and you can change it\n\
-later with 'describe'.\n\
+later with 'describe'. Habits and manner are left out: a photograph can't\n\
+show them.\n\
 Example: tall, shaved head, scar through left eyebrow, crooked nose\n\n\
 Type your facts, {G}skip{/} to let your appearance speak for itself, or {G}back{/}: ";
 
