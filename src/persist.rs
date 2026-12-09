@@ -122,6 +122,9 @@ pub struct CharacterSave {
     pub skills: Option<crate::skills::CharacterSkills>,
     #[serde(default, skip_serializing_if = "crate::skills::StudyBank::is_empty")]
     pub study:  crate::skills::StudyBank,
+    /// What teachers have added to each skill today.
+    #[serde(default, skip_serializing_if = "crate::game::teaching::Taught::is_empty")]
+    pub taught: crate::game::teaching::Taught,
 }
 
 // --- World save (data/save/state.json) ---
@@ -711,6 +714,7 @@ mod tests {
             stats:      Some(crate::stats::CharacterStats::default()),
             skills:     Some(crate::skills::CharacterSkills::default()),
             study:      crate::skills::StudyBank { insight: 12, minutes: 3 },
+            taught:     serde_json::from_str(r#"{"navigation": [20431, 4]}"#).unwrap(),
         }
     }
 

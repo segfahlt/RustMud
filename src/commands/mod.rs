@@ -65,6 +65,8 @@ pub enum Command {
     Skills(Option<String>),     // skills [all|<group>|<era>]
     Skill { name: String, trend: crate::stats::Trend },  // skill <name> raise|lower|lock
     Study(String),              // study [<archive|chip> <skill> [insight]]
+    Group(String),              // group [invite <player>|accept|leave]
+    Teach(String),              // teach [<player> <skill>|accept|stop]
     Pref { name: Option<String>, value: Option<String> },  // pref [<name> [<value>]]
     Describe(DescribeArg),                                   // describe [<facts>|retry|accept|cancel]
     Say(String),                 // say <message>            — current location only
@@ -472,6 +474,15 @@ mod tests {
     #[test] fn parse_study_rejects_symbols() {
         assert!(matches!(parse("study archive botany -5"), Err(ParseError::MissingTarget(m)) if m.starts_with("Usage")));
         assert!(matches!(parse("study archive bows & thrown"), Ok(Command::Study(a)) if a == "archive bows & thrown"));
+    }
+
+    #[test] fn parse_group_and_teach() {
+        assert!(matches!(parse("group"), Ok(Command::Group(a)) if a.is_empty()));
+        assert!(matches!(parse("group invite Bob"), Ok(Command::Group(a)) if a == "invite bob"));
+        assert!(matches!(parse("teach Bob Navigation"), Ok(Command::Teach(a)) if a == "bob navigation"));
+        assert!(matches!(parse("teach accept"), Ok(Command::Teach(a)) if a == "accept"));
+        assert!(matches!(parse("teach bob"), Err(ParseError::MissingTarget(m)) if m.starts_with("Usage: teach")));
+        assert!(matches!(parse("group invite"), Err(ParseError::MissingTarget(m)) if m.starts_with("Usage: group")));
     }
 
     // --- time / areainfo ---

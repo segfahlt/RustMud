@@ -30,7 +30,9 @@ mod movement;
 mod ohelp;
 mod skills;
 mod stats;
+mod group;
 mod study;
+pub mod teaching;
 pub mod training;
 #[cfg(test)]
 mod test_support;
@@ -94,6 +96,8 @@ pub struct GameState {
     /// Lines for a player that belong after their command's output, such as
     /// a skill gain from walking into a place; `execute` adds them.
     pub notes: HashMap<u32, Vec<String>>,
+    pub groups: group::Groups,
+    pub lessons: teaching::Lessons,
     pub events: crate::events::Events,
     /// Where each NPC is, sorted by id.
     pub npcs: Vec<crate::npcs::NpcInstance>,
@@ -127,6 +131,8 @@ impl GameState {
             held: HashMap::new(),
             recent: HashMap::new(),
             notes: HashMap::new(),
+            groups: group::Groups::default(),
+            lessons: teaching::Lessons::default(),
             events: crate::events::Events::standard(),
             npcs: Vec::new(),
         };
@@ -428,6 +434,8 @@ impl GameState {
         // The new connection is not in edit mode; what was held for the old one
         // goes to it now.
         self.editing.remove(&from);
+        self.groups.rekey(from, to);
+        self.lessons.rekey(from, to);
         for text in self.held.remove(&from).unwrap_or_default() {
             self.push_outbox(to, text);
         }
@@ -443,6 +451,7 @@ impl GameState {
     }
 
     pub fn remove_player(&mut self, client_id: u32) {
+        self.leave_group(client_id, "they are gone");
         if let Some(place) = self.players.get(&client_id).map(|p| p.core.location) {
             let ev = crate::events::Event::player(crate::events::EventKind::Logout, client_id, place);
             crate::events::happened(self, [ev]);
@@ -522,6 +531,7 @@ impl GameState {
             stats:      Some(p.stats.clone()),
             skills:     Some(p.skills.clone()),
             study:      p.study,
+            taught:     p.taught.clone(),
         })
     }
 
@@ -633,6 +643,8 @@ fn run(cmd: Command, client_id: u32, state: &mut GameState) -> (String, bool) {
         Command::Skills(filter)  => (skills::cmd_skills(filter.as_deref(), client_id, state), true),
         Command::Skill { name, trend } => (skills::cmd_skill(&name, trend, client_id, state), true),
         Command::Study(args)     => (study::cmd_study(&args, client_id, state), true),
+        Command::Group(args)     => (group::cmd_group(&args, client_id, state), true),
+        Command::Teach(args)     => (teaching::cmd_teach(&args, client_id, state), true),
         Command::Pref { name, value } =>
             (crate::prefs::cmd_pref(name.as_deref(), value.as_deref(), client_id, state), true),
         Command::Quit            => ("Farewell.\n".to_string(), false),

@@ -127,30 +127,53 @@ skills have something to work on before anyone can make anything advanced.
 
 ### 4. Teaching
 
-Players with enough skill teach other players; NPCs teach by the same rules,
-which covers quiet hours and servers with few players.
+Teaching is practice with someone beside you who knows how (decided
+2026-12-09). Nobody stands still for it: a teacher and a student group up
+and go about the work together, and the student learns faster by doing.
 
-- **Who:** a teacher can teach anyone whose value is more than 30 below their
-  own.
-- **How far:** a student can be taught up to **30 below the teacher's current
-  value**. A 60 teacher takes a student to 30; a 90 teacher to 60. A 100
-  teacher, the most anyone can be, to 70.
-- **How:** `teach <player> <skill>`; the student accepts. A **session** lasts
-  20 real minutes, with both in the same place. The student gains 0.1 every
-  two minutes, so **at most 1.0 point per session**, and never past the limit
-  above.
-- **How often:** one session per student per skill per real day.
-- **What the teacher gets:** whatever they charge (a price, a trade, a
-  favour), set by the players. Teaching does not raise the teacher's own
-  skill.
+**Between players (built first):**
 
-Practice gains in the same skill still count alongside teaching, so a student
-who also practises rises faster.
+- **Group:** teacher and student must be in the same group (`group invite`,
+  `group accept`, `group leave`).
+- **Session:** `teach <player> <skill>` offers one; the student types
+  `teach accept`. The teacher must be more than 30 above the student.
+- **The effect:** while the session lasts, each time the student uses the
+  skill for real with the teacher in the same place, the gain chance is
+  multiplied (3×, `training.teaching.multiplier`). The challenge rule and
+  the cooldown still apply, so the student must be doing real work. Any
+  skill that gains through use can be taught this way: as combat, crafting
+  and the rest arrive, their skills become teachable with no extra work.
+- **How far:** the faster gains stop at **30 below the teacher's value**
+  (a 60 teacher to 30, a 100 teacher to 70), and after **1.0 point per
+  student per skill per real day**, saved with the character. Ordinary
+  practice goes on after either.
+- **Ends** when either leaves the group or logs out, the teacher types
+  `teach stop`, or the day's 1.0 is used.
+- **What the teacher gets:** whatever they charge, set by the players.
+  Teaching does not raise the teacher's own skill.
+
+**Teachers in the world (planned, not built):** teaching should be organic,
+found throughout the world and not only at dedicated teachers.
+
+- One data block that any teacher can carry: NPC templates, creature
+  templates and objects (ruins, monuments):
+  `"teaches": {"skills": {"medicine": 60}, "needs": {"attunement": "developed"}}`.
+  The numbers are the teacher's own values, so the 30-below ceiling applies;
+  `needs` gates who can learn at all, so a coherence-native creature or a
+  Precursor ruin teaches only the highly attuned.
+- A player learns from them with `learn <skill> from <teacher>` (`learn`
+  alone lists what is offered here), spending Insight at once like study,
+  but up to the teacher's ceiling instead of 30, under the same once-a-day
+  limit. An NPC cannot walk the trail with a player, so Insight stands in
+  for the shared work.
+- Later: prices once the economy exists, travelling NPCs once NPCs move,
+  creature teachers once creatures can be approached safely, ruins once
+  they are placed.
 
 ### Ceilings
 
 - **Study:** to **30** (Competent).
-- **Teaching:** to **30 below the teacher's value**, at most 70.
+- **Teaching:** faster gains to **30 below the teacher's value**, at most 70.
 - **Practice and salvage:** all the way to 100.
 
 Field Sense, Relic Use and Psionics need Attunement (early, developed and

@@ -62,9 +62,9 @@ pub(super) fn cmd_study(args: &str, client_id: u32, state: &mut GameState) -> St
         Found::One(def) => def,
         Found::Several(defs) => {
             let names: Vec<&str> = defs.iter().map(|d| d.name.as_str()).collect();
-            return format!("'{skill}' could be {}. Type more of the name.\n", names.join(", "));
+            return format!("'{}' could be {}. Type more of the name.\n", escape_player_text(&skill), names.join(", "));
         }
-        Found::None => return format!("There is no skill called '{skill}'.\n"),
+        Found::None => return format!("There is no skill called '{}'.\n", escape_player_text(&skill)),
     };
 
     let (cost, from) = if source == "archive" {

@@ -108,7 +108,7 @@ Player-to-player interaction infrastructure.
 - [x] `yell` — reaches neighbouring outdoor areas (only the current room indoors)
 - [x] channels — `gossip`, `ooc`, `faction`
 - [ ] `emote` / `pose` — freeform action text
-- [ ] `group` — party system (no shared XP: there are no levels)
+- [x] `group` — party system (no shared XP: there are no levels); basic: invite, accept, leave, list
 - [ ] `friends` list
 - [ ] Message of the Day (MOTD) on login
 - [ ] Display name — flair shown in place of the character name (who, room lines, chat), while the plain A–Z name stays the id, the file name and what commands such as `tell` match. Must keep the lookalike-letter protection and escape colour codes (idea, 2026-12-09)

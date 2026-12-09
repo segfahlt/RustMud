@@ -88,9 +88,10 @@
         "Only real challenges count. A task more than {challenge_margin} points below your skill teaches nothing, so ground you know well stops teaching you. A skill rises at most once every {gain_cooldown} seconds.",
         "When a skill rises, one of the stats that govern it may rise by 1, a low stat much more readily than a high one.",
         "Your skills together hold at most {skill_cap} points. At the cap, a skill rises only by taking 0.1 from a skill you have set to lower ('skill <name> lower').",
-        "In the game now: walking out into the wild and between outdoor areas trains Conditioning and Navigation, most on untrodden ground, and Navigation more where the coherence field is dense. Using a medical kit or similar on a wound tests and trains Medicine. Examining a creature closely trains Xenobiology, more for creatures higher in the food chain. Study turns Insight into skill at once, up to {study_ceiling} (see 'help study'). Not in the game yet: teaching and the other skills' training."
+        "In the game now: walking out into the wild and between outdoor areas trains Conditioning and Navigation, most on untrodden ground, and Navigation more where the coherence field is dense. Using a medical kit or similar on a wound tests and trains Medicine. Examining a creature closely trains Xenobiology, more for creatures higher in the food chain. Study turns Insight into skill at once, up to {study_ceiling} (see 'help study'). Not in the game yet: the other skills' training, and teachers among the NPCs and places of the world.",
+        "Teaching: a player more than {teach_gap} points ahead in a skill can teach someone in their group ('help teach'). While they are in the same place, each real use of the skill is {teach_multiplier} times as likely to raise it, up to {teach_gap} points below the teacher and at most {teach_daily} points a day from teaching."
       ],
-      "see_also": ["skills", "skill", "stats"]
+      "see_also": ["skills", "skill", "stats", "teach", "group"]
     },
     {
       "name": "Insight",

@@ -93,7 +93,7 @@ All writes are atomic: write a temp file, fsync, rename over the target, fsync t
 |------|---------|---------|
 | `data/accounts/<username>.json` | Account: username, password_hash (argon2id), character list | on sign-up / new character / delete |
 | `data/characters/<id>.json` | Character: id, account_id, display name, home_location, permissions, faction, profession, appearance | on creation |
-| `data/state/players/<id>.json` | Player state: location, health, inventory, equipment, last_area, page prefs, locker, description, description_facts (creation facts waiting for a first description), npc_history, stats, skills, study (Insight banked and active minutes toward the next) | on quit, disconnect, autosave, shutdown |
+| `data/state/players/<id>.json` | Player state: location, health, inventory, equipment, last_area, page prefs, locker, description, description_facts (creation facts waiting for a first description), npc_history, stats, skills, study (Insight banked and active minutes toward the next), taught (points teachers added to each skill today) | on quit, disconnect, autosave, shutdown |
 | `data/state/players/<id>.json.bak` | The previous good version of the player file | whenever the player file changes |
 | `data/save/state.json` | World state: floor objects in areas and rooms, generated mob templates, area evolution, game clock | autosave, shutdown, reboot |
 | `data/save/state.json.bak` | Copy of the world save taken at startup | startup |
@@ -147,7 +147,9 @@ src/
     stats.rs          — score, stat, pointbuy; stats at login and creation
     skills.rs         — skills, skill; starting skills at login
     training.rs       — skill checks and gains, stat growth, the outdoor exercise listener
+    group.rs          — groups: invite, accept, leave; last while members are online
     study.rs          — study and Insight: active minutes earn it, study spends it
+    teaching.rs       — teaching in a group: a teacher beside a student multiplies gains
     admin.rs          — builder/admin reports: ofind, mobgen, areainfo, eventlog
   color.rs            — {tag} colour codes, escape_player_text()
   telnet.rs           — LineDecoder: strips telnet negotiation, NAWS/GMCP framing, handles backspace, caps line length

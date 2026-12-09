@@ -65,6 +65,22 @@ fn parse_stat(rest: &str) -> Result<Command, ParseError> {
     Ok(Command::Stat { ability, trend })
 }
 
+fn parse_group(rest: &str) -> Result<Command, ParseError> {
+    let rest = rest.trim().to_lowercase();
+    match rest.split_whitespace().collect::<Vec<_>>().as_slice() {
+        [] | ["accept"] | ["leave"] | ["invite", _] => Ok(Command::Group(rest)),
+        _ => Err(ParseError::MissingTarget("Usage: group, group invite <player>, group accept, group leave".to_string())),
+    }
+}
+
+fn parse_teach(rest: &str) -> Result<Command, ParseError> {
+    let rest = rest.trim().to_lowercase();
+    match rest.split_whitespace().collect::<Vec<_>>().as_slice() {
+        [] | ["accept"] | ["stop"] | [_, _, ..] => Ok(Command::Teach(rest)),
+        _ => Err(ParseError::MissingTarget("Usage: teach <player> <skill>, teach accept, teach stop".to_string())),
+    }
+}
+
 fn parse_study(rest: &str) -> Result<Command, ParseError> {
     let rest = rest.trim().to_lowercase();
     if rest.split_whitespace().last().is_some_and(|w| w.starts_with('-')) {
@@ -681,6 +697,35 @@ impl Registry {
                         Example: skill fab lock\n\
                         See also: skills.",
                 parse: parse_skill,
+            },
+            CommandDef {
+                name: "group", priority: 30, aliases: &[], full_word_only: false,
+                category: Category::Info,
+                usage: "group [invite <player>|accept|leave]",
+                description: "Form a group with other players.",
+                details: "group lists your group and who is here with you. The first member\n\
+                        leads and invites others; the invited player types group accept.\n\
+                        group leave takes you out. Groups last while their members stay\n\
+                        connected; a server restart ends them. A teacher must share a\n\
+                        group with a student.\n\
+                        Examples: group, group invite maren, group accept\n\
+                        See also: teach.",
+                parse: parse_group,
+            },
+            CommandDef {
+                name: "teach", priority: 30, aliases: &[], full_word_only: false,
+                category: Category::Info,
+                usage: "teach [<player> <skill>|accept|stop]",
+                description: "Help someone in your group learn a skill faster.",
+                details: "Offer with teach <player> <skill>; the student types teach accept.\n\
+                        You must be well ahead of them in the skill. While you are in the\n\
+                        same place, each time they use the skill for real they are far more\n\
+                        likely to improve. Teaching helps only so far below your own value,\n\
+                        and only so much each day; help training gives the numbers. It ends\n\
+                        when either of you leaves the group or types teach stop.\n\
+                        Examples: teach ash navigation, teach accept, teach stop\n\
+                        See also: group, help training.",
+                parse: parse_teach,
             },
             CommandDef {
                 name: "study", priority: 35, aliases: &[], full_word_only: false,

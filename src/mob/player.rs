@@ -236,6 +236,7 @@ pub struct Player {
     pub stats:        crate::stats::CharacterStats,
     pub skills:       crate::skills::CharacterSkills,
     pub study:        crate::skills::StudyBank,
+    pub taught:       crate::game::teaching::Taught,
     /// A `pointbuy` sheet in progress. Not saved: an unfinished sheet starts over.
     pub point_buy:    Option<crate::stats::PointBuy>,
 }
@@ -262,6 +263,7 @@ impl Player {
             stats:        crate::stats::CharacterStats::default(),
             skills:       crate::skills::CharacterSkills::default(),
             study:        crate::skills::StudyBank::default(),
+            taught:       crate::game::teaching::Taught::default(),
             point_buy:    None,
         }
     }

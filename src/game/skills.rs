@@ -10,6 +10,7 @@ impl GameState {
         let cfg = &self.skills_cfg;
         let Some(p) = self.players.get_mut(&client_id) else { return false };
         p.study = saved.map(|cs| cs.study).unwrap_or_default();
+        p.taught = saved.map(|cs| cs.taught.clone()).unwrap_or_default();
         match saved.and_then(|cs| cs.skills.clone()) {
             Some(mut skills) => {
                 for id in skills.retain_known(|id| cfg.skill(id).is_some()) {

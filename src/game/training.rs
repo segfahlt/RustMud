@@ -54,6 +54,11 @@ pub struct Attempt {
 
 /// Field skills (Field Sense, Relic Use, Psionics) need an Attunement stage
 /// before they can be used or trained at all.
+/// Whether practice can raise this skill for this player at all.
+pub fn can_learn(p: &Player, def: &SkillDef, rules: &Rules) -> bool {
+    (p.skills.value(&def.id) > Tenths(0) || def.untrained) && attuned_enough(p, def, rules.stats)
+}
+
 fn attuned_enough(p: &Player, def: &SkillDef, stats: &StatsConfig) -> bool {
     let Some(needed) = &def.attunement else { return true };
     let reached = stats.attunement_stages.iter().filter(|s| p.stats.attunement >= s.min).count();
@@ -97,6 +102,13 @@ pub fn attempt(p: &mut Player, recent: &mut Recent, skill: &str, difficulty: f64
 /// success. Returns what the player is told: nothing, or the gain.
 pub fn practise(p: &mut Player, recent: &mut Recent, skill: &str, difficulty: f64, rules: &Rules,
                 rng: &mut impl Rng, now: Instant) -> Vec<String> {
+    practise_with(p, recent, skill, difficulty, 1.0, rules, rng, now)
+}
+
+/// `practise` with the gain chance multiplied by `boost`, as a teacher does.
+#[allow(clippy::too_many_arguments)]
+pub fn practise_with(p: &mut Player, recent: &mut Recent, skill: &str, difficulty: f64, boost: f64, rules: &Rules,
+                     rng: &mut impl Rng, now: Instant) -> Vec<String> {
     let Some(def) = rules.skills.skill(skill) else { return vec![] };
     let g = &rules.skills.training.gain;
     let value = p.skills.value(skill);
@@ -112,7 +124,7 @@ pub fn practise(p: &mut Player, recent: &mut Recent, skill: &str, difficulty: f6
     }
     let cooling = recent.last_gain.get(skill)
         .is_some_and(|&t| now.duration_since(t) < Duration::from_secs(g.cooldown_secs));
-    if cooling || !rng.gen_bool(gain_chance(p, def, rules)) {
+    if cooling || !rng.gen_bool((gain_chance(p, def, rules) * boost).clamp(0.0, 1.0)) {
         return vec![];
     }
     let mut lines = Vec::new();
@@ -200,17 +212,29 @@ impl GameState {
     /// `training::attempt` for a connected player.
     pub fn attempt(&mut self, client_id: u32, skill: &str, difficulty: f64) -> Attempt {
         let rules = Rules { skills: &self.skills_cfg, stats: &self.stats_cfg };
-        let Some(p) = self.players.get_mut(&client_id) else { return Attempt { success: false, lines: vec![] } };
-        let recent = self.recent.entry(p.character_id.clone()).or_default();
-        attempt(p, recent, skill, difficulty, &rules, &mut rand::thread_rng(), Instant::now())
+        let (Some(p), Some(def)) = (self.players.get(&client_id), self.skills_cfg.skill(skill)) else {
+            return Attempt { success: false, lines: vec![] };
+        };
+        let chance = success_chance(p, def, difficulty, &rules);
+        let success = chance > 0 && rand::thread_rng().gen_range(0..100) < chance;
+        Attempt { success, lines: self.practise(client_id, skill, difficulty) }
     }
 
-    /// `training::practise` for a connected player.
+    /// `training::practise` for a connected player, faster with a teacher beside them.
     pub fn practise(&mut self, client_id: u32, skill: &str, difficulty: f64) -> Vec<String> {
+        let teacher = self.teacher_for(client_id, skill);
+        let boost = if teacher.is_some() { self.skills_cfg.training.teaching.multiplier } else { 1.0 };
         let rules = Rules { skills: &self.skills_cfg, stats: &self.stats_cfg };
         let Some(p) = self.players.get_mut(&client_id) else { return vec![] };
+        let before = p.skills.value(skill);
         let recent = self.recent.entry(p.character_id.clone()).or_default();
-        practise(p, recent, skill, difficulty, &rules, &mut rand::thread_rng(), Instant::now())
+        let mut lines = practise_with(p, recent, skill, difficulty, boost, &rules, &mut rand::thread_rng(), Instant::now());
+        if let Some(t) = teacher
+            && self.players.get(&client_id).is_some_and(|p| p.skills.value(skill) > before)
+        {
+            self.taught_gain(client_id, t, skill, &mut lines);
+        }
+        lines
     }
 }
 

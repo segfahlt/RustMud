@@ -47,7 +47,9 @@ src/
     stats.rs          score, stat, pointbuy; stats at login and creation
     skills.rs         skills, skill; starting skills at login
     training.rs       skill checks and gains, stat growth, the outdoor exercise listener
+    group.rs          groups: invite, accept, leave; last while members are online
     study.rs          study and Insight: active minutes earn it, study spends it
+    teaching.rs       teaching in a group: a teacher beside a student multiplies gains
     admin.rs          builder/admin reports: ofind, mobgen, areainfo, eventlog
     test_support.rs   fixtures shared by the game tests
   persist.rs          accounts, characters, per-player state, world save; atomic writes and backups

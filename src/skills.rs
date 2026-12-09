@@ -195,6 +195,23 @@ pub struct Training {
     pub gain:     GainRules,
     pub exertion: Exertion,
     pub study:    StudyRules,
+    pub teaching: TeachingRules,
+}
+
+/// A teacher beside a student multiplies the student's gain chance.
+#[derive(Debug, Clone, Deserialize)]
+pub struct TeachingRules {
+    pub multiplier:    f64,
+    /// Teaching helps only up to this many points below the teacher.
+    pub below_teacher: u16,
+    /// The most points teaching can add to one skill in a real day.
+    pub daily_points:  f64,
+}
+
+impl TeachingRules {
+    pub fn daily_tenths(&self) -> u16 {
+        (self.daily_points * 10.0).round() as u16
+    }
 }
 
 /// Study turns Insight, earned by playing, into skill at once. The design is
@@ -227,6 +244,7 @@ impl Default for Training {
                 minutes_per_insight: 4, insight_cap: 100, ceiling: 30, specialist_cost: 1, general_cost: 2,
                 archive_excludes: vec![],
             },
+            teaching: TeachingRules { multiplier: 3.0, below_teacher: 30, daily_points: 1.0 },
         }
     }
 }
@@ -497,6 +515,10 @@ impl Training {
         if st.minutes_per_insight == 0 || st.insight_cap == 0 || st.specialist_cost == 0 || st.general_cost == 0 {
             errors.push("training.study: minutes_per_insight, insight_cap and the costs must be above 0".to_string());
         }
+        let t = &self.teaching;
+        if t.multiplier < 1.0 || !(1..=1000).contains(&t.daily_tenths()) || t.below_teacher > 100 {
+            errors.push("training.teaching: multiplier at least 1, daily_points 0.1 to 100, below_teacher at most 100".to_string());
+        }
         if st.ceiling == 0 || st.ceiling > 100 {
             errors.push("training.study.ceiling must be from 1 to 100".to_string());
         }
@@ -614,10 +636,11 @@ mod tests {
         cfg.training.check.min = 96;
         cfg.training.exertion.stages.remove("road");
         cfg.training.exertion.creatures.insert("dragon".into(), 90.0);
+        cfg.training.teaching.daily_points = 0.04;
         cfg.skills.retain(|s| s.id != "navigation");
         cfg.skills.iter_mut().for_each(|s| s.related.retain(|r| r != "navigation"));
         let errors = cfg.training.problems();
-        for want in ["gain.chance", "gain.scale", "check: min and max", "stages has no 'road'", "unknown 'dragon'"] {
+        for want in ["gain.chance", "gain.scale", "check: min and max", "stages has no 'road'", "unknown 'dragon'", "daily_points 0.1"] {
             assert!(errors.iter().any(|e| e.contains(want)), "{want}: {errors:?}");
         }
         assert!(cfg.validate(&[], &STAGES).iter().any(|e| e.contains("'navigation' is trained by the game")));

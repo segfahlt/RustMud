@@ -23,6 +23,11 @@
       "specialist_cost": 1,
       "general_cost": 2,
       "archive_excludes": ["body", "coherence"]
+    },
+    "teaching": {
+      "multiplier": 3,
+      "below_teacher": 30,
+      "daily_points": 1.0
     }
   },
   "ranks": [
