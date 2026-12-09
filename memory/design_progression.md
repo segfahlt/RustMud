@@ -16,7 +16,7 @@ Use-driven: skills improve by using them. No global character level. Examples:
 - Technical: hacking, engineering, repair
 - Social: persuasion, intimidation, trading
 
-XP still exists but feeds a skill point pool for deliberate allocation, not automatic level thresholds.
+No experience points and no skill point pool: skills rise only by practice, study, salvage and teaching (decided 2026-12-08; see `design/skills.md`).
 
 ### 2. Coherence Attunement (lore-native secondary axis)
 The alien dimension. Spending time in high-coherence zones, handling relics, surviving coherence events, exploring Precursor ruins gradually attunes a character. Not just buffs — a transformation axis:
@@ -40,7 +40,7 @@ Different *kinds* of power, not more of the same power. Killing faction members 
 First to reach a new area, find a hidden cache, document an alien organism — permanent unlocks or server-wide knowledge entries (feeds into the `kb` system). Rewards exploration over grinding.
 
 ### 5. Story / Quest Milestones
-Key quest completions unlock capabilities. Restoring the colony's med bay might unlock the medicine skill tree. Finding Precursor ruins might gate deeper coherence attunement. Progress earned through the world, not accumulated numerically.
+Key quest completions open opportunities: a restored med bay gives better equipment to practise Medicine with, and Precursor ruins are where Attunement grows fastest. They never lock or unlock skills: there are no world locks (decided 2026-12-08; see `design/skills.md`). Progress earned through the world, not accumulated numerically.
 
 ### 6. Remort (endgame)
 Already in the permissions system. Classic MUD reset-with-bonuses mechanic. Once a character has fully developed across axes, remort resets some things while preserving permanent bonuses. Details TBD.

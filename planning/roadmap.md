@@ -32,12 +32,12 @@ Making the world feel real and characters worth playing.
 - [x] Equipment: wear slots, `wield`/`equip` (alias `wear`)/`remove`/`equipment` commands; twelve slots incl. neck, back, waist, two rings and legs; worn containers; starter gear in `data/objects/` (2026-12-08)
 - [x] Character creation: appearance sheet, profession, five personal Earth items, personal locker in Cargo Bay 3 with the profession kit
 - [x] Game clock (`time`) and traffic-driven area evolution (`areainfo`)
-- [ ] Profession starting skills (needs the skill system)
-- [ ] Character stats: strength, dexterity, constitution, etc.
-- [ ] Character advancement: experience points, levels
+- [ ] Character stats: six stats by point-buy plus profession bonus, HP and stamina, the Eye stats (Attunement, Exposure, Friction, Composure, Scrutiny) (`design/player-stats.md`, draft)
+- [ ] Skills: 58 skills open to all (no world locks), learned by practice, salvage, study (to 30) and teaching (to 30 below the teacher, 1 point per daily session); 700-point cap with raise/lower/lock; profession starting skills; `skills` and `skill` commands (`design/skills.md`, draft)
+- No character levels or experience ladder: skills and crafting are the progression (decided 2026-12-08)
 - [ ] `sethome` command (home_location field already wired in CharacterFile)
 - [ ] `who` command: list online players
-- [ ] `score` / `stats` command: display character info
+- [ ] `score` command: display character info (`stat <name> raise|lower|lock` sets a stat's direction)
 - [ ] Room descriptions: time-of-day variations, weather
 - [ ] Zone flags: indoor/outdoor, safe, no-magic, etc.
 - [ ] Speed walking: a string of moves in one command, e.g. `nneeseene`. Two options: guess when input looks like a path, or require a command such as `speed nneeseene`.
@@ -77,7 +77,7 @@ The danger that makes the world worth navigating.
 - [ ] Mob spawning: respawn timers, max count per room
 - [ ] Basic combat loop: initiative, attack/defend rolls, damage
 - [ ] `kill` / `flee` commands
-- [ ] Death handling: corpse left in room, player sent to home room
+- [ ] Death handling: corpse left where the player fell; they wake in a clone at their cloning station with temporary stat loss and lower Composure; deeply attuned players can bring the dead back on the spot (`design/death.md`, draft)
 - [ ] Mob loot tables
 - [ ] Mob behavior flags: aggressive, assist, wanders
 - [ ] Simple mob AI: wander, patrol, guard
