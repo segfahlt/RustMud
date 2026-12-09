@@ -352,8 +352,19 @@ impl GameState {
         }
     }
 
-    /// The people and creatures in a place, as room lines: NPCs first.
-    fn mob_lines_at(&self, loc: PlayerLocation) -> Vec<String> {
+    /// The names of the players in a place other than `viewer`, sorted.
+    pub(crate) fn players_at(&self, loc: PlayerLocation, viewer: u32) -> Vec<String> {
+        let mut names: Vec<String> = self.players.iter()
+            .filter(|(id, p)| **id != viewer && p.core.location == loc)
+            .map(|(_, p)| p.core.name.clone())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// The people and creatures in a place as `viewer` sees them, as room
+    /// lines: NPCs, then other players, then creatures.
+    fn mob_lines_at(&self, loc: PlayerLocation, viewer: u32) -> Vec<String> {
         let mut creatures: Vec<String> = self.monsters.values()
             .filter(|m| !m.dead && m.core.location == loc)
             .filter_map(|m| self.world.mob_registry.get(&m.template_id))
@@ -361,6 +372,7 @@ impl GameState {
             .collect();
         creatures.sort();
         let mut lines = crate::npcs::room_lines(self, loc);
+        lines.extend(self.players_at(loc, viewer).into_iter().map(|n| format!("{n} is here.")));
         lines.extend(creatures);
         lines
     }

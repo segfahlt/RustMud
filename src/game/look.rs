@@ -11,7 +11,7 @@ pub fn describe_location(client_id: u32, state: &GameState) -> String {
             match state.world.get_area(area_ref) {
                 Some(area) => {
                     let zone_name = state.world.get_zone_name(area_ref.zone).unwrap_or("Unknown");
-                    let mob_lines = state.mob_lines_at(player.core.location);
+                    let mob_lines = state.mob_lines_at(player.core.location, client_id);
                     let mut dirs: Vec<String> = area_exits(&state.world, area_ref).into_iter()
                         .map(|(d, _)| d.to_string())
                         .collect();
@@ -23,7 +23,7 @@ pub fn describe_location(client_id: u32, state: &GameState) -> String {
         }
         PlayerLocation::Room { room_id } => {
             let is_admin = state.players.get(&client_id).map(|p| p.is_admin).unwrap_or(false);
-            let mob_lines = state.mob_lines_at(player.core.location);
+            let mob_lines = state.mob_lines_at(player.core.location, client_id);
             match state.world.get_room(room_id) {
                 Some(room) => room.render(&state.world.object_registry, is_admin, &mob_lines),
                 None       => "(You are in an unregistered room. This is a bug.)\n".to_string(),
@@ -472,6 +472,21 @@ mod tests {
     
     
     
+
+    #[test]
+    fn look_shows_other_players_here_but_not_yourself() {
+        let mut state = make_state();
+        state.add_player(1, "ash", "Ash", start_loc());
+        state.add_player(2, "bo", "Bo", PlayerLocation::room(ROOM_ID));
+        let (out, _) = execute(Command::Look(None), CLIENT, &mut state);
+        assert!(out.contains("Ash is here."), "{out}");
+        assert!(!out.contains("Bo is here.") && !out.contains("Tester is here."), "{out}");
+        let (out, _) = execute(Command::Look(None), 2, &mut state);
+        assert!(!out.contains("is here."), "alone in the room: {out}");
+        state.players.get_mut(&CLIENT).unwrap().core.location = PlayerLocation::room(ROOM_ID);
+        let (out, _) = execute(Command::Look(None), 2, &mut state);
+        assert!(out.contains("Tester is here."), "a room lists players too: {out}");
+    }
 
     // --- read ---
 

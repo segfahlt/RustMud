@@ -256,3 +256,11 @@ Categories: `Code` `Architecture` `Refactor` `Fix` `Config` `Docs` `Design` `Pla
 ## 2026-12-09T21:03:48Z | Fix
 **Files:** `src/game/movement.rs`, `src/game/comms.rs`
 **Description:** Fixes from the code review of `goto <player>`: going to a player already in the same place says so instead of redrawing the room and forgetting `last_area`; `goto <own name>` says "That's you."; the not-online reply capitalises the name; the test moved to movement.rs beside the function. Not changed: the Admin check lives in the connection layer with the other admin commands, so it has no unit test; verified live instead (a non-admin is refused).
+
+## 2026-12-09T21:08:18Z | Fix
+**Files:** `src/game/mod.rs`, `src/game/look.rs`, `src/gmcp.rs`
+**Description:** Found by the user after `goto ashvarga`: rooms and areas never listed other players, only NPCs and creatures, so two players in one room could not see each other (arrivals were announced, but `look` showed nobody). Room and area listings now show "<Name> is here." for each other player, after NPCs and before creatures. The list of players in a place is one GameState method shared by the room text and GMCP Room.Players. Verified live with two characters in the Records Room.
+
+## 2026-12-09T21:14:50Z | Fix
+**Files:** `src/bin/rustmud/restore.rs`, `src/gmcp.rs`
+**Description:** Fixes from the code review of the room listing: a player whose character file is missing at login gets a capitalised fallback name (it now appears in "<Name> is here."), and a stray blank line left in gmcp.rs is removed. Teaching also verified live with two agent-played characters: Tamsin's Navigation rose 0.0 to 0.2 on gate trips beside Ashvarga, who was told each time.

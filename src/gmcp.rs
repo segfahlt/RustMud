@@ -125,7 +125,7 @@ pub fn update(state: &GameState, client_id: u32, view: &mut View, out: &mut Out)
     }
     view.inv = Some(inv);
 
-    let players = players_at(state, client_id, loc);
+    let players = state.players_at(loc, client_id);
     let room = room_items(state, loc);
     let info = state.room_info(loc);
     if view.place != Some(loc) {
@@ -276,15 +276,6 @@ pub fn room_items(state: &GameState, loc: PlayerLocation) -> Vec<Item> {
     mobs.sort_by(|a, b| a.id.cmp(&b.id));
     items.extend(mobs);
     items
-}
-
-fn players_at(state: &GameState, client_id: u32, loc: PlayerLocation) -> Vec<String> {
-    let mut names: Vec<String> = state.players.iter()
-        .filter(|(id, p)| **id != client_id && p.core.location == loc)
-        .map(|(_, p)| p.core.name.clone())
-        .collect();
-    names.sort();
-    names
 }
 
 /// Answers a client's request. Unknown requests are ignored, as GMCP expects.

@@ -14,7 +14,11 @@ pub(super) async fn restore_character(
     is_new:       bool,
 ) -> Result<SessionState, String> {
     let char_file    = load_character(Path::new(CHARS_DIR), character_id);
-    let display_name = char_file.as_ref().map(|f| f.name.as_str()).unwrap_or(character_id);
+    let fallback_name = {
+        let mut c = character_id.chars();
+        c.next().map(|f| f.to_uppercase().chain(c).collect::<String>()).unwrap_or_default()
+    };
+    let display_name = char_file.as_ref().map_or(fallback_name.as_str(), |f| f.name.as_str());
     let account_id   = char_file.as_ref().map(|f| f.account_id.clone()).unwrap_or_default();
     let permissions  = char_file.as_ref()
         .map(|f| f.permissions.clone())
