@@ -1,0 +1,24 @@
+{
+  "admin": [
+    "set",
+    "teleport",
+    "shutdown",
+    "reboot",
+    "build",
+    "events",
+    "see_hidden",
+    "ai_unlimited",
+    "roles"
+  ],
+  "builder": [
+    "build",
+    "see_hidden"
+  ],
+  "dev": [
+    "reboot",
+    "build",
+    "events",
+    "see_hidden",
+    "ai_unlimited"
+  ]
+}

@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-pub const ROLES_FILE: &str = "data/state/roles.json";
+pub const ROLES_FILE: &str = "data/world/roles.json";
 /// Holds every permission; not stored in the roles file and never editable.
 pub const OWNER: &str = "owner";
 
@@ -224,6 +224,15 @@ mod tests {
         std::fs::write(&path, r#"{"mod":["fly","events"]}"#).unwrap();
         assert_eq!(Roles::load(&path).unwrap().perms_of("mod"), [Perm::Events].into(), "unknown permissions are skipped");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_shipped_roles_are_the_starting_roles_in_the_format_the_game_writes() {
+        let path = Path::new(ROLES_FILE);
+        assert_eq!(Roles::load(path).unwrap(), Roles::starting());
+        let shipped = std::fs::read_to_string(path).unwrap();
+        assert_eq!(shipped.trim_end(), serde_json::to_string_pretty(&Roles::starting()).unwrap(),
+                   "a role change should rewrite only what changed");
     }
 
     #[test]

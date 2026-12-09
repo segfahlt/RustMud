@@ -26,7 +26,7 @@ player).
 
 ## Roles (data, at runtime)
 
-A role is a name and a set of permissions, kept in `data/state/roles.json`
+A role is a name and a set of permissions, kept in `data/world/roles.json`
 and changed in the game:
 
 ```
@@ -68,7 +68,9 @@ Starting roles, made when the file does not exist yet:
 
 ## Storage
 
-- `data/state/roles.json`: the roles (not the owner).
+- `data/world/roles.json`: the roles (not the owner). Committed with the
+  other world files; changes made with `role` are committed like any world
+  edit.
 - Each character file holds `roles`, a list of role names. Deleting a role
   takes it from every character, online and in their files, so a later role
   of the same name is never inherited; any left over are dropped at login.

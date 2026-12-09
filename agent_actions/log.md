@@ -276,3 +276,7 @@ Categories: `Code` `Architecture` `Refactor` `Fix` `Config` `Docs` `Design` `Pla
 ## 2026-12-09T21:31:59Z | Config
 **Files:** `.gitignore`
 **Description:** Ignore `__pycache__/`, which the mudplay MCP server's Python creates each time Claude Code starts it.
+
+## 2026-12-09T21:33:16Z | Config
+**Files:** `src/roles.rs`, `data/world/roles.json` (new), `design/roles.md`, `AGENTS.md`, `docs/architecture.md`
+**Description:** At the user's request, roles are treated like the world files: the roles file moves from `data/state/roles.json` (live state, ignored) to `data/world/roles.json`, committed with the other world definitions, and `role` changes are committed like any world edit. The shipped file holds the starting roles (admin, dev, builder) in the format the game writes, which a test checks. No role had been changed yet, so nothing needed carrying over.
