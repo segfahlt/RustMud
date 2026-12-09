@@ -1,0 +1,584 @@
+{
+  "cap": 700,
+  "ranks": [
+    {"name": "Untrained", "min": 0},
+    {"name": "Novice", "min": 0.1},
+    {"name": "Competent", "min": 20},
+    {"name": "Skilled", "min": 40},
+    {"name": "Expert", "min": 60},
+    {"name": "Master", "min": 80},
+    {"name": "Legendary", "min": 95}
+  ],
+  "groups": [
+    {"id": "combat", "name": "Combat"},
+    {"id": "body", "name": "Body"},
+    {"id": "wilderness", "name": "Wilderness"},
+    {"id": "land", "name": "Land"},
+    {"id": "medical", "name": "Medical"},
+    {"id": "crafting", "name": "Crafting"},
+    {"id": "technical", "name": "Technical"},
+    {"id": "knowledge", "name": "Knowledge"},
+    {"id": "social", "name": "Social"},
+    {"id": "subterfuge", "name": "Subterfuge"},
+    {"id": "coherence", "name": "Coherence"}
+  ],
+  "eras": [
+    {"id": "survival", "name": "Survival"},
+    {"id": "building", "name": "Building"},
+    {"id": "industry", "name": "Industry and power"}
+  ],
+  "professions": {
+    "military": {
+      "firearms": 30,
+      "melee": 30,
+      "tactics": 20,
+      "conditioning": 20
+    },
+    "medical": {
+      "medicine": 30,
+      "surgery": 30,
+      "pharmacology": 20,
+      "botany": 20
+    },
+    "engineer": {
+      "fabrication": 30,
+      "electronics": 30,
+      "mechanics": 20,
+      "systems": 20
+    },
+    "scientist": {
+      "research": 30,
+      "xenobiology": 30,
+      "botany": 20,
+      "appraisal": 20
+    },
+    "agricultural": {
+      "cultivation": 30,
+      "botany": 30,
+      "animal_handling": 20,
+      "xenobiology": 20
+    },
+    "extraction": {
+      "mining": 30,
+      "explosives": 30,
+      "heavy_equipment": 20,
+      "smelting": 20
+    },
+    "trade": {
+      "bargaining": 30,
+      "appraisal": 30,
+      "persuasion": 20,
+      "logistics": 20
+    },
+    "underworld": {
+      "stealth": 30,
+      "lockpicking": 30,
+      "streetwise": 20,
+      "melee": 20
+    },
+    "legal": {
+      "law": 30,
+      "bargaining": 30,
+      "investigation": 20,
+      "persuasion": 20
+    },
+    "labor": {
+      "conditioning": 30,
+      "hauling": 30,
+      "construction": 20,
+      "scavenging": 20
+    },
+    "civil": {
+      "administration": 30,
+      "law": 30,
+      "persuasion": 20,
+      "investigation": 20
+    }
+  },
+  "skills": [
+    {
+      "id": "athletics",
+      "name": "Athletics",
+      "era": "survival",
+      "group": "body",
+      "stats": ["str", "dex"],
+      "description": "Climbing, swimming, jumping"
+    },
+    {
+      "id": "botany",
+      "name": "Botany",
+      "era": "survival",
+      "group": "knowledge",
+      "stats": ["int", "wis"],
+      "description": "Alien plants: what is safe, what is useful"
+    },
+    {
+      "id": "bows_thrown",
+      "name": "Bows & Thrown",
+      "era": "survival",
+      "group": "combat",
+      "stats": ["dex", "str"],
+      "description": "Bows, crossbows, slings, thrown spears: what is left when the ammunition runs out"
+    },
+    {
+      "id": "butchery",
+      "name": "Butchery",
+      "era": "survival",
+      "group": "wilderness",
+      "stats": ["dex", "wis"],
+      "description": "Harvesting hides, meat, organs and field-active tissue from creatures"
+    },
+    {
+      "id": "conditioning",
+      "name": "Conditioning",
+      "era": "survival",
+      "group": "body",
+      "stats": ["con"],
+      "description": "Raises HP and stamina; gains from exertion, not from a command"
+    },
+    {
+      "id": "construction",
+      "name": "Construction",
+      "era": "survival",
+      "group": "crafting",
+      "stats": ["str", "int"],
+      "description": "camps and shelters at first; buildings, walls and towers later",
+      "crafting": true
+    },
+    {
+      "id": "cooking",
+      "name": "Cooking",
+      "era": "survival",
+      "group": "crafting",
+      "stats": ["wis", "int"],
+      "description": "food and drink with effects",
+      "crafting": true
+    },
+    {
+      "id": "field_sense",
+      "name": "Field Sense",
+      "era": "survival",
+      "group": "coherence",
+      "stats": ["wis"],
+      "description": "Reading coherence density and change; needs early Attunement",
+      "attunement": "early"
+    },
+    {
+      "id": "firearms",
+      "name": "Firearms",
+      "era": "survival",
+      "group": "combat",
+      "stats": ["dex"],
+      "description": "Earth guns; ammunition is finite; raises Friction when fired"
+    },
+    {
+      "id": "foraging",
+      "name": "Foraging",
+      "era": "survival",
+      "group": "wilderness",
+      "stats": ["wis"],
+      "description": "Edible and useful plants"
+    },
+    {
+      "id": "hauling",
+      "name": "Hauling",
+      "era": "survival",
+      "group": "body",
+      "stats": ["str", "con"],
+      "description": "Carrying capacity, moving heavy loads"
+    },
+    {
+      "id": "lockpicking",
+      "name": "Lockpicking",
+      "era": "survival",
+      "group": "subterfuge",
+      "stats": ["dex"],
+      "description": "Locks and closed containers"
+    },
+    {
+      "id": "medicine",
+      "name": "Medicine",
+      "era": "survival",
+      "group": "medical",
+      "stats": ["wis", "int"],
+      "description": "Diagnosis and treatment"
+    },
+    {
+      "id": "melee",
+      "name": "Melee",
+      "era": "survival",
+      "group": "combat",
+      "stats": ["str", "dex"],
+      "description": "Knives, machetes, batons, spears"
+    },
+    {
+      "id": "navigation",
+      "name": "Navigation",
+      "era": "survival",
+      "group": "wilderness",
+      "stats": ["wis", "int"],
+      "description": "Keeping your bearings in the wild and in dense coherence"
+    },
+    {
+      "id": "perception",
+      "name": "Perception",
+      "era": "survival",
+      "group": "wilderness",
+      "stats": ["wis"],
+      "description": "Noticing hidden exits, ambushes, caches"
+    },
+    {
+      "id": "persuasion",
+      "name": "Persuasion",
+      "era": "survival",
+      "group": "social",
+      "stats": ["cha"],
+      "description": "Convincing people: favours, information, a change of mind"
+    },
+    {
+      "id": "repair",
+      "name": "Repair",
+      "era": "survival",
+      "group": "technical",
+      "stats": ["int", "dex"],
+      "description": "Keeping Earth gear working; restores condition"
+    },
+    {
+      "id": "research",
+      "name": "Research",
+      "era": "survival",
+      "group": "knowledge",
+      "stats": ["int"],
+      "description": "Identifying unknown things; uploads to kb"
+    },
+    {
+      "id": "scavenging",
+      "name": "Scavenging",
+      "era": "survival",
+      "group": "wilderness",
+      "stats": ["wis", "int"],
+      "description": "Finding useful salvage"
+    },
+    {
+      "id": "stealth",
+      "name": "Stealth",
+      "era": "survival",
+      "group": "subterfuge",
+      "stats": ["dex"],
+      "description": "Moving unseen and unheard"
+    },
+    {
+      "id": "tactics",
+      "name": "Tactics",
+      "era": "survival",
+      "group": "combat",
+      "stats": ["int", "wis"],
+      "description": "Initiative, fighting in groups"
+    },
+    {
+      "id": "tailoring",
+      "name": "Tailoring",
+      "era": "survival",
+      "group": "crafting",
+      "stats": ["dex"],
+      "description": "clothing, packs, hides",
+      "crafting": true
+    },
+    {
+      "id": "toolmaking",
+      "name": "Toolmaking",
+      "era": "survival",
+      "group": "crafting",
+      "stats": ["dex", "int"],
+      "description": "simple tools and weapons from stone, bone, wood and scrap",
+      "crafting": true
+    },
+    {
+      "id": "tracking",
+      "name": "Tracking",
+      "era": "survival",
+      "group": "wilderness",
+      "stats": ["wis"],
+      "description": "Following creatures and people"
+    },
+    {
+      "id": "unarmed",
+      "name": "Unarmed",
+      "era": "survival",
+      "group": "combat",
+      "stats": ["str", "dex"],
+      "description": "Fighting without a weapon"
+    },
+    {
+      "id": "xenobiology",
+      "name": "Xenobiology",
+      "era": "survival",
+      "group": "knowledge",
+      "stats": ["int", "wis"],
+      "description": "Alien creatures: weak points, behaviour, uses"
+    },
+    {
+      "id": "animal_handling",
+      "name": "Animal Handling",
+      "era": "building",
+      "group": "land",
+      "stats": ["wis", "cha"],
+      "description": "Taming, herding and riding"
+    },
+    {
+      "id": "appraisal",
+      "name": "Appraisal",
+      "era": "building",
+      "group": "knowledge",
+      "stats": ["int", "wis"],
+      "description": "What something is worth"
+    },
+    {
+      "id": "bargaining",
+      "name": "Bargaining",
+      "era": "building",
+      "group": "social",
+      "stats": ["cha", "int"],
+      "description": "Prices when buying and selling"
+    },
+    {
+      "id": "carpentry",
+      "name": "Carpentry",
+      "era": "building",
+      "group": "crafting",
+      "stats": ["dex", "str"],
+      "description": "alien timber: furniture, frames, bows",
+      "crafting": true
+    },
+    {
+      "id": "cultivation",
+      "name": "Cultivation",
+      "era": "building",
+      "group": "land",
+      "stats": ["wis", "con"],
+      "description": "Growing food on alien soil"
+    },
+    {
+      "id": "electronics",
+      "name": "Electronics",
+      "era": "building",
+      "group": "technical",
+      "stats": ["int", "dex"],
+      "description": "devices, circuits",
+      "crafting": true
+    },
+    {
+      "id": "explosives",
+      "name": "Explosives",
+      "era": "building",
+      "group": "technical",
+      "stats": ["int", "dex"],
+      "description": "No untrained use",
+      "untrained": false
+    },
+    {
+      "id": "fabrication",
+      "name": "Fabrication",
+      "era": "building",
+      "group": "crafting",
+      "stats": ["int", "str"],
+      "description": "metal goods, tools, weapons, parts",
+      "crafting": true
+    },
+    {
+      "id": "mechanics",
+      "name": "Mechanics",
+      "era": "building",
+      "group": "technical",
+      "stats": ["int", "str"],
+      "description": "engines, machines",
+      "crafting": true
+    },
+    {
+      "id": "mining",
+      "name": "Mining",
+      "era": "building",
+      "group": "land",
+      "stats": ["str", "con"],
+      "description": "Prospecting and extracting ore and stone"
+    },
+    {
+      "id": "pharmacology",
+      "name": "Pharmacology",
+      "era": "building",
+      "group": "medical",
+      "stats": ["int"],
+      "description": "medicines and compounds from local plants",
+      "crafting": true
+    },
+    {
+      "id": "precursor_studies",
+      "name": "Precursor Studies",
+      "era": "building",
+      "group": "knowledge",
+      "stats": ["int", "wis"],
+      "description": "Reading ruins and glyphs; the scholar's way into the Precursors, no Attunement needed"
+    },
+    {
+      "id": "signals",
+      "name": "Signals",
+      "era": "building",
+      "group": "technical",
+      "stats": ["int"],
+      "description": "Relay towers, the PERI uplink, comm gear"
+    },
+    {
+      "id": "smelting",
+      "name": "Smelting",
+      "era": "building",
+      "group": "crafting",
+      "stats": ["con", "int"],
+      "description": "ore into metal",
+      "crafting": true
+    },
+    {
+      "id": "streetwise",
+      "name": "Streetwise",
+      "era": "building",
+      "group": "subterfuge",
+      "stats": ["cha", "wis"],
+      "description": "The informal colony: who sells what, who to avoid"
+    },
+    {
+      "id": "surgery",
+      "name": "Surgery",
+      "era": "building",
+      "group": "medical",
+      "stats": ["dex", "int"],
+      "description": "Serious wounds; no untrained use",
+      "untrained": false
+    },
+    {
+      "id": "administration",
+      "name": "Administration",
+      "era": "industry",
+      "group": "social",
+      "stats": ["int", "cha"],
+      "description": "Running an organisation; records and permits"
+    },
+    {
+      "id": "chemistry",
+      "name": "Chemistry",
+      "era": "industry",
+      "group": "crafting",
+      "stats": ["int"],
+      "description": "fuels, plastics, refined compounds",
+      "crafting": true
+    },
+    {
+      "id": "heavy_equipment",
+      "name": "Heavy Equipment",
+      "era": "industry",
+      "group": "technical",
+      "stats": ["dex", "con"],
+      "description": "Operating industrial machines"
+    },
+    {
+      "id": "investigation",
+      "name": "Investigation",
+      "era": "industry",
+      "group": "knowledge",
+      "stats": ["int", "wis"],
+      "description": "Finding what is hidden in records, places and people"
+    },
+    {
+      "id": "law",
+      "name": "Law",
+      "era": "industry",
+      "group": "social",
+      "stats": ["int"],
+      "description": "Contracts, claims, governance"
+    },
+    {
+      "id": "leadership",
+      "name": "Leadership",
+      "era": "industry",
+      "group": "social",
+      "stats": ["cha", "wis"],
+      "description": "Leading groups and factions"
+    },
+    {
+      "id": "logistics",
+      "name": "Logistics",
+      "era": "industry",
+      "group": "social",
+      "stats": ["int"],
+      "description": "Supply chains, caravans, trade networks"
+    },
+    {
+      "id": "machining",
+      "name": "Machining",
+      "era": "industry",
+      "group": "crafting",
+      "stats": ["int", "dex"],
+      "description": "precision parts",
+      "crafting": true
+    },
+    {
+      "id": "piloting",
+      "name": "Piloting",
+      "era": "industry",
+      "group": "technical",
+      "stats": ["dex", "int"],
+      "description": "Vehicles, and one day the shuttle"
+    },
+    {
+      "id": "power_engineering",
+      "name": "Power Engineering",
+      "era": "industry",
+      "group": "technical",
+      "stats": ["int"],
+      "description": "Generators and grids (memory/design_power.md)"
+    },
+    {
+      "id": "psionics",
+      "name": "Psionics",
+      "era": "industry",
+      "group": "coherence",
+      "stats": ["wis", "cha"],
+      "description": "Precursor abilities; needs high Attunement",
+      "untrained": false,
+      "attunement": "high"
+    },
+    {
+      "id": "relic_use",
+      "name": "Relic Use",
+      "era": "industry",
+      "group": "coherence",
+      "stats": ["wis", "int"],
+      "description": "Precursor relics; needs developed Attunement",
+      "attunement": "developed"
+    },
+    {
+      "id": "resonance_crafting",
+      "name": "Resonance Crafting",
+      "era": "industry",
+      "group": "crafting",
+      "stats": ["wis", "int"],
+      "description": "working field-active materials; the planet's answer to enchanting",
+      "crafting": true
+    },
+    {
+      "id": "robotics",
+      "name": "Robotics",
+      "era": "industry",
+      "group": "technical",
+      "stats": ["int", "dex"],
+      "description": "drones and automation",
+      "crafting": true
+    },
+    {
+      "id": "systems",
+      "name": "Systems",
+      "era": "industry",
+      "group": "technical",
+      "stats": ["int"],
+      "description": "Software, networks, PERI terminals; hacking"
+    }
+  ]
+}

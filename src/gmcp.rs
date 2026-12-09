@@ -336,8 +336,43 @@ pub fn request(state: &GameState, client_id: u32, message: &str, data: &str, vie
                 push(out, client_id, "External.Discord.Status", status);
             }
         }
-        "char.skills.get" => push(out, client_id, "Char.Skills.Groups", json!([])),
+        "char.skills.get" => skills_request(state, player, data, client_id, out),
         _ => {}
+    }
+}
+
+/// IRE's three answers to `Char.Skills.Get`: the groups with no group named,
+/// a group's skills with one, and one skill's details with a group and name.
+fn skills_request(state: &GameState, player: &Player, data: &str, client_id: u32, out: &mut Out) {
+    let cfg = &state.skills_cfg;
+    let asked: Value = serde_json::from_str(data).unwrap_or(Value::Null);
+    let field = |key: &str| asked.get(key).and_then(Value::as_str).map(str::to_lowercase);
+    let best_rank = |group: &str| {
+        let best = cfg.skills.iter().filter(|s| s.group == group).map(|s| player.skills.value(&s.id)).max();
+        cfg.rank(best.unwrap_or_default()).to_string()
+    };
+    let Some(wanted) = field("group") else {
+        let groups: Vec<Value> = cfg.groups.iter()
+            .map(|g| json!({ "name": g.name, "rank": best_rank(&g.id) }))
+            .collect();
+        push(out, client_id, "Char.Skills.Groups", Value::Array(groups));
+        return;
+    };
+    let Some(group) = cfg.groups.iter().find(|g| g.id == wanted || g.name.to_lowercase() == wanted) else { return };
+    let mut skills: Vec<&crate::skills::SkillDef> = cfg.skills.iter().filter(|s| s.group == group.id).collect();
+    skills.sort_by(|a, b| a.name.cmp(&b.name));
+    match field("name") {
+        None => {
+            let names: Vec<&str> = skills.iter().map(|s| s.name.as_str()).collect();
+            let descs: Vec<&str> = skills.iter().map(|s| s.description.as_str()).collect();
+            push(out, client_id, "Char.Skills.List", json!({ "group": group.name, "list": names, "descs": descs }));
+        }
+        Some(name) => {
+            let Some(s) = skills.iter().find(|s| s.name.to_lowercase() == name || s.id == name) else { return };
+            let value = player.skills.value(&s.id);
+            let info = format!("{}: {value} ({}). {}.", s.name, cfg.rank(value), s.description);
+            push(out, client_id, "Char.Skills.Info", json!({ "group": group.name, "skill": s.name, "info": info }));
+        }
     }
 }
 

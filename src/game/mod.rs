@@ -28,6 +28,7 @@ mod items;
 mod look;
 mod movement;
 mod ohelp;
+mod skills;
 mod stats;
 #[cfg(test)]
 mod test_support;
@@ -64,6 +65,7 @@ pub struct GameState {
     pub more: HashMap<u32, String>,
     pub creation: CreationConfig,
     pub stats_cfg: crate::stats::StatsConfig,
+    pub skills_cfg: crate::skills::SkillsConfig,
     /// GMCP messages (client, message, JSON data) waiting to go out, such as `Room.WrongDir`.
     pub gmcp_out: crate::gmcp::Out,
     /// What each client was last sent over GMCP, so only changes go out.
@@ -102,6 +104,7 @@ impl GameState {
             more: HashMap::new(),
             creation: CreationConfig::default(),
             stats_cfg: crate::stats::StatsConfig::default(),
+            skills_cfg: crate::skills::SkillsConfig::default(),
             gmcp_out: Vec::new(),
             gmcp_views: HashMap::new(),
             gmcp_clients: std::collections::HashSet::new(),
@@ -496,6 +499,7 @@ impl GameState {
             description: p.description.clone(),
             npc_history: p.npc_history.clone(),
             stats:      Some(p.stats.clone()),
+            skills:     Some(p.skills.clone()),
         })
     }
 
@@ -594,6 +598,8 @@ pub fn execute(cmd: Command, client_id: u32, state: &mut GameState) -> (String, 
         Command::Score           => (stats::cmd_score(client_id, state), true),
         Command::Stat { ability, trend } => (stats::cmd_stat(ability, trend, client_id, state), true),
         Command::PointBuy(args)  => (stats::cmd_pointbuy(&args, client_id, state), true),
+        Command::Skills(filter)  => (skills::cmd_skills(filter.as_deref(), client_id, state), true),
+        Command::Skill { name, trend } => (skills::cmd_skill(&name, trend, client_id, state), true),
         Command::Pref { name, value } =>
             (crate::prefs::cmd_pref(name.as_deref(), value.as_deref(), client_id, state), true),
         Command::Quit            => ("Farewell.\n".to_string(), false),

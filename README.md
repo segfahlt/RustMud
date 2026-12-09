@@ -92,7 +92,7 @@ Objects are defined as **templates** (blueprints in JSON data files) and instant
 
 ### Information & Session
 `help` · `help <command>` · `ohelp` · `ohelp -list` · `ohelp <name>` · `ohelp -desc <text>`
-`score` · `stat <name> raise|lower|lock` · `pointbuy` · `time` · `describe` · `pref` · `quit` (`exit`)
+`score` · `stat <name> raise|lower|lock` · `pointbuy` · `skills [all|<group>|<era>]` · `skill <name> raise|lower|lock` · `time` · `describe` · `pref` · `quit` (`exit`)
 
 ### Admin / Builder
 `ofind <template_id>` — locate every instance of an object across floors, online players, and offline character saves
@@ -136,7 +136,7 @@ data/
   buildings/       # Interior room clusters — committed to git
   objects/         # Shared object templates (clothing, weapons, accessories) — committed to git
   npcs/            # NPC definitions — committed to git
-  world/           # World map (`map.txt`) and global config (`ai.json`, `clock.json`, `creation.json`, `stats.json`)
+  world/           # World map (`map.txt`) and global config (`ai.json`, `clock.json`, `creation.json`, `stats.json`, `skills.json`)
   state/           # Runtime — room ID sequence; players/ holds per-player save files (gitignored)
   accounts/        # Runtime — gitignored
   characters/      # Runtime — gitignored

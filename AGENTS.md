@@ -27,7 +27,7 @@ See `docs/architecture.md` for the full picture (IPC, sessions, persistence, reb
 - **Event core** (`events.rs`): action events with before/after hooks, bounded queue, `presence` and `Talk` listeners, and `eventlog`
 - **NPCs** (`npcs.rs`, `world/npc_template.rs`): data-driven NPCs loaded from `data/npcs/`, `talk`/`ask` interactions, and per-character `NpcHistory`
 - **Clock & evolution** (`clock.rs`, `world/evolution.rs`): persistent in-game clock and traffic-driven area evolution
-- **Creation, stats, appearance & AI** (`creation.rs`, `stats.rs`, `appearance.rs`, `describe.rs`, `ai.rs`): multi-step character creation with point-buy stats, personal lockers, and async background LLM calls (Anthropic/OpenAI via `key_env`, daily caps)
+- **Creation, stats, skills, appearance & AI** (`creation.rs`, `stats.rs`, `skills.rs`, `appearance.rs`, `describe.rs`, `ai.rs`): multi-step character creation with point-buy stats, personal lockers, and async background LLM calls (Anthropic/OpenAI via `key_env`, daily caps)
 - **Client protocol & auth** (`gmcp.rs`, `pager.rs`, `prefs.rs`, `login_guard.rs`): GMCP messaging, NAWS-aware output paging, player preferences, and login throttling
 
 ### Module Layout
@@ -45,12 +45,14 @@ src/
     comms.rs          say, yell, whisper, tell, the channels
     ohelp.rs          object template reference for builders
     stats.rs          score, stat, pointbuy; stats at login and creation
+    skills.rs         skills, skill; starting skills at login
     admin.rs          builder/admin reports: ofind, mobgen, areainfo, eventlog
     test_support.rs   fixtures shared by the game tests
   persist.rs          accounts, characters, per-player state, world save; atomic writes and backups
   login_guard.rs      login rate-limiting and failure backoff
   creation.rs         character creation flow, professions, personal lockers
   stats.rs            the six stats, point-buy sheet, vitals formulas, Eye stats (`stats.json`)
+  skills.rs           the skill list, ranks, values in tenths, directions, name matching (`skills.json`)
   appearance.rs       character appearance sheets and formatting
   describe.rs         player `describe` command and AI description proposals
   ai.rs               async LLM provider client (Anthropic/OpenAI), config, daily caps
@@ -105,7 +107,7 @@ data/
   buildings/          building interiors (room clusters)
   objects/            shared object templates (clothing, weapons, accessories)
   npcs/               NPC definitions, one JSON file per NPC
-  world/              world map (`map.txt`) and global configs (`ai.json`, `clock.json`, `creation.json`, `stats.json`)
+  world/              world map (`map.txt`) and global configs (`ai.json`, `clock.json`, `creation.json`, `stats.json`, `skills.json`)
   state/              runtime: last_room_id, players/<id>.json (+ .bak)
   accounts/, characters/, save/, wiped/   runtime, gitignored
 ```

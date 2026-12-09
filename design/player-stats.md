@@ -87,10 +87,26 @@ character's six stats add up to 72–78 with the profession bonus.
 Stats never rise from a level-up. They rise from use:
 
 - Each skill names one or two governing stats (`design/skills.md`).
-- When a skill gains, its governing stat has a small chance to gain 1 point.
-  Proposed: 2% per skill gain, so a stat rises roughly once every fifty gains
-  in its skills. For a skill with two governing stats, one of the two is
-  picked at random, so the chance per gain stays 2%.
+- When a skill gains, its governing stat has a chance to gain 1 point. For a
+  skill with two governing stats, one of the two is picked at random.
+- **Low stats rise easily, high ones slowly** (decided 2026-12-09). The chance
+  falls with the square of the distance to 20. Proposed:
+  `6% × ((20 − stat) ÷ 10)²`, with the 6% and the exponent in `stats.json`:
+
+  | Stat now | Chance per skill gain | Skill gains needed on average |
+  |----------|-----------------------|-------------------------------|
+  | 8 → 9 | 8.6% | about 12 |
+  | 10 → 11 | 6.0% | about 17 |
+  | 12 → 13 | 3.8% | about 26 |
+  | 14 → 15 | 2.2% | about 46 |
+  | 16 → 17 | 1.0% | about 104 |
+  | 17 → 18 | 0.54% | about 185 |
+  | 18 → 19 | 0.24% | about 417 |
+  | 19 → 20 | 0.06% | about 1,667 |
+
+  A skill gain is 0.1 points, so taking skills from the starting 100 points
+  to the 700 cap is about 6,000 gains: a strong stat reaches 18 or 19 over a
+  long career, and 20 is rare.
 - **Caps:** no stat above 20, and the six together no higher than **90**
   (12 to 18 above where a character starts). A soldier ends up strong and tough, not good
   at everything.

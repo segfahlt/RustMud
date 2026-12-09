@@ -32,12 +32,12 @@ Making the world feel real and characters worth playing.
 - [x] Equipment: wear slots, `wield`/`equip` (alias `wear`)/`remove`/`equipment` commands; twelve slots incl. neck, back, waist, two rings and legs; worn containers; starter gear in `data/objects/` (2026-12-08)
 - [x] Character creation: appearance sheet, profession, five personal Earth items, personal locker in Cargo Bay 3 with the profession kit
 - [x] Game clock (`time`) and traffic-driven area evolution (`areainfo`)
-- [ ] Character stats: six stats by point-buy plus profession bonus, HP and stamina, the Eye stats (Attunement, Exposure, Friction, Composure, Scrutiny) (`design/player-stats.md`, draft)
-- [ ] Skills: 58 skills open to all (no world locks), learned by practice, salvage, study (to 30) and teaching (to 30 below the teacher, 1 point per daily session); 700-point cap with raise/lower/lock; profession starting skills; `skills` and `skill` commands (`design/skills.md`, draft)
+- [ ] Character stats (point-buy, HP and stamina, `score`, `stat`, `pointbuy` done 2026-12-08; growth and Eye stat effects to come): six stats by point-buy plus profession bonus, HP and stamina, the Eye stats (Attunement, Exposure, Friction, Composure, Scrutiny) (`design/player-stats.md`, draft)
+- [ ] Skills (list, saving, starting skills, `skills`/`skill`, GMCP done 2026-12-08; gains to come): 58 skills open to all (no world locks), learned by practice, salvage, study (to 30) and teaching (to 30 below the teacher, 1 point per daily session); 700-point cap with raise/lower/lock; profession starting skills; `skills` and `skill` commands (`design/skills.md`, draft)
 - No character levels or experience ladder: skills and crafting are the progression (decided 2026-12-08)
 - [ ] `sethome` command (home_location field already wired in CharacterFile)
 - [ ] `who` command: list online players
-- [ ] `score` command: display character info (`stat <name> raise|lower|lock` sets a stat's direction)
+- [x] `score` command: display character info (`stat <name> raise|lower|lock` sets a stat's direction)
 - [ ] Room descriptions: time-of-day variations, weather
 - [ ] Zone flags: indoor/outdoor, safe, no-magic, etc.
 - [ ] Speed walking: a string of moves in one command, e.g. `nneeseene`. Two options: guess when input looks like a path, or require a command such as `speed nneeseene`.
@@ -108,9 +108,10 @@ Player-to-player interaction infrastructure.
 - [x] `yell` — reaches neighbouring outdoor areas (only the current room indoors)
 - [x] channels — `gossip`, `ooc`, `faction`
 - [ ] `emote` / `pose` — freeform action text
-- [ ] `group` — party system, shared XP
+- [ ] `group` — party system (no shared XP: there are no levels)
 - [ ] `friends` list
 - [ ] Message of the Day (MOTD) on login
+- [ ] Display name — flair shown in place of the character name (who, room lines, chat), while the plain A–Z name stays the id, the file name and what commands such as `tell` match. Must keep the lookalike-letter protection and escape colour codes (idea, 2026-12-09)
 
 ---
 

@@ -113,6 +113,9 @@ pub struct CharacterSave {
     /// None for characters saved before stats existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stats: Option<crate::stats::CharacterStats>,
+    /// None for characters saved before skills existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skills: Option<crate::skills::CharacterSkills>,
 }
 
 // --- World save (data/save/state.json) ---
@@ -699,6 +702,7 @@ mod tests {
                 first_met: 100, last_met: 200, times_talked: 2, topics: vec!["gate".into()],
             })]),
             stats:      Some(crate::stats::CharacterStats::default()),
+            skills:     Some(crate::skills::CharacterSkills::default()),
         }
     }
 

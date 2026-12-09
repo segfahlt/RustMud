@@ -86,7 +86,7 @@ follow IRE: `t` takeable, `c` container, `W` wearable, `w` worn, `l` wielded,
 | `Char.Items.Contents "<id>"` | `Char.Items.List` for `rep<id>`, by the rules of `look in`: a container carried or worn, or the player's own locker. A closed one, or one on the floor, gets no reply. |
 | `Comm.Channel.Players` | `[{ name, channels }]`: the channels the asker shares with each player. `faction` appears only for the asker's own faction. |
 | `IRE.Time.Request` | `IRE.Time.List` |
-| `Char.Skills.Get` | `Char.Skills.Groups []` (there are no skills yet) |
+| `Char.Skills.Get` | With no group: `Char.Skills.Groups [{ name, rank }]`, the rank being the best the player holds in that group. With `{ group }`: `Char.Skills.List { group, list, descs }`, every skill in the group with its description. With `{ group, name }`: `Char.Skills.Info { group, skill, info }`, the player's value, rank and the description. An unknown group or skill gets no reply. |
 | `External.Discord.Hello` | `External.Discord.Info {}` |
 | `External.Discord.Get` | `External.Discord.Status` |
 
@@ -96,8 +96,7 @@ Unknown messages are ignored.
 
 - `Char.Login`: logging in over GMCP would bypass the gateway's
   password-guessing limits.
-- `Char.Afflictions`, `Char.Defences`, `Char.Skills` lists: the game has none
-  of these yet.
+- `Char.Afflictions`, `Char.Defences`: the game has none of these yet.
 - `Client.Media`: there are no sound files to serve.
 - `IRE.Target`, `IRE.Tasks`, `IRE.Rift`, `IRE.Composer`: no matching features.
 - `Comm.Channel.Start` / `.End`: IRE's markers for cutting chat out of the main

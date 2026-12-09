@@ -40,10 +40,10 @@ CommandDef {
 | 6 | Diagonal directions (`northeast`, ...) |
 | 9 | `ooc` (so `o` is ooc) |
 | 10 | Core commands (`look`, `examine`, `go`, `enter`, `help`, `inventory`, `quit`, ...) |
-| 15 | Item and chat commands (`get`, `drop`, `read`, `say`, `tell`, `yell`, ...) |
+| 15 | Item and chat commands (`get`, `drop`, `read`, `say`, `tell`, `yell`, ...), and `skills` (so `sk` is skills) |
 | 16 | `remove` (so `r`/`re` is read; `rem` reaches remove) |
 | 20 | Rarely abbreviated and admin commands (`drink`, `open`, `close`, `talk`, `ask`, `teleport`, `shutdown`, `reboot`) |
-| 30 | Utility & diagnostic commands (`time`, `pref`, `stat`, `pointbuy`, `describe`, `areainfo`, `eventlog`) |
+| 30 | Utility & diagnostic commands (`time`, `pref`, `stat`, `skill`, `pointbuy`, `describe`, `areainfo`, `eventlog`) |
 | 99 | Internal/fallback forms (`getfrom`) |
 
 Lower number = higher priority. When a prefix matches multiple commands, the lowest priority number wins. If the best two matches share a priority, the player gets `AmbiguousCommand`; the `no_prefix_is_ambiguous` test in `registry.rs` fails if any prefix of any command name is ambiguous, so pick priorities that avoid ties.

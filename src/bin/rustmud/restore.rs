@@ -102,6 +102,11 @@ pub(super) async fn restore_character(
         p.appearance      = char_file.as_ref().and_then(|f| f.appearance.clone());
     }
     state.restore_stats(client_id, player_save.as_ref());
+    let skills_note = if state.restore_skills(client_id, player_save.as_ref()) {
+        "{Y}Your profession's starting skills have been added. Type 'skills' to see them.{/}\n\n"
+    } else {
+        ""
+    };
     if !is_new {
         rustmud::describe::ensure_description(state, client_id);
     }
@@ -110,7 +115,7 @@ pub(super) async fn restore_character(
     let text = if is_new {
         format!("{loc_desc}\n{{c}}>{{/}} ")
     } else {
-        format!("{restore_note}{}Welcome back, {display_name}!\n\n{loc_desc}\n{{c}}>{{/}} ",
+        format!("{restore_note}{}{skills_note}Welcome back, {display_name}!\n\n{loc_desc}\n{{c}}>{{/}} ",
             state.stats_login_note(client_id))
     };
     send(writer, GatewayMsg::Output { client_id, text }).await;

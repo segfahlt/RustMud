@@ -144,3 +144,23 @@ Categories: `Code` `Architecture` `Refactor` `Fix` `Config` `Docs` `Design` `Pla
 ## 2026-12-09T01:01:55Z | Review
 **Files:** `src/stats.rs`, `src/game/stats.rs`, `src/commands/registry.rs`, `src/commands/mod.rs`
 **Description:** Fixes from the code review of the stats feature. `rescale` no longer panics when a maximum is 0, and `stats.json` validation now rejects zero vitals, cost entries outside the buyable range, a `legacy_value` outside it, and a `total_max` below the highest total a character can start with (computed from the costs and budget). Bonuses add with saturation. The point-buy sheet's error for unknown input no longer names words that only work during creation. `pointbuy` with more than one change is refused with its usage (gives the command an error-case parse test). `SheetResult` derives Debug.
+
+## 2026-12-09T01:33:00Z | Feature
+**Files:** `src/skills.rs` (new), `src/game/skills.rs` (new), `data/world/skills.json` (new), `data/world/creation.json`, `src/commands/mod.rs`, `src/commands/registry.rs`, `src/game/mod.rs`, `src/gmcp.rs`, `src/mob/player.rs`, `src/persist.rs`, `src/lib.rs`, `src/bin/rustmud/{main,startup,restore}.rs`, `AGENTS.md`, `README.md`, `docs/architecture.md`, `docs/adding-commands.md`, `design/skills.md`, `design/gmcp.md`, `design/character-creation.md`, `planning/roadmap.md`
+**Description:** Skills, build step 1 of `design/skills.md`. The 58 skills generated from the design's tables into `data/world/skills.json`, with eleven groups (proposed here and added to the design), ranks, eras, the 700 cap and each profession's starting skills; validated against `creation.json` and the Attunement stages at startup. Values are kept in tenths so 0.1 gains add exactly, and saved with one decimal. New and older characters get their profession's starting skills (older ones are told once). New commands `skills [all|<group>|<era>]` and `skill <name> raise|lower|lock`; GMCP `Char.Skills.Get` answers with groups, a group's list or one skill's info, as IRE does. `creation.json`'s per-profession skill text now shows the real starting skills, with a test keeping it in step. Also marks the stats and `score` roadmap items. Tested by unit, parse and behaviour tests and live on the running game.
+
+## 2026-12-09T01:36:36Z | Review
+**Files:** `src/skills.rs`, `src/game/skills.rs`
+**Description:** Fixes from the code review of the skills slice. A skill locked or lowered before it is trained now shows in the plain `skills` list. Saved skills no longer in `skills.json` are dropped at login (and logged) so the total matches the list. Typed names are escaped in error messages. Groups and eras both match by the start of their name (two letters at least), with a "Which:" reply when several match, and an empty group gets its own message. Validation rejects duplicate skill names and skill names that clash with a group, an era or `all`. `CharacterSkills` keeps its map private behind methods, as AGENTS.md asks.
+
+## 2026-12-09T12:34:08Z | Data
+**Files:** `data/accounts/billy.json`, `data/characters/billy.json` (removed), `data/state/players/billy.json` and `.bak` (removed); none tracked by git
+**Description:** At the user's request, deleted the character Billy so they can start a new one on the `billy` account. Done as the game's own delete does (`persist::delete_character`): removed from the account, character file and player save and backup removed. No item anywhere was bound to Billy, so there was nothing to purge. The game server was stopped during the delete and restarted after.
+
+## 2026-12-09T12:41:07Z | Planning
+**Files:** `planning/roadmap.md`
+**Description:** The user kept character names to 3–24 letters A–Z after reviewing why (lookalike letters, the name is the file name, `tell`/`whisper` take one-word names, no colour codes). Added their idea of a display name for flair to the roadmap, with the constraints it must keep. Corrected the `group` item, which still promised shared XP, against the no-levels decision.
+
+## 2026-12-09T12:46:38Z | Design
+**Files:** `design/player-stats.md`
+**Description:** User decision: stat growth from skill use gets harder as a stat rises (10 to 11 far easier than 17 to 18). Replaced the flat 2% per skill gain with a proposed `6% × ((20 − stat) ÷ 10)²`, with a table of chances and average gains needed (checked by script); the 6% and the exponent are to be settings in `stats.json`. The user also accepted the point-buy limits (buy to 15, 17 at creation, 20 per stat, 90 total) for now, to be tuned over time.

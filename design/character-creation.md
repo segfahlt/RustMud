@@ -1,6 +1,6 @@
 # Character Creation
 
-Status: **Implemented** (`src/creation.rs`, `src/appearance.rs`, `src/describe.rs`, `data/world/creation.json`) — flow, appearance, professions, and lockers are live; starting skills pending the skill system.
+Status: **Implemented** (`src/creation.rs`, `src/appearance.rs`, `src/describe.rs`, `data/world/creation.json`) — flow, appearance, professions, stats, lockers and starting skills are live (`data/world/skills.json`).
 
 ---
 

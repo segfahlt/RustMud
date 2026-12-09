@@ -1,6 +1,10 @@
 # Skills
 
-Status: **Draft** (2026-12-08). A proposal for review; nothing here is built.
+Status: **Draft** (2026-12-08). Build step 1 is in the game (2026-12-08): the
+58 skills in `data/world/skills.json`, saving, profession starting skills,
+`skills`, `skill <name> raise|lower|lock` and GMCP `Char.Skills`. Not yet: any
+gains (practice, study, teaching, salvage), the cap's raise and lower at work,
+and `skills::attempt`.
 Stats and vitals are in `design/player-stats.md`.
 
 ---
@@ -180,6 +184,23 @@ Each skill names the stat (or two) that governs it. **Crafting** marks the
 skills that make things. The era is when a skill usually becomes useful; it
 is never a restriction.
 
+Each skill also belongs to one of eleven **groups**, which `skills <group>`
+and GMCP `Char.Skills` use:
+
+| Group | Skills |
+|-------|--------|
+| Combat | Melee, Unarmed, Firearms, Bows & Thrown, Tactics |
+| Body | Conditioning, Athletics, Hauling |
+| Wilderness | Perception, Tracking, Navigation, Foraging, Butchery, Scavenging |
+| Land | Mining, Cultivation, Animal Handling |
+| Medical | Medicine, Surgery, Pharmacology |
+| Crafting | Cooking, Toolmaking, Tailoring, Construction, Carpentry, Smelting, Fabrication, Machining, Chemistry, Resonance Crafting |
+| Technical | Repair, Mechanics, Electronics, Explosives, Signals, Power Engineering, Systems, Robotics, Heavy Equipment, Piloting |
+| Knowledge | Botany, Xenobiology, Research, Precursor Studies, Appraisal, Investigation |
+| Social | Persuasion, Bargaining, Leadership, Law, Administration, Logistics |
+| Subterfuge | Stealth, Lockpicking, Streetwise |
+| Coherence | Field Sense, Relic Use, Psionics |
+
 ### Survival era
 
 Useful from the first day out of the shuttle.
@@ -202,16 +223,16 @@ Useful from the first day out of the shuttle.
 | Melee | STR, DEX | Knives, machetes, batons, spears |
 | Navigation | WIS, INT | Keeping your bearings in the wild and in dense coherence |
 | Perception | WIS | Noticing hidden exits, ambushes, caches |
-| Persuasion | CHA | |
+| Persuasion | CHA | Convincing people: favours, information, a change of mind |
 | Repair | INT, DEX | Keeping Earth gear working; restores condition |
 | Research | INT | Identifying unknown things; uploads to `kb` |
 | Scavenging | WIS, INT | Finding useful salvage |
-| Stealth | DEX | |
+| Stealth | DEX | Moving unseen and unheard |
 | Tactics | INT, WIS | Initiative, fighting in groups |
 | Tailoring | DEX | **Crafting:** clothing, packs, hides |
 | Toolmaking | DEX, INT | **Crafting:** simple tools and weapons from stone, bone, wood and scrap |
 | Tracking | WIS | Following creatures and people |
-| Unarmed | STR, DEX | |
+| Unarmed | STR, DEX | Fighting without a weapon |
 | Xenobiology | INT, WIS | Alien creatures: weak points, behaviour, uses |
 
 ### Building era
@@ -220,7 +241,7 @@ Useful as settlements, farms and workshops appear.
 
 | Skill | Stats | Notes |
 |-------|-------|-------|
-| Animal Handling | WIS, CHA | |
+| Animal Handling | WIS, CHA | Taming, herding and riding |
 | Appraisal | INT, WIS | What something is worth |
 | Bargaining | CHA, INT | Prices when buying and selling |
 | Carpentry | DEX, STR | **Crafting:** alien timber: furniture, frames, bows |
@@ -430,11 +451,9 @@ and become valuable as the world catches up.
 | Manual / Unskilled Labor | Physical Conditioning → Conditioning; Hauling; Construction (basic) → Construction; Scavenging | Conditioning 30, Hauling 30, Construction 20, Scavenging 20 |
 | Civil Servant | Administration; Records → Administration (counted once, so Investigation takes its place); Bureaucracy → Law; Social (etiquette) → Persuasion | Administration 30, Law 30, Persuasion 20, Investigation 20 |
 
-Once this list is agreed, two places that show the old wording to players
-must change to match: `design/character-creation.md` and the per-profession
-skill text in `data/world/creation.json` (which shows "Diagnosis", "Research
-Methodology", "Geology" and "Records" today). Better still, creation can show
-the starting skills straight from `skills.json`.
+The per-profession skill text in `data/world/creation.json`, which creation
+shows players, lists these starting skills and values; a test keeps it in
+step with `skills.json`.
 
 ---
 

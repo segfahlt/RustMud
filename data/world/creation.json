@@ -9,7 +9,7 @@
       "id": "military",
       "name": "Military / Security",
       "blurb": "Soldier, security contractor, law enforcement.",
-      "skills": "Weapons (rifles), Combat (armed), Tactics, Physical Conditioning",
+      "skills": "Firearms 30, Melee 30, Conditioning 20, Tactics 20",
       "kit": [
         {"template_id": "corporate_vest", "quantity": 1},
         {"template_id": "service_rifle", "quantity": 1},
@@ -24,7 +24,7 @@
       "id": "medical",
       "name": "Medical",
       "blurb": "Medic, doctor, surgeon, paramedic.",
-      "skills": "Medicine, Diagnosis, Field Surgery, Pharmacology",
+      "skills": "Medicine 30, Surgery 30, Botany 20, Pharmacology 20",
       "kit": [
         {"template_id": "medical_scrubs", "quantity": 1},
         {"template_id": "medical_kit", "quantity": 1},
@@ -40,7 +40,7 @@
       "id": "engineer",
       "name": "Engineer / Technical",
       "blurb": "Fabricator, electrician, systems technician.",
-      "skills": "Fabrication, Electronics, Mechanical Repair, Systems Analysis",
+      "skills": "Electronics 30, Fabrication 30, Mechanics 20, Systems 20",
       "kit": [
         {"template_id": "engineer_coveralls", "quantity": 1},
         {"template_id": "engineer_toolkit", "quantity": 1},
@@ -56,7 +56,7 @@
       "id": "scientist",
       "name": "Scientist / Researcher",
       "blurb": "Biologist, chemist, geologist, analyst.",
-      "skills": "Analysis, Research Methodology, Field Collection, Identification",
+      "skills": "Research 30, Xenobiology 30, Appraisal 20, Botany 20",
       "kit": [
         {"template_id": "field_jacket", "quantity": 1},
         {"template_id": "sample_kit", "quantity": 1},
@@ -72,7 +72,7 @@
       "id": "agricultural",
       "name": "Agricultural",
       "blurb": "Farmer, botanist, hydroponics, livestock.",
-      "skills": "Cultivation, Botany, Animal Handling, Biology",
+      "skills": "Botany 30, Cultivation 30, Animal Handling 20, Xenobiology 20",
       "kit": [
         {"template_id": "earth_seed_kit", "quantity": 1},
         {"template_id": "cultivation_tools", "quantity": 1},
@@ -87,7 +87,7 @@
       "id": "extraction",
       "name": "Extraction",
       "blurb": "Miner, driller, demolition, heavy equipment.",
-      "skills": "Mining, Geology, Explosives (basic), Heavy Equipment Operation",
+      "skills": "Explosives 30, Mining 30, Heavy Equipment 20, Smelting 20",
       "kit": [
         {"template_id": "mining_coveralls", "quantity": 1},
         {"template_id": "survey_kit", "quantity": 1},
@@ -103,7 +103,7 @@
       "id": "trade",
       "name": "Trade / Commerce",
       "blurb": "Merchant, broker, logistics, negotiator.",
-      "skills": "Barter, Appraisal, Social (persuasion), Logistics",
+      "skills": "Appraisal 30, Bargaining 30, Logistics 20, Persuasion 20",
       "kit": [
         {"template_id": "business_suit", "quantity": 1},
         {"template_id": "trade_data_chip", "quantity": 1},
@@ -119,7 +119,7 @@
       "id": "underworld",
       "name": "Underworld",
       "blurb": "Smuggler, fixer, thief, mercenary.",
-      "skills": "Stealth, Lockpicking, Streetwise, Fighting (unarmed/bladed)",
+      "skills": "Lockpicking 30, Stealth 30, Melee 20, Streetwise 20",
       "kit": [
         {"template_id": "lockpick_set", "quantity": 1},
         {"template_id": "concealed_blade", "quantity": 1},
@@ -134,7 +134,7 @@
       "id": "legal",
       "name": "Legal",
       "blurb": "Lawyer, paralegal, arbitrator, notary.",
-      "skills": "Law (contract), Negotiation, Investigation, Social (persuasion)",
+      "skills": "Bargaining 30, Law 30, Investigation 20, Persuasion 20",
       "kit": [
         {"template_id": "court_suit", "quantity": 1},
         {"template_id": "legal_data_chip", "quantity": 1},
@@ -150,7 +150,7 @@
       "id": "labor",
       "name": "Manual / Unskilled Labor",
       "blurb": "Dockhand, hauler, construction hand, cleaner.",
-      "skills": "Physical Conditioning, Hauling, Construction (basic), Scavenging",
+      "skills": "Conditioning 30, Hauling 30, Construction 20, Scavenging 20",
       "kit": [
         {"template_id": "work_clothes", "quantity": 1},
         {"template_id": "work_gloves", "quantity": 1},
@@ -167,7 +167,7 @@
       "id": "civil",
       "name": "Civil Servant",
       "blurb": "Clerk, administrator, inspector, registrar.",
-      "skills": "Administration, Records, Bureaucracy, Social (etiquette)",
+      "skills": "Administration 30, Law 30, Investigation 20, Persuasion 20",
       "kit": [
         {"template_id": "admin_uniform", "quantity": 1},
         {"template_id": "admin_tablet", "quantity": 1},

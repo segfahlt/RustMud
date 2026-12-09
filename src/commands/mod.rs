@@ -62,6 +62,8 @@ pub enum Command {
     Score,                      // score
     Stat { ability: crate::stats::Ability, trend: crate::stats::Trend },  // stat <name> raise|lower|lock
     PointBuy(String),           // pointbuy [<stat> <score>|suggested|reset|done|back]
+    Skills(Option<String>),     // skills [all|<group>|<era>]
+    Skill { name: String, trend: crate::stats::Trend },  // skill <name> raise|lower|lock
     Pref { name: Option<String>, value: Option<String> },  // pref [<name> [<value>]]
     Describe(DescribeArg),                                   // describe [<facts>|retry|accept|cancel]
     Say(String),                 // say <message>            — current location only
@@ -440,6 +442,26 @@ mod tests {
     }
     #[test] fn parse_pointbuy_too_many_words() {
         assert!(matches!(parse("pointbuy str 14 dex 12"), Err(ParseError::MissingTarget(m)) if m.starts_with("Usage")));
+    }
+
+    #[test] fn parse_skills() {
+        assert!(matches!(parse("skills"),         Ok(Command::Skills(None))));
+        assert!(matches!(parse("skills Combat"),  Ok(Command::Skills(Some(f))) if f == "combat"));
+        assert!(matches!(parse("sk"),             Ok(Command::Skills(None))), "sk is skills, not skill");
+    }
+    #[test] fn parse_skills_too_many_words() {
+        assert!(matches!(parse("skills combat body"), Err(ParseError::MissingTarget(m)) if m.starts_with("Usage")));
+    }
+    #[test] fn parse_skill() {
+        use crate::stats::Trend;
+        assert!(matches!(parse("skill fab lock"), Ok(Command::Skill { name, trend: Trend::Lock }) if name == "fab"));
+        assert!(matches!(parse("skill Heavy Equipment RAISE"),
+            Ok(Command::Skill { name, trend: Trend::Raise }) if name == "heavy equipment"));
+    }
+    #[test] fn parse_skill_errors() {
+        assert!(matches!(parse("skill"),          Err(ParseError::MissingTarget(m)) if m.starts_with("Usage")));
+        assert!(matches!(parse("skill fab"),      Err(ParseError::MissingTarget(m)) if m.starts_with("Usage")));
+        assert!(matches!(parse("skill fab grow"), Err(ParseError::MissingTarget(m)) if m.starts_with("Usage")));
     }
 
     // --- time / areainfo ---

@@ -65,6 +65,21 @@ fn parse_stat(rest: &str) -> Result<Command, ParseError> {
     Ok(Command::Stat { ability, trend })
 }
 
+fn parse_skill(rest: &str) -> Result<Command, ParseError> {
+    let usage = || ParseError::MissingTarget("Usage: skill <name> raise|lower|lock (for example: skill fab lock)".to_string());
+    let (name, trend) = rest.rsplit_once(char::is_whitespace).ok_or_else(usage)?;
+    let trend = crate::stats::Trend::parse(trend).ok_or_else(usage)?;
+    Ok(Command::Skill { name: name.trim().to_string(), trend })
+}
+
+fn parse_skills(rest: &str) -> Result<Command, ParseError> {
+    match rest.split_whitespace().count() {
+        0 => Ok(Command::Skills(None)),
+        1 => Ok(Command::Skills(Some(rest.to_string()))),
+        _ => Err(ParseError::MissingTarget("Usage: skills [all|<group>|<era>] (for example: skills combat)".to_string())),
+    }
+}
+
 fn parse_eventlog(rest: &str) -> Result<Command, ParseError> {
     if rest.is_empty() {
         return Ok(Command::EventLog(20));
@@ -628,6 +643,34 @@ impl Registry {
                         \u{25bc} gives way to other stats, \u{25cf} stays as it is.\n\
                         See also: stat, pointbuy.",
                 parse: |rest| no_args(rest, "score", Command::Score),
+            },
+            CommandDef {
+                name: "skills", priority: 15, aliases: &[], full_word_only: false,
+                category: Category::Info,
+                usage: "skills [all|<group>|<era>]",
+                description: "List your skills, or every skill in a group or era.",
+                details: "Lists the skills you have trained, by group, with value, rank and\n\
+                        direction, then your total against the cap. Name a group (combat,\n\
+                        body, wilderness, land, medical, crafting, technical, knowledge,\n\
+                        social, subterfuge, coherence) or an era (survival, building,\n\
+                        industry) to see every skill in it, trained or not; all shows every\n\
+                        skill. Every skill is open to everyone.\n\
+                        Examples: skills, skills crafting, skills all\n\
+                        See also: skill, score.",
+                parse: parse_skills,
+            },
+            CommandDef {
+                name: "skill", priority: 30, aliases: &[], full_word_only: false,
+                category: Category::Info,
+                usage: "skill <name> raise|lower|lock",
+                description: "Set whether a skill may rise, give way, or stay.",
+                details: "Your skills together can hold at most the cap. raise lets a skill\n\
+                        grow (the default). lower lets it give up points to raising skills\n\
+                        once you are at the cap. lock keeps it as it is. The start of a name,\n\
+                        or of any word in it, is enough.\n\
+                        Example: skill fab lock\n\
+                        See also: skills.",
+                parse: parse_skill,
             },
             CommandDef {
                 name: "stat", priority: 30, aliases: &[], full_word_only: false,

@@ -37,6 +37,18 @@ pub(super) fn load_game() -> (GameState, WorldSave, AiRunner) {
         }
         std::process::exit(1);
     }
+    let skills_cfg = SkillsConfig::load(Path::new(SKILLS_CONFIG)).unwrap_or_else(|e| {
+        eprintln!("Error loading skills: {e}");
+        std::process::exit(1);
+    });
+    let stages: Vec<&str> = stats_cfg.attunement_stages.iter().map(|s| s.name.as_str()).collect();
+    let skills_errors = skills_cfg.validate(&profession_ids, &stages);
+    if !skills_errors.is_empty() {
+        for e in &skills_errors {
+            eprintln!("{SKILLS_CONFIG}: {e}");
+        }
+        std::process::exit(1);
+    }
 
     let mut save = load_world_save(Path::new(SAVE_PATH)).unwrap_or_else(|e| {
         eprintln!("Error loading save file {SAVE_PATH}: {e}");
@@ -84,6 +96,7 @@ pub(super) fn load_game() -> (GameState, WorldSave, AiRunner) {
     let mut state    = GameState::new(world);
     state.creation   = creation;
     state.stats_cfg  = stats_cfg;
+    state.skills_cfg = skills_cfg;
     state.ai         = ai_cfg.clone();
     if ai_cfg.testing {
         eprintln!("AI testing mode is on: per-player AI limits are off ({}).", rustmud::ai::CONFIG_PATH);
