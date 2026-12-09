@@ -53,6 +53,7 @@ src/
   creation.rs         character creation flow, professions, personal lockers
   stats.rs            the six stats, point-buy sheet, vitals formulas, Eye stats (`stats.json`)
   skills.rs           the skill list, ranks, values in tenths, directions, name matching (`skills.json`)
+  help.rs             help topics that are not commands (stats, vitals, Attunement, ...) (`help.json`)
   appearance.rs       character appearance sheets and formatting
   describe.rs         player `describe` command and AI description proposals
   ai.rs               async LLM provider client (Anthropic/OpenAI), config, daily caps
@@ -68,7 +69,7 @@ src/
   faction.rs          Faction enum
   bin/
     gateway.rs        durable connection manager — holds all TCP clients
-    schema.rs         prints JSON Schema for zone files
+    schema.rs         prints JSON Schema for zone files, or `help.json` with `help`
     rustmud/          the game server binary; main.rs only starts it
       main.rs         load_game(), then run()
       startup.rs      loads the world, settings, save file and clock
@@ -107,7 +108,7 @@ data/
   buildings/          building interiors (room clusters)
   objects/            shared object templates (clothing, weapons, accessories)
   npcs/               NPC definitions, one JSON file per NPC
-  world/              world map (`map.txt`) and global configs (`ai.json`, `clock.json`, `creation.json`, `stats.json`, `skills.json`)
+  world/              world map (`map.txt`) and global configs (`ai.json`, `clock.json`, `creation.json`, `stats.json`, `skills.json`, `help.json`)
   state/              runtime: last_room_id, players/<id>.json (+ .bak)
   accounts/, characters/, save/, wiped/   runtime, gitignored
 ```
@@ -129,7 +130,7 @@ Two separate binaries communicate over a Unix domain socket at `/tmp/rustmud.soc
 **`GameState`**: holds `players: HashMap<u32, Player>` keyed by `client_id`. `execute()` takes a `client_id` and returns `(String, bool)` — the output text and whether the player should stay connected.
 
 ### Schema Tool
-- Run `cargo run --bin schema` to print JSON Schema for zone files (`ZoneFile`); building files have no schema output yet
+- Run `cargo run --bin schema` to print JSON Schema for zone files (`ZoneFile`), or `cargo run --bin schema help` for `data/world/help.json` (`HelpTopics`); building files have no schema output yet
 - Pipe to a file: `cargo run --bin schema > schema/zone.json`
 - When adding a new data file format: derive `JsonSchema` on its file structs, add `schema_for!(...)` to `src/bin/schema.rs`
 - Data file structs must be `pub` in their module to be reachable from the schema binary

@@ -76,8 +76,19 @@ Every character has a description, shown when another player examines them.
 
 ### At creation
 
-When a character is created, the AI writes a first description from what the
-game knows: the appearance chosen at creation (`character-creation.md`),
+The description is written during creation, so the player sees it and can
+refine it before entering the game (decided 2026-12-09). After the facts step
+the AI writes it, and the player can `accept` it, `retry` for another version,
+go `back` to change the facts (a new version follows), or `skip` it (also
+while a version is being written). The
+summary shows the accepted description and offers `back` to it. Requests at
+creation count against the account's five an hour (lifted in testing mode;
+admin status is not known until a character is chosen, so it does not lift
+it), so cancelling and starting over gains nothing; each is numbered, so a late reply
+to an earlier one is dropped. Without the AI the step is left out.
+
+If the player skips, the AI writes the first description when the character
+is created, from what the game knows: the appearance chosen at creation (`character-creation.md`),
 profession, the five personal items, and the facts the player gave at the
 creation step "What do others notice?" (the facts win where they differ from the
 appearance; skipped, it works from the rest). The facts are saved with the
@@ -99,18 +110,18 @@ Players do not write the description directly. They give a short list of
 facts they want it to convey, and the AI writes the description from them.
 
 ```
-> describe tall, shaved head, scar through left eyebrow, always chewing something, ex-navy
+> describe tall, shaved head, scar through left eyebrow, crooked nose, ex-navy
 Writing your description...
 
 Proposed description:
   A tall figure with a shaved head and a pale scar cutting through the left
-  eyebrow. Something is always being chewed, slowly and thoughtfully. The
-  posture is straight in the way that only years of naval service leave
-  behind.
+  eyebrow. The nose has been broken at least once and set crooked.
 
 Type 'describe accept' to use it, 'describe retry' for another version, or
 'describe cancel' to keep your current one.
 ```
+
+"ex-navy" is left out: a past can't be seen.
 
 | Command | Does |
 |---|---|
@@ -158,8 +169,8 @@ limit is treated as a failure, so a half sentence is never shown.
 If the AI is unavailable, `describe <facts>` says so and leaves the current
 description in place. If the facts describe nothing that can be seen (or are
 an attempt to give the model instructions), the model answers with a fixed
-marker and the player is told to try details such as build, hair, clothes or
-habits; nothing is invented. A finished proposal the player has not yet
+marker and the player is told to try details such as build, hair, eyes or
+scars; nothing is invented. A finished proposal the player has not yet
 accepted survives a later request that fails or describes nothing.
 
 Limits: one request in flight per character, five AI-written descriptions

@@ -218,7 +218,10 @@ pub(super) async fn run(mut state: GameState, mut save: WorldSave, ai: AiRunner)
                 }
 
                 Some(reply) = ai_rx.recv() => {
-                    rustmud::describe::on_reply(&mut state, reply);
+                    match characters::creation_request(&reply) {
+                        Some(request) => characters::on_creation_reply(reply, request, &state, &mut sessions, &mut writer).await,
+                        None          => rustmud::describe::on_reply(&mut state, reply),
+                    }
                     send_outbox(&mut state, &mut writer).await;
                 }
 

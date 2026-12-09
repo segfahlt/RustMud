@@ -640,8 +640,9 @@ impl Registry {
                 details: "Shows your six stats with their modifiers, your hit points and stamina,\n\
                         and the stats unique to The Eye: Attunement, Exposure, Composure and\n\
                         Friction. The symbol after each stat is its direction: \u{25b2} may rise,\n\
-                        \u{25bc} gives way to other stats, \u{25cf} stays as it is.\n\
-                        See also: stat, pointbuy.",
+                        \u{25bc} gives way to other stats, \u{25cf} stays as it is. Each has its\n\
+                        own help topic: help strength, help attunement, help hit points, ...\n\
+                        See also: stat, pointbuy, help stats.",
                 parse: |rest| no_args(rest, "score", Command::Score),
             },
             CommandDef {
@@ -682,7 +683,7 @@ impl Registry {
                         points to raising stats once your total is at the cap. lock keeps it\n\
                         as it is.\n\
                         Example: stat str lock\n\
-                        See also: score.",
+                        See also: score, help stats.",
                 parse: parse_stat,
             },
             CommandDef {

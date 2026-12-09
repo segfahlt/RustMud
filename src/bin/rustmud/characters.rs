@@ -206,8 +206,11 @@ pub(super) async fn on_char_name(
         }).await;
         return Some(SessionState::NeedCharName { account_id, draft });
     }
-    let draft = named_draft(draft, input);
-    let text = format!("\n{}", draft.screen(&state.creation, &state.stats_cfg, &state.world.object_registry));
+    let mut draft = named_draft(draft, input);
+    if state.ai.has_use(rustmud::describe::USE) {
+        draft.enable_ai_description();
+    }
+    let text = draft.screen(&state.creation, &state.stats_cfg, &state.world.object_registry);
     send(writer, GatewayMsg::Output { client_id, text }).await;
     Some(SessionState::Creating { account_id, draft })
 }
@@ -222,7 +225,11 @@ pub(super) async fn on_creating(
     writer:     &mut tokio::net::unix::OwnedWriteHalf,
 ) -> Option<SessionState> {
     match draft.input(&input, &state.creation, &state.stats_cfg, &state.world.object_registry) {
-        Outcome::Continue(text) => {
+        Outcome::Continue(mut text) => {
+            let now = rustmud::clock::unix_ms_now();
+            if let Some(refused) = send_creation_description(client_id, &account_id, &mut draft, state, now) {
+                text = refused;
+            }
             send(writer, GatewayMsg::Output { client_id, text }).await;
             Some(SessionState::Creating { account_id, draft })
         }
@@ -236,6 +243,81 @@ pub(super) async fn on_creating(
         }
         Outcome::Finish => finish_character(client_id, account_id, *draft, state, sessions, writer).await,
     }
+}
+
+/// Who a creation description is for. Connection numbers start again when
+/// the gateway restarts, so the account and name are checked as well.
+fn creation_key(account_id: &str, draft: &Draft) -> String {
+    format!("creation:{account_id}:{}", draft.name.to_lowercase())
+}
+
+/// Sends the description request the player just asked for, if any. Returns
+/// the screen to show instead when the account's hourly limit refuses it.
+fn send_creation_description(client_id: u32, account_id: &str, draft: &mut Draft, state: &mut GameState, now: u64)
+    -> Option<String>
+{
+    let request = draft.take_description_request()?;
+    if let Some(wait) = rustmud::describe::creation_limit(state, account_id, now) {
+        draft.description_reply(request, Err(format!("{wait} Type skip to have one written when you arrive.")));
+        return Some(draft.screen(&state.creation, &state.stats_cfg, &state.world.object_registry));
+    }
+    let (system, user) = draft.description_prompt(&state.creation, &state.world.object_registry);
+    state.ai_queue.push(rustmud::ai::AiRequest {
+        use_name: rustmud::describe::USE.to_string(),
+        client_id,
+        character_id: creation_key(account_id, draft),
+        purpose: rustmud::ai::Purpose::CreationDescription { request },
+        system,
+        user,
+    });
+    None
+}
+
+/// Hands a description written during creation to the player still waiting
+/// for it, and returns the screen to show them.
+fn apply_creation_reply(reply: rustmud::ai::AiReply, request: u64, state: &GameState,
+                        sessions: &mut HashMap<u32, SessionState>) -> Option<String> {
+    let Some(SessionState::Creating { account_id, draft }) = sessions.get_mut(&reply.client_id) else { return None };
+    if reply.character_id != creation_key(account_id, draft) {
+        return None;
+    }
+    let result = reply.result.map_err(|_| "Your description couldn't be written just now.".to_string());
+    draft.description_reply(request, result)
+        .then(|| draft.screen(&state.creation, &state.stats_cfg, &state.world.object_registry))
+}
+
+/// The creation request a reply answers, if it is one: such replies go to the
+/// creation session, not to a player in the game.
+pub(super) fn creation_request(reply: &rustmud::ai::AiReply) -> Option<u64> {
+    match reply.purpose {
+        rustmud::ai::Purpose::CreationDescription { request } => Some(request),
+        _ => None,
+    }
+}
+
+pub(super) async fn on_creation_reply(
+    reply:    rustmud::ai::AiReply,
+    request:  u64,
+    state:    &GameState,
+    sessions: &mut HashMap<u32, SessionState>,
+    writer:   &mut tokio::net::unix::OwnedWriteHalf,
+) {
+    let client_id = reply.client_id;
+    if let Some(text) = apply_creation_reply(reply, request, state, sessions) {
+        send(writer, GatewayMsg::Output { client_id, text }).await;
+    }
+}
+
+/// A new character arrives with the description accepted at creation, or
+/// with their facts kept for the one the game writes.
+fn give_description(client_id: u32, draft: &Draft, state: &mut GameState) {
+    if let Some(p) = state.players.get_mut(&client_id) {
+        match draft.description() {
+            Some(text) => p.description = Some(text.to_string()),
+            None       => p.description_facts = draft.facts.clone(),
+        }
+    }
+    rustmud::describe::ensure_description(state, client_id);
 }
 
 async fn finish_character(
@@ -320,10 +402,7 @@ async fn finish_character(
             if let Some(sheet) = &draft.stats {
                 state.start_stats(client_id, &sheet.bought);
             }
-            if let Some(p) = state.players.get_mut(&client_id) {
-                p.description_facts = draft.facts.clone();
-            }
-            rustmud::describe::ensure_description(state, client_id);
+            give_description(client_id, &draft, state);
             if draft.facts.is_some() && !state.ai.has_use(rustmud::describe::USE) {
                 send(writer, GatewayMsg::Output { client_id, text: "Descriptions can't be written from your \
                     facts right now, so you have a plain one for the moment. Your facts are kept and used \
@@ -388,7 +467,7 @@ fn is_valid_char_name(s: &str) -> bool {
 fn named_draft(draft: Option<Box<Draft>>, name: String) -> Box<Draft> {
     match draft {
         Some(mut d) => {
-            d.name = name;
+            d.rename(name);
             d
         }
         None => Box::new(Draft::new(name)),
@@ -414,6 +493,90 @@ mod tests {
         let mut a: AccountFile = serde_json::from_str(r#"{"username":"a","password_hash":"x"}"#).unwrap();
         a.characters = names.iter().map(|n| CharacterRef { id: n.to_lowercase(), name: n.to_string() }).collect();
         a
+    }
+
+    /// A draft at the Description step with `facts` given, AI on.
+    fn describing(state: &GameState) -> Box<Draft> {
+        let mut d = Box::new(Draft::new("Ann"));
+        d.enable_ai_description();
+        for input in ["done", "1", "suggested", "done", "1 2 3 4 5"] {
+            d.input(input, &state.creation, &state.stats_cfg, &state.world.object_registry);
+        }
+        while d.step != Step::Facts {
+            d.input("skip", &state.creation, &state.stats_cfg, &state.world.object_registry);
+        }
+        d.input("wiry", &state.creation, &state.stats_cfg, &state.world.object_registry);
+        assert_eq!(d.step, Step::Description);
+        d
+    }
+
+    fn game_state() -> GameState {
+        let mut state = state_with_player();
+        state.creation = rustmud::creation::CreationConfig::load(Path::new(CREATION_CONFIG)).unwrap();
+        state.stats_cfg = rustmud::stats::StatsConfig::load(Path::new(STATS_CONFIG)).unwrap();
+        state.world.object_registry = rustmud::world::loader::load_world(Path::new("data")).unwrap().object_registry;
+        state
+    }
+
+    fn reply(client_id: u32, key: &str, request: u64, result: Result<&str, &str>) -> rustmud::ai::AiReply {
+        rustmud::ai::AiReply {
+            client_id, character_id: key.into(), purpose: rustmud::ai::Purpose::CreationDescription { request },
+            result: result.map(Into::into).map_err(Into::into),
+        }
+    }
+
+    #[test]
+    fn a_creation_description_is_queued_and_its_reply_reaches_only_that_draft() {
+        let mut state = game_state();
+        let mut draft = describing(&state);
+        assert_eq!(send_creation_description(7, "acct", &mut draft, &mut state, 0), None);
+        assert_eq!(state.ai_queue.len(), 1);
+        assert!(state.ai_queue[0].user.contains("<facts>\nwiry"));
+        let key = state.ai_queue[0].character_id.clone();
+        let rustmud::ai::Purpose::CreationDescription { request } = state.ai_queue[0].purpose else { panic!() };
+        let mut sessions = HashMap::from([(7, SessionState::Creating { account_id: "acct".into(), draft })]);
+        let theirs = reply(7, "creation:other:ann", request, Ok("Theirs."));
+        assert_eq!(apply_creation_reply(theirs, request, &state, &mut sessions), None,
+                   "another account's reply on a reused connection number");
+        assert_eq!(apply_creation_reply(reply(8, &key, request, Ok("A.")), request, &state, &mut sessions), None,
+                   "no such session");
+        let ours = reply(7, &key, request, Ok("A wiry figure."));
+        assert_eq!(creation_request(&ours), Some(request), "routed to the creation session");
+        let shown = apply_creation_reply(ours, request, &state, &mut sessions).unwrap();
+        assert!(shown.contains("A wiry figure."), "{shown}");
+        let in_game = rustmud::ai::AiReply { client_id: 7, character_id: "ann".into(),
+            purpose: rustmud::ai::Purpose::ProposedDescription, result: Ok("x".into()) };
+        assert_eq!(creation_request(&in_game), None, "in-game replies go to describe::on_reply");
+    }
+
+    #[test]
+    fn the_account_limit_refuses_a_creation_description_with_a_note() {
+        let mut state = game_state();
+        for _ in 0..rustmud::describe::RATE_MAX {
+            rustmud::describe::creation_limit(&mut state, "acct", 0);
+        }
+        let mut draft = describing(&state);
+        let shown = send_creation_description(7, "acct", &mut draft, &mut state, 0).unwrap();
+        assert!(shown.contains("descriptions written an hour") && shown.contains("skip"), "{shown}");
+        assert!(state.ai_queue.is_empty());
+    }
+
+    #[test]
+    fn a_new_character_arrives_with_the_accepted_description_or_their_facts() {
+        let mut state = game_state();
+        let mut draft = describing(&state);
+        let request = draft.take_description_request().unwrap();
+        draft.description_reply(request, Ok("A wiry figure.".into()));
+        draft.input("accept", &state.creation, &state.stats_cfg, &state.world.object_registry);
+        give_description(1, &draft, &mut state);
+        assert_eq!(state.players[&1].description.as_deref(), Some("A wiry figure."));
+        assert!(state.ai_queue.is_empty(), "no further call");
+
+        let mut state = game_state();
+        let mut draft = describing(&state);
+        draft.input("skip", &state.creation, &state.stats_cfg, &state.world.object_registry);
+        give_description(1, &draft, &mut state);
+        assert_eq!(state.players[&1].description_facts.as_deref(), Some("wiry"));
     }
 
     #[test]

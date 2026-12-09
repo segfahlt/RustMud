@@ -136,7 +136,7 @@ data/
   buildings/       # Interior room clusters — committed to git
   objects/         # Shared object templates (clothing, weapons, accessories) — committed to git
   npcs/            # NPC definitions — committed to git
-  world/           # World map (`map.txt`) and global config (`ai.json`, `clock.json`, `creation.json`, `stats.json`, `skills.json`)
+  world/           # World map (`map.txt`) and global config (`ai.json`, `clock.json`, `creation.json`, `stats.json`, `skills.json`, `help.json`)
   state/           # Runtime — room ID sequence; players/ holds per-player save files (gitignored)
   accounts/        # Runtime — gitignored
   characters/      # Runtime — gitignored

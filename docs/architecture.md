@@ -113,6 +113,7 @@ All writes are atomic: write a temp file, fsync, rename over the target, fsync t
 | `data/world/clock.json` | Game clock settings and time-of-day phases |
 | `data/world/creation.json` | Character creation professions, kits, and Earth items |
 | `data/world/skills.json` | Every skill (era, group, stats, description, untrained use, Attunement needed), ranks, groups, eras, the cap, profession starting skills |
+| `data/world/help.json` | Help topics that are not commands: name, keywords, text with `{placeholders}` filled from `stats.json` and `skills.json`, the stat whose skills are listed, see also. Checked at startup: no keyword may hide a command's help |
 | `data/world/stats.json` | Point-buy costs and budget, profession stat bonuses and suggested spreads, vitals formulas, caps, attunement stages |
 
 ### Key invariants

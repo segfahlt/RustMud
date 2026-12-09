@@ -17,6 +17,7 @@ pub mod pager;
 pub mod persist;
 pub mod prefs;
 pub mod proto;
+pub mod help;
 pub mod skills;
 pub mod stats;
 pub mod telnet;

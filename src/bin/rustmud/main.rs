@@ -63,6 +63,7 @@ const CLOCK_CONFIG: &str = "data/world/clock.json";
 const CREATION_CONFIG: &str = "data/world/creation.json";
 const STATS_CONFIG: &str = "data/world/stats.json";
 const SKILLS_CONFIG: &str = "data/world/skills.json";
+const HELP_TOPICS: &str = "data/world/help.json";
 
 #[tokio::main]
 async fn main() {

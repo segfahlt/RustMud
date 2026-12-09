@@ -230,6 +230,8 @@ pub enum Step {
     Describe(usize),
     /// What others notice: the facts the first description is written from.
     Facts,
+    /// The AI's description, to accept, retry or refine before entering the game.
+    Description,
     Confirm,
 }
 
@@ -251,7 +253,23 @@ pub struct Draft {
     pub stats:      Option<PointBuy>,
     /// None when skipped: the description is then written from the appearance alone.
     pub facts:      Option<String>,
+    /// Whether the AI can write the description during creation; set by the server.
+    ai_description: bool,
+    /// The latest proposed description. Kept only if the player accepts it.
+    description:    Option<String>,
+    /// The request being written; a reply to any other is stale and dropped.
+    writing:        Option<u64>,
+    /// Why the last request gave nothing, shown until the next one.
+    description_note: Option<String>,
+    /// A request begun here that the server has not yet sent.
+    unsent:         Option<u64>,
+    requests:       u32,
+    /// Where this draft's request numbers start: no two drafts share one, so a
+    /// late reply to an abandoned draft can't match a new one.
+    request_base:   u64,
 }
+
+static NEXT_DRAFT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 pub enum Outcome {
     /// Still creating; show this text.
@@ -262,11 +280,11 @@ pub enum Outcome {
     Cancel,
 }
 
-const FACTS_PROMPT: &str = "{W}=== What do others notice about you? ==={/}\n\
-List a few things someone would see: build, hair, clothes, marks, habits. Your\n\
+const FACTS_PROMPT: &str = "{C}=== {W}What do others notice about you?{C} ==={/}\n\
+List a few things someone would see: build, face, hair, eyes, marks, scars. Your\n\
 description is written from these and your appearance, and you can change it\n\
 later with 'describe'.\n\
-Example: tall, shaved head, scar through left eyebrow, always chewing something\n\n\
+Example: tall, shaved head, scar through left eyebrow, crooked nose\n\n\
 Type your facts, {G}skip{/} to let your appearance speak for itself, or {G}back{/}: ";
 
 const CANCEL_HINT: &str = "Type {G}cancel{/} to stop without creating the character. Where you write your\n\
@@ -282,10 +300,30 @@ impl Draft {
             appearance: Appearance::random(&mut rand::thread_rng()),
             stats:      None,
             facts:      None,
+            ai_description: false,
+            description: None,
+            writing:    None,
+            description_note: None,
+            unsent:     None,
+            requests:   0,
+            request_base: NEXT_DRAFT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) << 32,
         }
     }
 
     pub fn screen(&self, cfg: &CreationConfig, stats: &StatsConfig, registry: &ObjectRegistry) -> String {
+        let title = match self.step {
+            Step::Appearance | Step::AppearanceField(_) => "Appearance",
+            Step::Profession                            => "Profession",
+            Step::Stats                                 => "Stats",
+            Step::Items | Step::Describe(_)             => "Personal items",
+            Step::Facts                                 => "What others notice",
+            Step::Description                           => "Description",
+            Step::Confirm                               => "Summary",
+        };
+        format!("{}{}", step_rule(title), self.step_screen(cfg, stats, registry))
+    }
+
+    fn step_screen(&self, cfg: &CreationConfig, stats: &StatsConfig, registry: &ObjectRegistry) -> String {
         match self.step {
             Step::Appearance  => appearance_menu(&self.appearance),
             Step::AppearanceField(f) => Appearance::field_prompt(f),
@@ -299,6 +337,7 @@ impl Draft {
             Step::Items       => item_menu(cfg, &self.picks),
             Step::Describe(i) => describe_prompt(cfg, &self.picks[i]),
             Step::Facts       => FACTS_PROMPT.to_string(),
+            Step::Description => self.description_screen(),
             Step::Confirm     => self.summary(cfg, stats, registry),
         }
     }
@@ -335,17 +374,24 @@ impl Draft {
             Step::Items       => self.choose_items(input, cfg),
             Step::Describe(i) => self.describe(i, input, cfg),
             Step::Facts       => self.choose_facts(input, cfg),
+            Step::Description => self.choose_description(input),
             Step::Confirm     => match input.to_lowercase().as_str() {
                 "yes" | "y" => return Outcome::Finish,
-                "restart"   => {
-                    let appearance = self.appearance.clone();
-                    *self = Draft::new(self.name.clone());
-                    self.appearance = appearance;
+                "back"      => {
+                    self.step = if self.ai_description { Step::Description } else { Step::Facts };
                     String::new()
                 }
-                _ => "{R}Type 'yes' to create this character, or 'restart' to choose again.{/}\n".to_string(),
+                "restart"   => {
+                    let kept = (self.appearance.clone(), self.ai_description, self.requests, self.request_base);
+                    *self = Draft::new(self.name.clone());
+                    (self.appearance, self.ai_description, self.requests, self.request_base) = kept;
+                    String::new()
+                }
+                _ => "{R}Type 'yes' to create this character, 'back' to change it, or 'restart'.{/}\n".to_string(),
             },
         };
+        // The screen's rules bring their own blank lines, so a note's trailing ones would add more.
+        let note = if note.is_empty() { note } else { format!("{}\n", note.trim_end_matches('\n')) };
         Outcome::Continue(format!("{note}{}", self.screen(cfg, stats, registry)))
     }
 
@@ -562,8 +608,118 @@ impl Draft {
         } else {
             self.facts = Some(input.to_string());
         }
-        self.step = Step::Confirm;
+        if self.ai_description {
+            self.description = None;
+            self.step = Step::Description;
+            self.begin_description();
+        } else {
+            self.step = Step::Confirm;
+        }
         String::new()
+    }
+
+    fn choose_description(&mut self, input: &str) -> String {
+        match input.to_lowercase().as_str() {
+            "back" => {
+                self.writing = None;
+                self.step = Step::Facts;
+            }
+            "skip" => {
+                self.writing = None;
+                self.description = None;
+                self.description_note = None;
+                self.step = Step::Confirm;
+            }
+            _ if self.writing.is_some() => return "{y}Your description is still being written.{/}\n\n".to_string(),
+            "accept" | "yes" if self.description.is_some() => {
+                self.description_note = None;
+                self.step = Step::Confirm;
+            }
+            "retry" => self.begin_description(),
+            _ => return "{R}Type accept, retry, back or skip.{/}\n\n".to_string(),
+        }
+        String::new()
+    }
+
+    pub fn enable_ai_description(&mut self) {
+        self.ai_description = true;
+    }
+
+    pub fn description(&self) -> Option<&str> {
+        self.description.as_deref()
+    }
+
+    /// The prompt asks the model to avoid the name, so a description usually
+    /// survives a rename; one that slipped the old name in does not.
+    pub fn rename(&mut self, name: String) {
+        let old = self.name.to_lowercase();
+        if self.description.as_deref().is_some_and(|d| d.to_lowercase().contains(&old)) {
+            self.description = None;
+        }
+        self.name = name;
+    }
+
+    fn begin_description(&mut self) {
+        self.requests += 1;
+        self.writing = Some(self.request_base + u64::from(self.requests));
+        self.unsent = self.writing;
+        self.description_note = None;
+    }
+
+    /// The request the player just asked for, for the server to send: its
+    /// number, which the reply must bring back.
+    pub fn take_description_request(&mut self) -> Option<u64> {
+        self.unsent.take()
+    }
+
+    /// Takes the answer to `request`: the description, or a note for the player
+    /// on why there is none. False if the player has moved on and it was dropped.
+    pub fn description_reply(&mut self, request: u64, result: Result<String, String>) -> bool {
+        if self.writing != Some(request) || self.step != Step::Description {
+            return false;
+        }
+        self.writing = None;
+        match result {
+            Ok(text) => self.description = Some(text),
+            Err(note) => self.description_note = Some(note),
+        }
+        true
+    }
+
+    /// The prompt for the description, from everything chosen so far.
+    pub fn description_prompt(&self, cfg: &CreationConfig, registry: &ObjectRegistry) -> (String, String) {
+        let profession = self.profession.map(|n| cfg.professions[n].name.as_str());
+        let personal: Vec<&str> = self.picks.iter().map(|p| cfg.personal_items[p.item].template_id.as_str()).collect();
+        let mut items: Vec<String> = build_locker(self, "", cfg, registry).iter()
+            .filter(|o| personal.contains(&o.template_id.as_str()))
+            .map(|o| crate::color::colorize(o.short(registry), false))
+            .collect();
+        items.dedup();
+        crate::ai::initial_prompt(&self.name, profession, &items, Some(&self.appearance.prompt_lines()),
+                                  self.facts.as_deref())
+    }
+
+    fn description_screen(&self) -> String {
+        let mut out = banner("Your description");
+        if self.writing.is_some() {
+            out.push_str("Writing your description from your appearance, profession and facts...\n\
+                It appears here in a moment. Meanwhile, {G}back{/} changes your facts and {G}skip{/}\n\
+                leaves it to be written when you arrive.\n");
+            return out;
+        }
+        if let Some(note) = &self.description_note {
+            out.push_str(&format!("{{R}}{note}{{/}}\n\n"));
+        }
+        if let Some(text) = &self.description {
+            out.push_str(&format!("This is what others see when they look at you:\n\n{}\n\
+                Type {{G}}accept{{/}} to use it, {{G}}retry{{/}} for another version, {{G}}back{{/}} to change your\n\
+                facts, or {{G}}skip{{/}} to have one written when you arrive: ",
+                crate::help::wrap(&escape_player_text(text), "  ", "  ")));
+        } else {
+            out.push_str("Type {G}retry{/} to try again, {G}back{/} to change your facts, or {G}skip{/} to have\n\
+                one written when you arrive: ");
+        }
+        out
     }
 
     fn summary(&self, cfg: &CreationConfig, stats: &StatsConfig, registry: &ObjectRegistry) -> String {
@@ -592,7 +748,11 @@ impl Draft {
         }
         let facts = self.facts.as_deref().map_or("(none: written from your appearance)".to_string(), escape_player_text);
         out.push_str(&format!("\n{{C}}Others notice:{{/}} {facts}\n"));
-        out.push_str("\nType {G}yes{/} to create this character, or {G}restart{/} to choose again: ");
+        let description = self.description.as_deref().map_or("(written when you arrive)".to_string(), escape_player_text);
+        out.push_str(&format!("\n{{C}}Description:{{/}}\n{}", crate::help::wrap(&description, "  ", "  ")));
+        let back = if self.ai_description { "the description" } else { "what others notice" };
+        out.push_str(&format!("\nType {{G}}yes{{/}} to create this character, {{G}}back{{/}} to change {back},\n\
+            or {{G}}restart{{/}} to choose again: "));
         out
     }
 }
@@ -604,6 +764,14 @@ fn pick_number(word: &str, count: usize) -> Option<usize> {
 fn kit_line(registry: &ObjectRegistry, template_id: &str, quantity: u32) -> String {
     let short = registry.get(template_id).map_or(template_id, |t| t.short.as_str());
     if quantity > 1 { format!("{short} x{quantity}") } else { short.to_string() }
+}
+
+/// A block of rules naming the step, with space around it, so each screen
+/// stands apart from the one before it.
+fn step_rule(title: &str) -> String {
+    let fill = 74usize.saturating_sub(title.chars().count());
+    let full = "─".repeat(78);
+    format!("\n\n{{C}}{full}\n── {{W}}{title}{{C}} {}\n{full}{{/}}\n\n", "─".repeat(fill))
 }
 
 fn banner(title: &str) -> String {
@@ -1219,6 +1387,186 @@ mod tests {
         assert_eq!(rows[1].trim_end(), "  * 2. Paper book                      4. Knowledge chip", "a chosen item is starred");
     }
 
+    impl Draft {
+        /// The id of this draft's `n`th request.
+        fn id(&self, n: u32) -> u64 {
+            self.request_base + u64::from(n)
+        }
+    }
+
+    /// A draft at the Description step, its first request taken.
+    fn at_description(facts: &str) -> Draft {
+        let mut d = at_profession("Ann");
+        d.enable_ai_description();
+        run(&mut d, &["1", "suggested", "done", "3 1", "skip", facts]);
+        assert_eq!(d.step, Step::Description);
+        assert_eq!(d.take_description_request(), Some(d.id(1)));
+        d
+    }
+
+    fn screen(d: &Draft) -> String {
+        d.screen(&config(), &crate::stats::test_support::config(), &registry())
+    }
+
+    #[test]
+    fn with_ai_the_description_is_written_and_accepted_before_the_summary() {
+        let mut d = at_description("wiry");
+        assert_eq!(d.take_description_request(), None, "one request per ask");
+        assert!(screen(&d).contains("Writing your description"));
+        assert!(run(&mut d, &["accept"]).contains("still being written"));
+        assert_eq!(d.step, Step::Description);
+        assert!(d.description_reply(d.id(1), Ok("A wiry {r}figure.".into())));
+        let out = screen(&d);
+        assert!(out.contains("  A wiry {{r}figure.") && out.contains("accept"), "escaped and offered: {out}");
+        let out = run(&mut d, &["accept"]);
+        assert_eq!(d.step, Step::Confirm);
+        assert!(out.contains("Description:{/}\n  A wiry {{r}figure."), "{out}");
+    }
+
+    #[test]
+    fn new_facts_drop_the_old_description_even_if_the_new_one_fails() {
+        let mut d = at_description("wiry");
+        d.description_reply(d.id(1), Ok("A wiry figure.".into()));
+        run(&mut d, &["back", "stocky"]);
+        d.description_reply(d.id(2), Err("Couldn't.".into()));
+        assert!(!screen(&d).contains("A wiry figure"));
+        assert!(run(&mut d, &["accept"]).contains("Type accept, retry"), "nothing to accept");
+    }
+
+    #[test]
+    fn an_old_failure_note_is_not_shown_again_after_accepting() {
+        let mut d = at_description("wiry");
+        d.description_reply(d.id(1), Ok("A figure.".into()));
+        run(&mut d, &["retry"]);
+        d.description_reply(d.id(2), Err("Couldn't.".into()));
+        assert!(screen(&d).contains("Couldn't."), "kept while it matters");
+        run(&mut d, &["accept", "back"]);
+        assert!(!screen(&d).contains("Couldn't."));
+    }
+
+    #[test]
+    fn a_new_name_keeps_the_description_unless_it_names_the_old_one() {
+        let mut d = at_description("wiry");
+        d.description_reply(d.id(1), Ok("Ann's look.".into()));
+        run(&mut d, &["accept"]);
+        d.rename("Anne".into());
+        assert_eq!(d.description(), None, "it named the old name");
+        let mut d = at_description("wiry");
+        d.description_reply(d.id(1), Ok("A wiry figure.".into()));
+        run(&mut d, &["accept"]);
+        d.rename("Anne".into());
+        assert_eq!(d.description(), Some("A wiry figure."), "kept: nothing in it depends on the name");
+    }
+
+    #[test]
+    fn the_summary_back_hint_names_where_back_goes() {
+        let mut d = at_profession("Ann");
+        let out = run(&mut d, &["1", "suggested", "done", "3 1", "skip", "wiry"]);
+        assert!(out.contains("to change what others notice"), "{out}");
+        let mut d = at_description("wiry");
+        d.description_reply(d.id(1), Ok("A figure.".into()));
+        assert!(run(&mut d, &["accept"]).contains("to change the description"));
+    }
+
+    #[test]
+    fn a_new_draft_never_reuses_an_abandoned_drafts_request_numbers() {
+        let old = at_description("wiry");
+        let mut new = at_description("stocky");
+        assert_ne!(old.id(1), new.id(1));
+        assert!(!new.description_reply(old.id(1), Ok("A wiry figure.".into())));
+        assert!(new.description_reply(new.id(1), Ok("A stocky figure.".into())));
+    }
+
+    #[test]
+    fn skip_works_while_the_description_is_being_written() {
+        let mut d = at_description("wiry");
+        run(&mut d, &["skip"]);
+        assert_eq!((d.step.clone(), d.description()), (Step::Confirm, None));
+        assert!(!d.description_reply(d.id(1), Ok("Late.".into())), "the late reply is dropped");
+    }
+
+    #[test]
+    fn retry_asks_again_and_a_stale_reply_is_dropped() {
+        let mut d = at_description("wiry");
+        assert!(d.description_reply(d.id(1), Ok("First.".into())));
+        run(&mut d, &["retry"]);
+        assert_eq!(d.take_description_request(), Some(d.id(2)));
+        assert!(!d.description_reply(d.id(1), Ok("Late.".into())), "an old request's reply");
+        assert!(d.description_reply(d.id(2), Ok("Second.".into())));
+        assert_eq!(d.description.as_deref(), Some("Second."));
+    }
+
+    #[test]
+    fn back_changes_the_facts_and_asks_for_a_new_description() {
+        let mut d = at_description("wiry");
+        run(&mut d, &["back"]);
+        assert_eq!(d.step, Step::Facts);
+        assert!(!d.description_reply(d.id(1), Ok("Late.".into())), "the player moved on");
+        let out = run(&mut d, &["stocky, red beard"]);
+        assert!(out.contains("Writing your description"), "the screen says so at once: {out}");
+        assert_eq!((d.step.clone(), d.facts.as_deref()), (Step::Description, Some("stocky, red beard")));
+        assert_eq!(d.take_description_request(), Some(d.id(2)));
+    }
+
+    #[test]
+    fn a_failed_description_says_so_and_can_be_retried_or_skipped() {
+        let mut d = at_description("wiry");
+        assert!(d.description_reply(d.id(1), Err("Your description couldn't be written just now.".into())));
+        let out = screen(&d);
+        assert!(out.contains("couldn't be written") && out.contains("retry") && !out.contains("accept"), "{out}");
+        assert!(run(&mut d, &["accept"]).contains("Type accept, retry"), "nothing to accept");
+        let out = run(&mut d, &["skip"]);
+        assert_eq!((d.step.clone(), d.description.clone()), (Step::Confirm, None));
+        assert!(out.contains("Description:{/}\n  (written when you arrive)"), "{out}");
+    }
+
+    #[test]
+    fn the_summary_goes_back_to_the_description_and_restart_keeps_the_count() {
+        let mut d = at_description("wiry");
+        d.description_reply(d.id(1), Ok("A figure.".into()));
+        run(&mut d, &["accept", "back"]);
+        assert_eq!(d.step, Step::Description);
+        run(&mut d, &["accept", "restart"]);
+        assert!(d.ai_description, "kept");
+        assert_eq!(d.description, None);
+        d.begin_description();
+        assert_eq!(d.take_description_request(), Some(d.id(2)), "numbers never repeat, so an old reply can't match");
+    }
+
+    #[test]
+    fn without_ai_the_summary_goes_back_to_the_facts() {
+        let mut d = at_profession("Ann");
+        run(&mut d, &["1", "suggested", "done", "3 1", "skip", "wiry", "back"]);
+        assert_eq!(d.step, Step::Facts);
+        assert_eq!(d.take_description_request(), None);
+    }
+
+    #[test]
+    fn the_description_prompt_has_the_name_items_appearance_and_facts() {
+        let d = at_description("wiry, burn scar");
+        let (_, user) = d.description_prompt(&config(), &registry());
+        assert!(user.contains("Character name: Ann") && user.contains("<facts>\nwiry, burn scar"), "{user}");
+        assert!(user.contains("<belongings>") && user.contains("<appearance>"), "{user}");
+        assert!(user.contains("Military / Security"), "{user}");
+    }
+
+    #[test]
+    fn every_step_starts_with_a_rule_naming_it() {
+        let mut d = at_profession("Ann");
+        d.enable_ai_description();
+        let mut seen = vec![];
+        for input in ["1", "suggested", "done", "3 1", "skip", "wiry"] {
+            let out = crate::color::colorize(&run(&mut d, &[input]), false);
+            let rule = out.lines().find(|l| l.starts_with("── ")).unwrap_or_else(|| panic!("no rule: {out}"));
+            seen.push(rule.trim_end_matches(['─', ' ']).trim_start_matches("── ").to_string());
+        }
+        assert_eq!(seen, ["Stats", "Stats", "Personal items", "Personal items", "What others notice", "Description"]);
+        let out = crate::color::colorize(&run(&mut at_profession("Ann"), &["1"]), false);
+        let full = "─".repeat(78);
+        assert!(out.contains(&format!(".\n\n\n{full}\n── Stats ")), "two blank lines between a note and the rules: {out:?}");
+        assert!(out.contains(&format!("\n{full}\n\n")), "a blank line after the rules");
+    }
+
     #[test]
     fn shipped_menus_fit_eighty_columns() {
         let world = crate::world::loader::load_world(Path::new("data")).unwrap();
@@ -1232,6 +1580,24 @@ mod tests {
             screens.push(d.screen(&cfg, &stats, reg));
         }
         assert_eq!(d.step, Step::Items);
+        for input in ["1 5 7 9 17", "skip"] {
+            d.input(input, &cfg, &stats, reg);
+        }
+        d.enable_ai_description();
+        d.step = Step::Description;
+        d.begin_description();
+        let request = d.take_description_request().unwrap();
+        screens.push(d.screen(&cfg, &stats, reg));
+        d.description_reply(request, Err("Your description couldn't be written just now.".into()));
+        screens.push(d.screen(&cfg, &stats, reg));
+        d.begin_description();
+        let next = d.take_description_request().unwrap();
+        let long = "A tall, rangy figure with weathered skin and close-cropped grey hair. ".repeat(6);
+        assert!(long.len() > 400);
+        d.description_reply(next, Ok(long));
+        screens.push(d.screen(&cfg, &stats, reg));
+        d.step = Step::Confirm;
+        screens.push(d.screen(&cfg, &stats, reg));
         for screen in screens {
             for line in crate::color::colorize(&screen, false).lines() {
                 assert!(line.trim_end().chars().count() <= 80, "too wide: {line}");

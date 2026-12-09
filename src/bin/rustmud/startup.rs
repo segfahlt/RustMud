@@ -49,6 +49,17 @@ pub(super) fn load_game() -> (GameState, WorldSave, AiRunner) {
         }
         std::process::exit(1);
     }
+    let help_topics = rustmud::help::HelpTopics::load(Path::new(HELP_TOPICS)).unwrap_or_else(|e| {
+        eprintln!("Error loading help topics: {e}");
+        std::process::exit(1);
+    });
+    let help_errors = help_topics.validate(&stats_cfg, &skills_cfg);
+    if !help_errors.is_empty() {
+        for e in &help_errors {
+            eprintln!("{HELP_TOPICS}: {e}");
+        }
+        std::process::exit(1);
+    }
 
     let mut save = load_world_save(Path::new(SAVE_PATH)).unwrap_or_else(|e| {
         eprintln!("Error loading save file {SAVE_PATH}: {e}");
@@ -93,11 +104,12 @@ pub(super) fn load_game() -> (GameState, WorldSave, AiRunner) {
         }
     }
 
-    let mut state    = GameState::new(world);
-    state.creation   = creation;
-    state.stats_cfg  = stats_cfg;
-    state.skills_cfg = skills_cfg;
-    state.ai         = ai_cfg.clone();
+    let mut state     = GameState::new(world);
+    state.creation    = creation;
+    state.stats_cfg   = stats_cfg;
+    state.skills_cfg  = skills_cfg;
+    state.help_topics = help_topics;
+    state.ai          = ai_cfg.clone();
     if ai_cfg.testing {
         eprintln!("AI testing mode is on: per-player AI limits are off ({}).", rustmud::ai::CONFIG_PATH);
     }

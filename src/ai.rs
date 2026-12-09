@@ -87,6 +87,9 @@ pub enum Purpose {
     InitialDescription,
     /// A description proposed from the facts a player gave.
     ProposedDescription,
+    /// A description written during character creation; `request` numbers it
+    /// so a stale reply can be told apart.
+    CreationDescription { request: u64 },
 }
 
 #[derive(Debug, Clone)]

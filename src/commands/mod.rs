@@ -123,7 +123,7 @@ impl fmt::Display for ParseError {
 
 static REGISTRY: OnceLock<Registry> = OnceLock::new();
 
-fn registry() -> &'static Registry {
+pub(crate) fn registry() -> &'static Registry {
     REGISTRY.get_or_init(Registry::build)
 }
 

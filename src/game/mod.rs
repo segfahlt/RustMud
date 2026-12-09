@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 
-use crate::commands::{help_text, Command, OHelpQuery};
+use crate::commands::{Command, OHelpQuery};
 use crate::creation::CreationConfig;
 use crate::clock::{describe_time, format_game_time, unix_ms_now, GameClock, TimeConfig};
 use crate::faction::Faction;
@@ -66,6 +66,7 @@ pub struct GameState {
     pub creation: CreationConfig,
     pub stats_cfg: crate::stats::StatsConfig,
     pub skills_cfg: crate::skills::SkillsConfig,
+    pub help_topics: crate::help::HelpTopics,
     /// GMCP messages (client, message, JSON data) waiting to go out, such as `Room.WrongDir`.
     pub gmcp_out: crate::gmcp::Out,
     /// What each client was last sent over GMCP, so only changes go out.
@@ -105,6 +106,7 @@ impl GameState {
             creation: CreationConfig::default(),
             stats_cfg: crate::stats::StatsConfig::default(),
             skills_cfg: crate::skills::SkillsConfig::default(),
+            help_topics: crate::help::HelpTopics::default(),
             gmcp_out: Vec::new(),
             gmcp_views: HashMap::new(),
             gmcp_clients: std::collections::HashSet::new(),
@@ -594,7 +596,7 @@ pub fn execute(cmd: Command, client_id: u32, state: &mut GameState) -> (String, 
         Command::Ask(text)       => (crate::npcs::cmd_ask(&text, client_id, state), true),
         Command::Ooc(text)       => (cmd_ooc(&text, client_id, state), true),
         Command::FactionChat(text) => (cmd_faction_chat(&text, client_id, state), true),
-        Command::Help(topic)     => (help_text(topic.as_deref()), true),
+        Command::Help(topic)     => (crate::help::cmd_help(topic.as_deref(), state), true),
         Command::OHelp(query)    => (cmd_ohelp(&query, state), true),
         Command::Time            => (describe_time(state.clock.now()), true),
         Command::Score           => (stats::cmd_score(client_id, state), true),
@@ -1372,5 +1374,16 @@ mod tests {
         help_paged(&mut state);
         state.remove_player(CLIENT);
         assert!(state.more.is_empty());
+    }
+
+    #[test]
+    fn help_shows_a_topic_through_execute() {
+        let mut state = make_state();
+        state.help_topics = crate::help::HelpTopics::load(std::path::Path::new("data/world/help.json")).unwrap();
+        state.stats_cfg = crate::stats::StatsConfig::load(std::path::Path::new("data/world/stats.json")).unwrap();
+        let (out, _) = execute(Command::Help(Some("str".into())), CLIENT, &mut state);
+        assert!(out.starts_with("Strength [Topic]\n"), "{out}");
+        let (out, _) = execute(Command::Help(Some("look".into())), CLIENT, &mut state);
+        assert!(out.starts_with("look ["), "commands keep their help: {out}");
     }
 }

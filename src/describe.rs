@@ -133,12 +133,11 @@ fn show(state: &GameState, client_id: u32, character_id: &str) -> String {
         .map_or_else(|| "(none yet)".to_string(), escape_player_text);
     let mut out = format!("{{W}}Your description:{{/}}\n  {current}\n\n\
         To change it, list a few facts others would notice at a glance, separated by commas:\n  \
-        {{G}}describe tall, shaved head, scar through left eyebrow, always chewing something{{/}}\n\
+        {{G}}describe tall, shaved head, scar through left eyebrow, crooked nose{{/}}\n\
         For a longer list, type {{G}}describe edit{{/}} and enter the facts line by line.\n\
         Or type {{G}}describe redo{{/}} for a fresh one written from your appearance.\n\
-        A good description shows what a photograph would: build, face, hair, eyes, marks, scars, \
-        and a habit if you have one. \
-        It doesn't tell a life story, and it doesn't tell anyone how to feel. You don't need to \
+        A good description shows what a photograph would: build, face, hair, eyes, marks and \
+        scars. It doesn't tell a life story, and it doesn't tell anyone how to feel. You don't need to \
         write it yourself: your facts are turned into a description that follows those rules, \
         and you see it before it is used.\n");
     if let Some(text) = state.proposals.get(character_id).and_then(|p| p.text.as_deref()) {
@@ -163,14 +162,35 @@ fn refusal(state: &mut GameState, client_id: u32, character_id: &str, now: u64) 
         return Some("Your description is still being written.\n".to_string());
     }
     let exempt = state.ai.testing || state.players.get(&client_id).is_some_and(|p| p.is_admin);
-    let times = state.describe_times.entry(character_id.to_string()).or_default();
+    over_limit(state, character_id, exempt, now).map(|wait| format!("{wait}\n"))
+}
+
+/// The hourly limit's message, if `key` has reached it.
+fn over_limit(state: &mut GameState, key: &str, exempt: bool, now: u64) -> Option<String> {
+    let times = state.describe_times.entry(key.to_string()).or_default();
     times.retain(|&t| now.saturating_sub(t) < RATE_WINDOW_MS);
-    if times.len() >= RATE_MAX && !exempt {
-        let wait_ms = times.iter().min().map_or(0, |&t| (t + RATE_WINDOW_MS).saturating_sub(now));
-        let minutes = wait_ms.div_ceil(60_000).max(1);
-        return Some(format!("You can have {RATE_MAX} descriptions written an hour. The next one is \
-            available in {minutes} minute{}.\n", if minutes == 1 { "" } else { "s" }));
+    if times.is_empty() {
+        state.describe_times.remove(key);
+        return None;
     }
+    if times.len() < RATE_MAX || exempt {
+        return None;
+    }
+    let wait_ms = times.iter().min().map_or(0, |&t| (t + RATE_WINDOW_MS).saturating_sub(now));
+    let minutes = wait_ms.div_ceil(60_000).max(1);
+    Some(format!("You can have {RATE_MAX} descriptions written an hour. The next one is available in \
+        {minutes} minute{}.", if minutes == 1 { "" } else { "s" }))
+}
+
+/// Counts a description asked for during creation against the account's
+/// hourly limit, so cancelling and starting over gains nothing. The message
+/// if the limit is reached.
+pub fn creation_limit(state: &mut GameState, account_id: &str, now: u64) -> Option<String> {
+    let key = format!("account:{account_id}");
+    if let Some(wait) = over_limit(state, &key, state.ai.testing, now) {
+        return Some(wait);
+    }
+    state.describe_times.entry(key).or_default().push(now);
     None
 }
 
@@ -271,6 +291,7 @@ pub fn on_reply(state: &mut GameState, reply: AiReply) {
                 Err(_) => { p.description.get_or_insert_with(|| ai::fallback_description(&reply.character_id)); }
             }
         }
+        Purpose::CreationDescription { .. } => {}
         Purpose::ProposedDescription => {
             let Some(prop) = state.proposals.get_mut(&reply.character_id) else { return };
             match reply.result {
@@ -282,7 +303,7 @@ pub fn on_reply(state: &mut GameState, reply: AiReply) {
                     state.proposals.remove(&reply.character_id);
                     state.push_outbox(client_id, late(
                         "Those facts don't describe anything others could see. Try a few details \
-                         such as build, hair, clothes or habits. Your description is unchanged.\n"));
+                         such as build, hair, eyes or scars. Your description is unchanged.\n"));
                 }
                 Ok(text) => {
                     let shown = late(&proposal_text(&text));
@@ -606,6 +627,27 @@ mod tests {
         assert!(later.ai_queue[0].user.contains("wiry, burn scar"), "the next login asks with them again");
         on_reply(&mut later, reply(Purpose::InitialDescription, Ok("A wiry figure.")));
         assert_eq!(later.players[&ME].description_facts, None);
+    }
+
+    #[test]
+    fn creation_descriptions_count_against_the_account_hourly_limit() {
+        let mut s = state(true);
+        for _ in 0..RATE_MAX {
+            assert_eq!(creation_limit(&mut s, "acct", 0), None);
+        }
+        let wait = creation_limit(&mut s, "acct", 0).unwrap();
+        assert!(wait.contains("available in 60 minutes"), "{wait}");
+        assert_eq!(creation_limit(&mut s, "other", 0), None, "per account");
+        assert_eq!(creation_limit(&mut s, "acct", RATE_WINDOW_MS), None, "the hour has passed");
+        s.describe_times.clear();
+        creation_limit(&mut s, "idle", 0);
+        over_limit(&mut s, "account:idle", false, RATE_WINDOW_MS);
+        assert!(!s.describe_times.contains_key("account:idle"), "an idle account's entry goes");
+        s.ai.testing = true;
+        for _ in 0..RATE_MAX {
+            creation_limit(&mut s, "acct", RATE_WINDOW_MS);
+        }
+        assert_eq!(creation_limit(&mut s, "acct", RATE_WINDOW_MS), None, "testing lifts it");
     }
 
     #[test]

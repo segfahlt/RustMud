@@ -1,0 +1,143 @@
+{
+  "topics": [
+    {
+      "name": "Stats",
+      "keywords": ["stat total", "abilities"],
+      "text": [
+        "Your six stats are Strength, Dexterity, Constitution, Intelligence, Wisdom and Charisma. At creation each starts at {buy_base}; you spend {buy_budget} points to buy them up to {buy_max}, and your profession adds +2 to one and +1 to another.",
+        "There are no levels. Stats rise through use of the skills they govern, low stats more easily than high ones. No stat goes above {stat_max}, and the six together (the stat total on the score screen) go no higher than {total_max}.",
+        "Each stat shows a direction: ▲ may rise, ▼ gives up points to rising stats once the total is at its cap, ● stays as it is. Set it with 'stat <name> raise', 'lower' or 'lock'.",
+        "Not in the game yet: stats do not grow yet, and most of what they govern (combat, carrying, checks) is still to come. Today Constitution sets your hit points and stamina."
+      ],
+      "see_also": ["modifier", "stat", "score", "pointbuy"]
+    },
+    {
+      "name": "Strength",
+      "keywords": ["str"],
+      "ability": "str",
+      "text": [
+        "Strength (STR) is physical power: hitting hard in close combat, carrying and hauling, digging and mining, and forcing things that resist.",
+        "Not in the game yet: what it governs comes with combat, carrying limits and skill checks."
+      ],
+      "see_also": ["stats", "modifier"]
+    },
+    {
+      "name": "Dexterity",
+      "keywords": ["dex"],
+      "ability": "dex",
+      "text": [
+        "Dexterity (DEX) is quickness and fine control: aim, avoiding blows, moving quietly, picking locks, and delicate work such as surgery and electronics.",
+        "Not in the game yet: what it governs comes with combat and skill checks."
+      ],
+      "see_also": ["stats", "modifier"]
+    },
+    {
+      "name": "Constitution",
+      "keywords": ["con"],
+      "ability": "con",
+      "text": [
+        "Constitution (CON) is toughness: how much punishment you can take, how long you can keep going, and how well you resist toxins and the coherence field's Exposure.",
+        "In the game now: it sets your maximum hit points and stamina."
+      ],
+      "see_also": ["hit points", "stamina", "exposure", "stats"]
+    },
+    {
+      "name": "Intelligence",
+      "keywords": ["int"],
+      "ability": "int",
+      "text": [
+        "Intelligence (INT) is reasoning and learning: technical and scientific skills, analysis, and the quality of most things you make.",
+        "Not in the game yet: what it governs comes with skill checks and crafting."
+      ],
+      "see_also": ["stats", "modifier"]
+    },
+    {
+      "name": "Wisdom",
+      "keywords": ["wis"],
+      "ability": "wis",
+      "text": [
+        "Wisdom (WIS) is awareness and judgement: noticing things, tracking, sensing the coherence field (how quickly Attunement grows), and keeping your Composure.",
+        "Not in the game yet: what it governs comes with skill checks, Attunement and Composure."
+      ],
+      "see_also": ["attunement", "composure", "stats"]
+    },
+    {
+      "name": "Charisma",
+      "keywords": ["cha"],
+      "ability": "cha",
+      "text": [
+        "Charisma (CHA) is presence: persuading, bargaining, leading, and how people react to you.",
+        "Not in the game yet: what it governs comes with skill checks and trade."
+      ],
+      "see_also": ["stats", "modifier"]
+    },
+    {
+      "name": "Modifier",
+      "keywords": ["mod"],
+      "text": [
+        "The number in brackets after a stat, such as (+2), is its modifier: what the stat adds to rolls and checks. It is (stat − 10) ÷ 2, rounded down, so 10 or 11 gives +0, 14 gives +2 and 8 gives −1.",
+        "Not in the game yet: the checks that use it."
+      ],
+      "see_also": ["stats"]
+    },
+    {
+      "name": "Hit points",
+      "keywords": ["hp", "health"],
+      "text": [
+        "Hit points are how much harm you can take. Your maximum is {hp_base} + {hp_per_con} × CON; the Conditioning skill will add to it.",
+        "In the game now: medical kits and similar items restore them. Not in the game yet: healing with rest, food and sleep."
+      ],
+      "see_also": ["constitution", "stamina"]
+    },
+    {
+      "name": "Stamina",
+      "keywords": ["sp"],
+      "text": [
+        "Stamina is how long you can keep up hard effort: moving under a heavy load, fighting, hard work. Your maximum is {stamina_base} + {stamina_per_con} × CON; the Conditioning skill will add to it. It comes back quickly when you rest.",
+        "Not in the game yet: nothing spends stamina yet."
+      ],
+      "see_also": ["constitution", "hit points"]
+    },
+    {
+      "name": "Attunement",
+      "keywords": [],
+      "text": [
+        "Attunement is how far you have grown into the coherence field that runs through this world, from 0 to 100. It grows slowly with time where the field is strong, handling relics, surviving coherence events and exploring ruins; Wisdom speeds it. It does not fall on its own.",
+        "Its stages are {stages}. Each opens something new: a sense of the field at early, residual impressions and the use of relics at developed, and more at high. Some skills need a stage before they can be learned. Being deeply attuned has its costs.",
+        "Not in the game yet: nothing raises Attunement yet."
+      ],
+      "see_also": ["exposure", "friction", "wisdom"]
+    },
+    {
+      "name": "Exposure",
+      "keywords": [],
+      "text": [
+        "Exposure is a short-term dose of the coherence field, like radiation, from 0 to 100. It builds while you are where the field is dense, faster the denser it is; Constitution resists it. It drains away when you leave and rest.",
+        "As it climbs it disorients you, then harms you, then knocks you down. Surviving high Exposure is one way Attunement grows.",
+        "Not in the game yet: Exposure does not change yet."
+      ],
+      "see_also": ["attunement", "constitution", "composure"]
+    },
+    {
+      "name": "Friction",
+      "keywords": [],
+      "text": [
+        "Friction is how foreign you are to this world's ecosystem, from 0 to 100. A new arrival starts at {start_friction}. The more foreign you are, the more readily the planet's creatures notice you and attack.",
+        "It falls as your Attunement grows and as you bond with the life here. It rises while you use loud Earth technology: firearms, engines, powered tools.",
+        "Not in the game yet: Friction does not change or affect creatures yet."
+      ],
+      "see_also": ["attunement"]
+    },
+    {
+      "name": "Composure",
+      "keywords": [],
+      "text": [
+        "Composure is how well you are holding together, from 0 to 100. A new arrival starts at {start_composure}.",
+        "It falls with death (your own, and others' near you), coherence events, high Exposure and high Attunement. It recovers with rest in safe places, company, food and drink; Wisdom helps.",
+        "When it runs low your hands shake, you mishear people and you may see things that are not there. At zero you break down and must recover.",
+        "Not in the game yet: Composure does not change yet."
+      ],
+      "see_also": ["exposure", "attunement", "wisdom"]
+    }
+  ]
+}
