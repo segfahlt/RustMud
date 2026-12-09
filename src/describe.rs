@@ -56,6 +56,7 @@ fn describe_at(arg: DescribeArg, client_id: u32, state: &mut GameState, now: u64
                     state.proposals.remove(&character_id);
                     if let Some(p) = state.players.get_mut(&client_id) {
                         p.description = Some(text.clone());
+                        p.description_facts = None;
                     }
                     format!("Your description is now:\n  {}\n", escape_player_text(&text))
                 }
@@ -186,7 +187,7 @@ fn ask(state: &mut GameState, client_id: u32, character_id: &str, facts: Option<
             let looks = player.and_then(|p| p.appearance.as_ref()).map(|a| a.prompt_lines());
             ai::facts_prompt(&name, facts, looks.as_deref())
         }
-        None => match fresh_prompt(state, client_id) {
+        None => match fresh_prompt(state, client_id, None) {
             Some(parts) => parts,
             None => return String::new(),
         },
@@ -207,20 +208,24 @@ fn ask(state: &mut GameState, client_id: u32, character_id: &str, facts: Option<
 }
 
 /// Gives a character without a description their first one: from the AI when
-/// it is set up, otherwise straight away from word lists.
+/// it is set up, otherwise straight away from word lists. The AI also gets the
+/// facts given at creation, if any. While those facts wait, a word-list
+/// description stands in and the AI is asked again at each login.
 pub fn ensure_description(state: &mut GameState, client_id: u32) {
     let Some(p) = state.players.get(&client_id) else { return };
-    if p.description.is_some() || state.ai_busy.contains(&p.character_id) {
+    let settled = p.description.is_some() && p.description_facts.is_none();
+    if settled || state.ai_busy.contains(&p.character_id) {
         return;
     }
     let character_id = p.character_id.clone();
     if !state.ai.has_use(USE) {
         if let Some(p) = state.players.get_mut(&client_id) {
-            p.description = Some(ai::fallback_description(&character_id));
+            p.description.get_or_insert_with(|| ai::fallback_description(&character_id));
         }
         return;
     }
-    let Some((system, user)) = fresh_prompt(state, client_id) else { return };
+    let facts = p.description_facts.clone();
+    let Some((system, user)) = fresh_prompt(state, client_id, facts.as_deref()) else { return };
     state.ai_busy.insert(character_id.clone());
     state.ai_queue.push(AiRequest {
         use_name: USE.to_string(),
@@ -234,7 +239,7 @@ pub fn ensure_description(state: &mut GameState, client_id: u32) {
 
 /// The prompt for a description written from what the game knows about the
 /// character: appearance, profession and personal items.
-fn fresh_prompt(state: &GameState, client_id: u32) -> Option<(String, String)> {
+fn fresh_prompt(state: &GameState, client_id: u32, facts: Option<&str>) -> Option<(String, String)> {
     let p = state.players.get(&client_id)?;
     let profession = p.profession.as_deref()
         .and_then(|id| state.creation.profession(id))
@@ -248,7 +253,7 @@ fn fresh_prompt(state: &GameState, client_id: u32) -> Option<(String, String)> {
         .collect();
     items.dedup();
     let looks = p.appearance.as_ref().map(|a| a.prompt_lines());
-    Some(ai::initial_prompt(&p.core.name, profession.as_deref(), &items, looks.as_deref()))
+    Some(ai::initial_prompt(&p.core.name, profession.as_deref(), &items, looks.as_deref(), facts))
 }
 
 /// Hands a finished AI call back to the character it was for, if they are
@@ -258,9 +263,12 @@ pub fn on_reply(state: &mut GameState, reply: AiReply) {
     let Some(client_id) = state.client_for_character(&reply.character_id) else { return };
     match reply.purpose {
         Purpose::InitialDescription => {
-            let text = reply.result.unwrap_or_else(|_| ai::fallback_description(&reply.character_id));
-            if let Some(p) = state.players.get_mut(&client_id) {
-                p.description.get_or_insert(text);
+            let Some(p) = state.players.get_mut(&client_id) else { return };
+            match reply.result {
+                // Only a stand-in can be here while facts wait: 'describe accept' clears them.
+                Ok(text) if p.description_facts.take().is_some() => p.description = Some(text),
+                Ok(text) => { p.description.get_or_insert(text); }
+                Err(_) => { p.description.get_or_insert_with(|| ai::fallback_description(&reply.character_id)); }
             }
         }
         Purpose::ProposedDescription => {
@@ -581,6 +589,56 @@ mod tests {
         on_reply(&mut s, reply(Purpose::InitialDescription, Ok("A figure.")));
         run(&mut s, DescribeArg::Facts("tall".into()));
         assert!(s.ai_queue[1].user.contains("Eyes: amber"));
+    }
+
+    #[test]
+    fn creation_facts_go_into_the_first_description_and_wait_for_it() {
+        let mut s = state(true);
+        s.players.get_mut(&ME).unwrap().description_facts = Some("wiry, burn scar".into());
+        ensure_description(&mut s, ME);
+        assert!(s.ai_queue[0].user.contains("<facts>\nwiry, burn scar\n</facts>"), "{}", s.ai_queue[0].user);
+        s.ai_busy.clear();
+        let saved = s.snapshot_character(ME).unwrap();
+        assert_eq!(saved.description_facts.as_deref(), Some("wiry, burn scar"), "kept until a description arrives");
+        let mut later = state(true);
+        later.restore_saved(ME, &saved);
+        ensure_description(&mut later, ME);
+        assert!(later.ai_queue[0].user.contains("wiry, burn scar"), "the next login asks with them again");
+        on_reply(&mut later, reply(Purpose::InitialDescription, Ok("A wiry figure.")));
+        assert_eq!(later.players[&ME].description_facts, None);
+    }
+
+    #[test]
+    fn a_failed_first_description_keeps_the_facts_for_the_next_login() {
+        let mut s = state(true);
+        s.players.get_mut(&ME).unwrap().description_facts = Some("wiry".into());
+        ensure_description(&mut s, ME);
+        on_reply(&mut s, reply(Purpose::InitialDescription, Err("daily cap reached")));
+        let p = &s.players[&ME];
+        assert_eq!(p.description, Some(ai::fallback_description("c-me")), "a stand-in meanwhile");
+        assert_eq!(p.description_facts.as_deref(), Some("wiry"));
+        ensure_description(&mut s, ME);
+        assert_eq!(s.ai_queue.len(), 2, "asked again");
+        on_reply(&mut s, reply(Purpose::InitialDescription, Ok("A wiry figure.")));
+        let p = &s.players[&ME];
+        assert_eq!((p.description.as_deref(), p.description_facts.as_deref()), (Some("A wiry figure."), None));
+        ensure_description(&mut s, ME);
+        assert_eq!(s.ai_queue.len(), 2, "settled");
+    }
+
+    #[test]
+    fn accepting_a_description_settles_waiting_facts() {
+        let mut s = state(true);
+        s.players.get_mut(&ME).unwrap().description_facts = Some("wiry".into());
+        ensure_description(&mut s, ME);
+        on_reply(&mut s, reply(Purpose::InitialDescription, Err("HTTP 500")));
+        run(&mut s, DescribeArg::Facts("tall".into()));
+        on_reply(&mut s, reply(Purpose::ProposedDescription, Ok("A tall figure.")));
+        run(&mut s, DescribeArg::Accept);
+        assert_eq!(s.players[&ME].description_facts, None);
+        let queued = s.ai_queue.len();
+        ensure_description(&mut s, ME);
+        assert_eq!(s.ai_queue.len(), queued, "the accepted one stays");
     }
 
     #[test]

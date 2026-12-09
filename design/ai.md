@@ -78,12 +78,20 @@ Every character has a description, shown when another player examines them.
 
 When a character is created, the AI writes a first description from what the
 game knows: the appearance chosen at creation (`character-creation.md`),
-profession, and the five personal items. It uses the pronouns the appearance
+profession, the five personal items, and the facts the player gave at the
+creation step "What do others notice?" (the facts win where they differ from the
+appearance; skipped, it works from the rest). The facts are saved with the
+character until a description written from them arrives. If the player
+leaves first, or the call fails (daily cap, provider error, a reply that
+breaks the rules), a word-list description stands in and the next login asks
+again. Accepting a description of their own with `describe` ends the wait. It uses the pronouns the appearance
 names and gives age as an impression, not a number. Characters created
 before appearances get no gendered words and only "they". Characters
 created before descriptions get one the next time they log in.
 
-Fallback: a short description assembled from word lists.
+Fallback: a short description assembled from word lists. It does not use the
+creation facts; the player can turn them into a description later with
+`describe <facts>`.
 
 ### Players setting their own
 

@@ -320,7 +320,15 @@ async fn finish_character(
             if let Some(sheet) = &draft.stats {
                 state.start_stats(client_id, &sheet.bought);
             }
+            if let Some(p) = state.players.get_mut(&client_id) {
+                p.description_facts = draft.facts.clone();
+            }
             rustmud::describe::ensure_description(state, client_id);
+            if draft.facts.is_some() && !state.ai.has_use(rustmud::describe::USE) {
+                send(writer, GatewayMsg::Output { client_id, text: "Descriptions can't be written from your \
+                    facts right now, so you have a plain one for the moment. Your facts are kept and used \
+                    when they can be.\n\n".to_string() }).await;
+            }
             save_player(client_id, &char_id, state);
             send(writer, GatewayMsg::Authenticated { client_id, character_id: char_id }).await;
             Some(s)

@@ -107,6 +107,10 @@ pub struct CharacterSave {
     pub locker:     Vec<ObjectInstance>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// Facts from creation still waiting for a first description, so a player
+    /// who leaves before it arrives gets it from them at the next login.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description_facts: Option<String>,
     /// What each NPC remembers of this character, by NPC id.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub npc_history: HashMap<String, crate::npcs::NpcHistory>,
@@ -698,6 +702,7 @@ mod tests {
             preferred_page_width:  None,
             locker:     vec![make_obj("rope")],
             description: Some("A tall figure.".into()),
+            description_facts: None,
             npc_history: HashMap::from([("priya".to_string(), crate::npcs::NpcHistory {
                 first_met: 100, last_met: 200, times_talked: 2, topics: vec!["gate".into()],
             })]),

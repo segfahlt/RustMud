@@ -227,6 +227,8 @@ pub struct Player {
     pub profession:   Option<String>,
     /// What others see when they examine this character.
     pub description:  Option<String>,
+    /// Facts given at creation, kept until the first description is written from them.
+    pub description_facts: Option<String>,
     /// From the character file; None for characters made before appearances.
     pub appearance:   Option<crate::appearance::Appearance>,
     /// What each NPC remembers of this player, by NPC id.
@@ -253,6 +255,7 @@ impl Player {
             locker_open:  false,
             profession:   None,
             description:  None,
+            description_facts: None,
             appearance:   None,
             npc_history:  std::collections::HashMap::new(),
             stats:        crate::stats::CharacterStats::default(),

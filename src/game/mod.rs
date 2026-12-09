@@ -497,6 +497,7 @@ impl GameState {
             preferred_page_width:  p.preferred_page_width,
             locker:     p.locker.clone(),
             description: p.description.clone(),
+            description_facts: p.description_facts.clone(),
             npc_history: p.npc_history.clone(),
             stats:      Some(p.stats.clone()),
             skills:     Some(p.skills.clone()),
@@ -523,6 +524,7 @@ impl GameState {
         p.preferred_page_width  = cs.preferred_page_width;
         p.locker    = cs.locker.clone();
         p.description = cs.description.clone();
+        p.description_facts = cs.description_facts.clone();
         p.npc_history = cs.npc_history.clone();
     }
 

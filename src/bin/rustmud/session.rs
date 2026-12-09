@@ -65,8 +65,8 @@ pub(super) async fn dispatch(
 
 /// `quit` closes the connection at any login or creation prompt. It cannot be
 /// a password (8 characters minimum). It is left alone while playing (the
-/// game's own `quit` runs) and while the player writes about an item, where
-/// it may be part of what they wrote.
+/// game's own `quit` runs) and while the player writes free text (an item,
+/// the notable feature, what others notice), where it may be part of what they wrote.
 fn quits_before_playing(current: &SessionState, input: &str, cfg: &CreationConfig) -> bool {
     let writing = matches!(current, SessionState::Creating { draft, .. } if draft.is_writing(cfg));
     input.trim().eq_ignore_ascii_case("quit") && !writing && !matches!(current, SessionState::Playing { .. })

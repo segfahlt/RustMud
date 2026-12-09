@@ -11,6 +11,7 @@ use serde::Deserialize;
 use crate::appearance::{Appearance, Field, FIELDS};
 use crate::color::escape_player_text;
 use crate::mob::Equipment;
+use crate::commands::MAX_FACTS_CHARS;
 use crate::stats::{Ability, PointBuy, SheetResult, StatsConfig};
 use crate::world::{ObjectInstance, ObjectRegistry};
 
@@ -227,6 +228,8 @@ pub enum Step {
     Items,
     /// Asking the question of `picks[index]`.
     Describe(usize),
+    /// What others notice: the facts the first description is written from.
+    Facts,
     Confirm,
 }
 
@@ -246,6 +249,8 @@ pub struct Draft {
     pub appearance: Appearance,
     /// Made on reaching the Stats step, and kept if the player goes back.
     pub stats:      Option<PointBuy>,
+    /// None when skipped: the description is then written from the appearance alone.
+    pub facts:      Option<String>,
 }
 
 pub enum Outcome {
@@ -257,7 +262,15 @@ pub enum Outcome {
     Cancel,
 }
 
-const CANCEL_HINT: &str = "Type {G}cancel{/} at any step to stop without creating the character.\n";
+const FACTS_PROMPT: &str = "{W}=== What do others notice about you? ==={/}\n\
+List a few things someone would see: build, hair, clothes, marks, habits. Your\n\
+description is written from these and your appearance, and you can change it\n\
+later with 'describe'.\n\
+Example: tall, shaved head, scar through left eyebrow, always chewing something\n\n\
+Type your facts, {G}skip{/} to let your appearance speak for itself, or {G}back{/}: ";
+
+const CANCEL_HINT: &str = "Type {G}cancel{/} to stop without creating the character. Where you write your\n\
+own text, 'cancel' is taken as part of it.\n";
 
 impl Draft {
     pub fn new(name: impl Into<String>) -> Self {
@@ -268,6 +281,7 @@ impl Draft {
             step:       Step::Appearance,
             appearance: Appearance::random(&mut rand::thread_rng()),
             stats:      None,
+            facts:      None,
         }
     }
 
@@ -284,6 +298,7 @@ impl Draft {
             }
             Step::Items       => item_menu(cfg, &self.picks),
             Step::Describe(i) => describe_prompt(cfg, &self.picks[i]),
+            Step::Facts       => FACTS_PROMPT.to_string(),
             Step::Confirm     => self.summary(cfg, stats, registry),
         }
     }
@@ -296,7 +311,7 @@ impl Draft {
     /// 'cancel' and 'quit' are part of the answer rather than commands. A
     /// question with a list of choices is not free text.
     pub fn is_writing(&self, cfg: &CreationConfig) -> bool {
-        if self.step == Step::AppearanceField(Field::Feature) {
+        if matches!(self.step, Step::AppearanceField(Field::Feature) | Step::Facts) {
             return true;
         }
         let Step::Describe(i) = self.step else { return false };
@@ -319,6 +334,7 @@ impl Draft {
             Step::Stats       => self.choose_stats(input, cfg, stats),
             Step::Items       => self.choose_items(input, cfg),
             Step::Describe(i) => self.describe(i, input, cfg),
+            Step::Facts       => self.choose_facts(input, cfg),
             Step::Confirm     => match input.to_lowercase().as_str() {
                 "yes" | "y" => return Outcome::Finish,
                 "restart"   => {
@@ -515,11 +531,39 @@ impl Draft {
         String::new()
     }
 
-    /// The first pick from `from` on that has a question, or the confirmation.
+    /// The first pick from `from` on that has a question, or the facts.
     fn next_question(&self, from: usize, cfg: &CreationConfig) -> Step {
         (from..self.picks.len())
             .find(|&i| cfg.personal_items[self.picks[i].item].prompt.is_some())
-            .map_or(Step::Confirm, Step::Describe)
+            .map_or(Step::Facts, Step::Describe)
+    }
+
+    fn choose_facts(&mut self, input: &str, cfg: &CreationConfig) -> String {
+        let printable: String = input.chars().filter(|c| !c.is_control()).collect();
+        let input = printable.trim();
+        if input.eq_ignore_ascii_case("back") {
+            let last_question = (0..self.picks.len()).rev()
+                .find(|&i| cfg.personal_items[self.picks[i].item].prompt.is_some());
+            self.step = match last_question {
+                Some(i) => Step::Describe(i),
+                None => {
+                    self.picks.pop();
+                    Step::Items
+                }
+            };
+            return String::new();
+        }
+        if input.eq_ignore_ascii_case("skip") {
+            self.facts = None;
+        } else if input.is_empty() {
+            return "{R}Write a few things others notice, or type 'skip'.{/}\n\n".to_string();
+        } else if input.chars().count() > MAX_FACTS_CHARS {
+            return format!("{{R}}That is {} characters; the limit is {MAX_FACTS_CHARS}.{{/}}\n\n", input.chars().count());
+        } else {
+            self.facts = Some(input.to_string());
+        }
+        self.step = Step::Confirm;
+        String::new()
     }
 
     fn summary(&self, cfg: &CreationConfig, stats: &StatsConfig, registry: &ObjectRegistry) -> String {
@@ -546,6 +590,8 @@ impl Draft {
                 None    => out.push_str(&format!("  {{W}}{}{{/}}\n", item.label)),
             }
         }
+        let facts = self.facts.as_deref().map_or("(none: written from your appearance)".to_string(), escape_player_text);
+        out.push_str(&format!("\n{{C}}Others notice:{{/}} {facts}\n"));
         out.push_str("\nType {G}yes{/} to create this character, or {G}restart{/} to choose again: ");
         out
     }
@@ -857,7 +903,7 @@ mod tests {
         let out = run(&mut d, &["1", "suggested", "done", "3 2"]);
         assert_eq!(d.step, Step::Describe(1), "the charm (pick 0) has no question");
         assert!(out.contains("Title?"), "{out}");
-        let out = run(&mut d, &["skip"]);
+        let out = run(&mut d, &["skip", "skip"]);
         assert_eq!(d.step, Step::Confirm);
         assert!(out.contains("Lucky charm{/}\n") && out.contains("Paper book{/}\n"), "{out}");
     }
@@ -919,14 +965,14 @@ mod tests {
     #[test]
     fn the_summary_shows_the_appearance() {
         let mut d = at_profession("Ann");
-        let out = run(&mut d, &["1", "suggested", "done", "3 1", "skip"]);
+        let out = run(&mut d, &["1", "suggested", "done", "3 1", "skip", "skip"]);
         assert!(out.contains("Appearance:") && out.contains("Hair colour"), "{out}");
     }
 
     #[test]
     fn confirm_finishes_and_restart_starts_over() {
         let mut d = at_profession("Ann");
-        run(&mut d, &["1", "suggested", "done", "3 1", "skip"]);
+        run(&mut d, &["1", "suggested", "done", "3 1", "skip", "skip"]);
         assert_eq!(d.step, Step::Confirm);
         assert_eq!(run(&mut d.clone(), &["yes"]), "FINISH");
         let looks = d.appearance.clone();
@@ -941,7 +987,7 @@ mod tests {
             let mut d = at_profession("Ann");
             run(&mut d, &["1", "suggested", "done", "3 4", answer]);
             assert_eq!(d.picks[1].answer.as_deref(), Some(field), "{answer}");
-            assert_eq!(d.step, Step::Confirm);
+            assert_eq!(d.step, Step::Facts);
         }
     }
 
@@ -974,7 +1020,7 @@ mod tests {
         let (cfg, mut reg) = (config(), registry());
         reg.insert("chip".into(), template("chip", false));
         let mut d = at_profession("Ann");
-        let out = run(&mut d, &["1", "suggested", "done", "3 4", "1"]);
+        let out = run(&mut d, &["1", "suggested", "done", "3 4", "1", "skip"]);
         assert!(out.contains("Knowledge chip{/} — Medicine"), "the summary shows the label: {out}");
         let locker = build_locker(&d, "ann", &cfg, &reg);
         let chip = locker.iter().find(|o| o.template_id == "chip").unwrap();
@@ -1006,8 +1052,53 @@ mod tests {
     fn cancel_while_answering_is_the_answer() {
         let mut d = at_profession("Ann");
         run(&mut d, &["1", "suggested", "done", "3 2", "Cancel"]);
-        assert_eq!(d.step, Step::Confirm);
+        assert_eq!(d.step, Step::Facts);
         assert_eq!(d.picks[1].answer.as_deref(), Some("Cancel"));
+    }
+
+    #[test]
+    fn facts_are_asked_after_the_items_and_shown_in_the_summary() {
+        let mut d = at_profession("Ann");
+        let out = run(&mut d, &["1", "suggested", "done", "3 1", "skip"]);
+        assert_eq!(d.step, Step::Facts);
+        assert!(out.contains("What do others notice"), "{out}");
+        assert!(d.is_writing(&config()), "facts are free text, so 'cancel' is an answer");
+        let out = run(&mut d, &["tall, {r}shaved head"]);
+        assert_eq!(d.step, Step::Confirm);
+        assert_eq!(d.facts.as_deref(), Some("tall, {r}shaved head"));
+        assert!(out.contains("Others notice:{/} tall, {{r}shaved head"), "escaped in the summary: {out}");
+    }
+
+    #[test]
+    fn facts_can_be_skipped_and_too_long_or_empty_facts_are_refused() {
+        let mut d = at_profession("Ann");
+        run(&mut d, &["1", "suggested", "done", "3 1", "skip"]);
+        let out = run(&mut d, &["  "]);
+        assert!(out.contains("or type 'skip'") && d.step == Step::Facts, "{out}");
+        let out = run(&mut d, &[&"x".repeat(MAX_FACTS_CHARS + 1)]);
+        assert!(out.contains("the limit is") && d.step == Step::Facts, "{out}");
+        let out = run(&mut d, &["SKIP"]);
+        assert_eq!((d.step.clone(), d.facts.clone()), (Step::Confirm, None));
+        assert!(out.contains("Others notice:{/} (none"), "{out}");
+    }
+
+    #[test]
+    fn back_from_facts_returns_to_the_last_question_or_the_items() {
+        let mut d = at_profession("Ann");
+        run(&mut d, &["1", "suggested", "done", "3 2", "Dune", "back"]);
+        assert_eq!(d.step, Step::Describe(1));
+        let mut cfg = config();
+        for item in &mut cfg.personal_items {
+            item.prompt = None;
+        }
+        let (stats, reg) = (crate::stats::test_support::config(), registry());
+        let mut d = at_profession("Ann");
+        for i in ["1", "suggested", "done", "3 1"] {
+            d.input(i, &cfg, &stats, &reg);
+        }
+        assert_eq!(d.step, Step::Facts, "no questions: straight to the facts");
+        d.input("back", &cfg, &stats, &reg);
+        assert_eq!((d.step.clone(), d.picks.len()), (Step::Items, 1), "back to the items, last pick undone");
     }
 
     #[test]
