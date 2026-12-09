@@ -180,18 +180,39 @@ pub(super) fn gmcp_place_id(loc: PlayerLocation) -> serde_json::Value {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Depth { Glance, Close }
 
-pub(super) fn cmd_examine(target: &str, client_id: u32, state: &GameState) -> String {
-    inspect(target, client_id, state, Depth::Close)
+/// A careful look at a creature is study: it trains Xenobiology, harder the
+/// higher the creature sits in the food chain.
+pub(super) fn cmd_examine(target: &str, client_id: u32, state: &mut GameState) -> String {
+    let (mut out, creature) = inspect(target, client_id, state, Depth::Close);
+    if let Some(tier) = creature
+        && let Some(&difficulty) = state.skills_cfg.training.exertion.creatures.get(tier_key(&tier))
+    {
+        out.extend(state.practise(client_id, super::training::XENOBIOLOGY, difficulty));
+    }
+    out
 }
 
 pub(super) fn cmd_look_at(target: &str, client_id: u32, state: &GameState) -> String {
-    inspect(target, client_id, state, Depth::Glance)
+    inspect(target, client_id, state, Depth::Glance).0
 }
 
-fn inspect(target: &str, client_id: u32, state: &GameState, depth: Depth) -> String {
+fn tier_key(tier: &crate::world::mob_template::FoodChainTier) -> &'static str {
+    use crate::world::mob_template::FoodChainTier::*;
+    match tier {
+        Grazer    => "grazer",
+        Scavenger => "scavenger",
+        Predator  => "predator",
+        Apex      => "apex",
+        Coherence => "coherence",
+    }
+}
+
+/// What the player sees, and the food-chain tier when it was a creature.
+fn inspect(target: &str, client_id: u32, state: &GameState, depth: Depth)
+           -> (String, Option<crate::world::mob_template::FoodChainTier>) {
     let loc = match state.players.get(&client_id) {
         Some(p) => p.core.location,
-        None    => return String::new(),
+        None    => return (String::new(), None),
     };
 
     let registry = &state.world.object_registry;
@@ -201,13 +222,13 @@ fn inspect(target: &str, client_id: u32, state: &GameState, depth: Depth) -> Str
             let area_ref = AreaRef { zone: HexCoord::new(zone_q, zone_r), area_id };
             match state.world.get_area(area_ref) {
                 Some(a) => a.objects.as_slice(),
-                None    => return "(You are nowhere.)\n".to_string(),
+                None    => return ("(You are nowhere.)\n".to_string(), None),
             }
         }
         PlayerLocation::Room { room_id } => {
             match state.world.get_room(room_id) {
                 Some(r) => r.objects.as_slice(),
-                None    => return "(You are nowhere.)\n".to_string(),
+                None    => return ("(You are nowhere.)\n".to_string(), None),
             }
         }
     };
@@ -234,7 +255,7 @@ fn inspect(target: &str, client_id: u32, state: &GameState, depth: Depth) -> Str
     }
     if let Some(i) = best_match(seen.iter().map(|(o, _)| *o), target, registry) {
         let (obj, place) = seen[i];
-        return shown(obj, place);
+        return (shown(obj, place), None);
     }
 
     let wanted = target.to_lowercase();
@@ -250,7 +271,7 @@ fn inspect(target: &str, client_id: u32, state: &GameState, depth: Depth) -> Str
         if depth == Depth::Close {
             out.push_str(&equipment_seen(&p.equipment, registry));
         }
-        return out;
+        return (out, None);
     }
 
     if let Some(npc) = crate::npcs::find_here(state, loc, target) {
@@ -260,7 +281,7 @@ fn inspect(target: &str, client_id: u32, state: &GameState, depth: Depth) -> Str
         {
             out.push_str(&equipment_seen(&inst.equipment, registry));
         }
-        return out;
+        return (out, None);
     }
 
     let creature = state.monsters.values()
@@ -275,10 +296,10 @@ fn inspect(target: &str, client_id: u32, state: &GameState, depth: Depth) -> Str
                 out.push_str(&equipment_seen(&m.equipment, registry));
             }
         }
-        return out;
+        return (out, Some(t.food_chain_tier.clone()));
     }
 
-    format!("You don't see any '{}' here.\n", target)
+    (format!("You don't see any '{}' here.\n", target), None)
 }
 
 /// What a careful look at an object adds: what it is made of, its size and

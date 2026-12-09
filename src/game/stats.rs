@@ -20,14 +20,15 @@ impl GameState {
         match saved.and_then(|cs| cs.stats.clone()) {
             Some(stats) => {
                 p.stats = stats;
-                p.core.max_health = cfg.max_hp(&p.stats.abilities);
+                p.core.max_health = p.max_hp(cfg);
                 p.core.health = saved.map_or(p.core.max_health, |cs| cs.health).min(p.core.max_health);
-                p.stats.stamina = p.stats.stamina.min(cfg.max_stamina(&p.stats.abilities));
+                p.stats.stamina = p.stats.stamina.min(p.max_stamina(cfg));
             }
             None => {
-                p.stats = CharacterStats::new(cfg.legacy(p.profession.as_deref()), cfg);
+                let conditioning = p.skills.value(crate::skills::CONDITIONING);
+                p.stats = CharacterStats::new(cfg.legacy(p.profession.as_deref()), cfg, conditioning);
                 p.stats.point_buy_pending = true;
-                let max = cfg.max_hp(&p.stats.abilities);
+                let max = p.max_hp(cfg);
                 p.core.health = saved.map_or(max, |cs| rescale(cs.health, cs.max_health, max));
                 p.core.max_health = max;
             }
@@ -39,8 +40,8 @@ impl GameState {
         let cfg = &self.stats_cfg;
         let Some(p) = self.players.get_mut(&client_id) else { return };
         let abilities = cfg.with_bonus(p.profession.as_deref(), bought);
-        p.stats = CharacterStats::new(abilities, cfg);
-        p.core.max_health = cfg.max_hp(&abilities);
+        p.stats = CharacterStats::new(abilities, cfg, p.skills.value(crate::skills::CONDITIONING));
+        p.core.max_health = p.max_hp(cfg);
         p.core.health = p.core.max_health;
     }
 
@@ -78,7 +79,7 @@ pub(super) fn cmd_score(client_id: u32, state: &GameState) -> String {
          {{c}}Attunement{{/}}  {:>3}  {}\n\
          {{c}}Exposure{{/}}    {:>3}              {{c}}Composure{{/}}  {:>3} / 100\n\
          {{c}}Friction{{/}}    {:>3}\n",
-        p.core.health, p.core.max_health, s.stamina, cfg.max_stamina(&s.abilities),
+        p.core.health, p.core.max_health, s.stamina, p.max_stamina(cfg),
         s.attunement.round(), cfg.stage(s.attunement),
         s.exposure.round(), s.composure.round(), s.friction.round()));
     out.push_str("\n▲ may rise  ▼ gives way to others  ● stays: stat <name> raise|lower|lock\n");
@@ -124,13 +125,13 @@ pub(super) fn cmd_pointbuy(args: &str, client_id: u32, state: &mut GameState) ->
             }
             SheetResult::Done => {
                 let abilities = cfg.with_bonus(profession.as_deref(), &sheet.bought);
-                let (old_hp, old_sp) = (p.core.max_health, cfg.max_stamina(&p.stats.abilities));
+                let (old_hp, old_sp) = (p.core.max_health, p.max_stamina(cfg));
                 p.stats.abilities = abilities;
                 p.stats.point_buy_pending = false;
                 p.point_buy = None;
-                p.core.max_health = cfg.max_hp(&abilities);
+                p.core.max_health = p.max_hp(cfg);
                 p.core.health = rescale(p.core.health, old_hp, p.core.max_health);
-                p.stats.stamina = rescale(p.stats.stamina, old_sp, cfg.max_stamina(&abilities));
+                p.stats.stamina = rescale(p.stats.stamina, old_sp, p.max_stamina(cfg));
                 return format!("{{G}}Your stats are set.{{/}}\n\n{}", cmd_score(client_id, state));
             }
         }

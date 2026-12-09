@@ -1,5 +1,22 @@
 {
   "cap": 700,
+  "training": {
+    "check": {"base": 50, "per_modifier": 5, "min": 5, "max": 95},
+    "gain": {
+      "chance": 0.25,
+      "scale": 120,
+      "challenge_margin": 25,
+      "cooldown_secs": 30,
+      "related_min": 40,
+      "related_bonus": 0.25,
+      "related_max": 2.0
+    },
+    "exertion": {
+      "stages": {"pristine": 60, "marked": 50, "path": 40, "footpath": 30, "trail": 20, "road": 10},
+      "navigation_coherence": 0.3,
+      "creatures": {"grazer": 10, "scavenger": 20, "predator": 35, "apex": 55, "coherence": 50}
+    }
+  },
   "ranks": [
     {"name": "Untrained", "min": 0},
     {"name": "Novice", "min": 0.1},

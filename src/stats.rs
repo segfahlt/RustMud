@@ -7,6 +7,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::skills::Tenths;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Ability {
@@ -159,11 +161,11 @@ pub struct CharacterStats {
 }
 
 impl CharacterStats {
-    pub fn new(abilities: Abilities, cfg: &StatsConfig) -> Self {
+    pub fn new(abilities: Abilities, cfg: &StatsConfig, conditioning: Tenths) -> Self {
         CharacterStats {
             abilities,
             trends:     BTreeMap::new(),
-            stamina:    cfg.max_stamina(&abilities),
+            stamina:    cfg.max_stamina(&abilities, conditioning),
             attunement: 0.0,
             exposure:   0.0,
             friction:   cfg.start.friction,
@@ -188,7 +190,7 @@ impl CharacterStats {
 
 impl Default for CharacterStats {
     fn default() -> Self {
-        CharacterStats::new(Abilities::all(10), &StatsConfig::default())
+        CharacterStats::new(Abilities::all(10), &StatsConfig::default(), Tenths(0))
     }
 }
 
@@ -209,6 +211,17 @@ pub struct VitalRules {
     pub hp_per_con:      u32,
     pub stamina_base:    u32,
     pub stamina_per_con: u32,
+    /// Added per point of the Conditioning skill, rounded down.
+    pub hp_per_conditioning:      f64,
+    pub stamina_per_conditioning: f64,
+}
+
+/// A stat's chance to rise when one of its skills gains:
+/// `chance × ((stat_max - stat) / 10) ^ exponent`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Growth {
+    pub chance:   f64,
+    pub exponent: f64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -240,6 +253,7 @@ pub struct StatsConfig {
     /// Every stat of a character made before stats existed, before the profession bonus.
     pub legacy_value: u8,
     pub vitals:       VitalRules,
+    pub growth:       Growth,
     pub start:        StartValues,
     pub attunement_stages: Vec<Stage>,
     /// By profession id from `data/world/creation.json`.
@@ -258,7 +272,11 @@ impl Default for StatsConfig {
             stat_max:     20,
             total_max:    90,
             legacy_value: 10,
-            vitals: VitalRules { hp_base: 20, hp_per_con: 4, stamina_base: 50, stamina_per_con: 3 },
+            vitals: VitalRules {
+                hp_base: 20, hp_per_con: 4, stamina_base: 50, stamina_per_con: 3,
+                hp_per_conditioning: 0.5, stamina_per_conditioning: 0.5,
+            },
+            growth: Growth { chance: 0.06, exponent: 2.0 },
             start:  StartValues { friction: 80.0, composure: 80.0 },
             attunement_stages: [("unattuned", 0.0), ("early", 10.0), ("developed", 40.0), ("high", 75.0)]
                 .into_iter().map(|(n, m)| Stage { name: n.to_string(), min: m }).collect(),
@@ -296,6 +314,13 @@ impl StatsConfig {
         for score in pb.costs.keys().filter(|s| !(pb.base..=pb.max).contains(*s)) {
             errors.push(format!("point_buy costs has an entry for {score}, outside {}..{}", pb.base, pb.max));
         }
+        let v = &self.vitals;
+        if v.hp_per_conditioning < 0.0 || v.stamina_per_conditioning < 0.0 {
+            errors.push("vitals: the Conditioning bonuses cannot be negative".to_string());
+        }
+        if !(self.growth.chance > 0.0 && self.growth.chance <= 1.0) || self.growth.exponent < 0.0 {
+            errors.push("growth: chance must be above 0 and at most 1, and exponent not negative".to_string());
+        }
         if pb.costs.get(&pb.base) != Some(&0) {
             errors.push(format!("point_buy cost of the base score {} must be 0", pb.base));
         }
@@ -311,7 +336,7 @@ impl StatsConfig {
                 self.total_max));
         }
         let base = Abilities::all(pb.base);
-        if self.max_hp(&base) == 0 || self.max_stamina(&base) == 0 {
+        if self.max_hp(&base, Tenths(0)) == 0 || self.max_stamina(&base, Tenths(0)) == 0 {
             errors.push("vitals give a maximum of 0 at the lowest score".to_string());
         }
         let mut stage_min = -1.0;
@@ -394,12 +419,20 @@ impl StatsConfig {
         self.with_bonus(profession, &Abilities::all(self.legacy_value))
     }
 
-    pub fn max_hp(&self, a: &Abilities) -> u32 {
-        self.vitals.hp_base + self.vitals.hp_per_con * u32::from(a.con)
+    pub fn max_hp(&self, a: &Abilities, conditioning: Tenths) -> u32 {
+        let v = &self.vitals;
+        v.hp_base + v.hp_per_con * u32::from(a.con) + (v.hp_per_conditioning * conditioning.points()) as u32
     }
 
-    pub fn max_stamina(&self, a: &Abilities) -> u32 {
-        self.vitals.stamina_base + self.vitals.stamina_per_con * u32::from(a.con)
+    pub fn max_stamina(&self, a: &Abilities, conditioning: Tenths) -> u32 {
+        let v = &self.vitals;
+        v.stamina_base + v.stamina_per_con * u32::from(a.con) + (v.stamina_per_conditioning * conditioning.points()) as u32
+    }
+
+    /// The chance, from 0 to 1, that a stat at `score` rises with a skill gain.
+    pub fn growth_chance(&self, score: u8) -> f64 {
+        let room = f64::from(self.stat_max.saturating_sub(score)) / 10.0;
+        (self.growth.chance * room.powf(self.growth.exponent)).clamp(0.0, 1.0)
     }
 
     pub fn stage(&self, attunement: f32) -> &str {
@@ -575,9 +608,14 @@ mod tests {
         cfg.point_buy.costs.insert(16, 12);
         cfg.total_max = 50;
         cfg.legacy_value = 25;
-        cfg.vitals = VitalRules { hp_base: 0, hp_per_con: 0, stamina_base: 50, stamina_per_con: 3 };
+        cfg.vitals = VitalRules {
+            hp_base: 0, hp_per_con: 0, stamina_base: 50, stamina_per_con: 3,
+            hp_per_conditioning: -1.0, stamina_per_conditioning: 0.5,
+        };
+        cfg.growth.chance = 0.0;
         let errors = cfg.validate(&["military", "trade"]);
-        for want in ["entry for 16", "total_max 50 is below", "legacy_value 25", "maximum of 0"] {
+        for want in ["entry for 16", "total_max 50 is below", "legacy_value 25", "maximum of 0",
+                     "Conditioning bonuses", "growth: chance"] {
             assert!(errors.iter().any(|e| e.contains(want)), "{want}: {errors:?}");
         }
     }
@@ -633,11 +671,20 @@ mod tests {
     }
 
     #[test]
-    fn vitals_follow_constitution() {
+    fn vitals_follow_constitution_and_conditioning() {
         let cfg = config();
-        assert_eq!(cfg.max_hp(&Abilities::all(10)), 60);
-        assert_eq!(cfg.max_stamina(&Abilities::all(10)), 80);
-        assert_eq!(cfg.max_hp(&Abilities { con: 13, ..Abilities::all(10) }), 72);
+        assert_eq!(cfg.max_hp(&Abilities::all(10), Tenths(0)), 60);
+        assert_eq!(cfg.max_stamina(&Abilities::all(10), Tenths(0)), 80);
+        assert_eq!(cfg.max_hp(&Abilities { con: 13, ..Abilities::all(10) }, Tenths(0)), 72);
+        assert_eq!(cfg.max_hp(&Abilities { con: 16, ..Abilities::all(10) }, Tenths(1000)), 134, "the design's example");
+        assert_eq!(cfg.max_stamina(&Abilities::all(10), Tenths(205)), 90, "half a point per point, rounded down");
+    }
+
+    #[test]
+    fn low_stats_grow_faster_than_high_ones() {
+        let cfg = config();
+        let pct = |s| (cfg.growth_chance(s) * 10000.0).round() / 100.0;
+        assert_eq!([pct(8), pct(10), pct(17), pct(19), pct(20)], [8.64, 6.0, 0.54, 0.06, 0.0]);
     }
 
     #[test]

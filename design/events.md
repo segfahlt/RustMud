@@ -366,8 +366,8 @@ The first slice of the event core (`src/events.rs`, 2026-12-07):
   those attached to its target first, then its place, then everywhere; within
   each, by priority, then by registration order. They read the game state but cannot change it: they return actions.
   The actions so far are a message (to one player, or to everyone in a place
-  but one), an NPC speaking, an NPC remembering a talk, and raising another
-  event.
+  but one), an NPC speaking, an NPC remembering a talk, a player exercising a
+  skill (`game::training`, 2026-12-09), and raising another event.
 - **Queue and limit:** raised events wait their turn. A chain stops after 64
   events (`MAX_CHAIN`) and the stop is logged. The limit is per chain rather
   than per command, which guards against the same loops.

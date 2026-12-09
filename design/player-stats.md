@@ -254,6 +254,10 @@ skill list is `skills` (`design/skills.md`).
    maximums from the formulas, saving, GMCP, `score`, `stat <name>
    raise|lower|lock`.
 2. **Skills** (`design/skills.md`), which brings stat growth and Conditioning.
+   Built 2026-12-09 (`src/game/training.rs`): a stat set to lower gives way
+   only down to the point-buy base (8), and gives way from the highest
+   lowering stat first. Conditioning adds 0.5 HP and 0.5 stamina per point,
+   rounded down (`vitals.hp_per_conditioning`, `stamina_per_conditioning`).
 3. **The Eye stats with effects**, once areas have coherence density:
    Exposure and Attunement first, then Friction (with creature aggression),
    Composure, Scrutiny.

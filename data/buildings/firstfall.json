@@ -84,6 +84,7 @@
       "category": "consumable",
       "weight": "tiny", "bulk": "tiny", "material": "composite",
       "health_restore": 50,
+      "treatment": {"skill": "medicine", "difficulty": 10},
       "consume_message": "The injector fires into your neck. Warmth spreads through your shoulder and down your arm. Your heart rate spikes, then steadies. Whatever was wrong feels less wrong.",
       "flags": ["CORPORATE_ISSUE", "RESTRICTED"],
       "value": 80

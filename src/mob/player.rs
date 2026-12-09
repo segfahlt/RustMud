@@ -263,6 +263,14 @@ impl Player {
             point_buy:    None,
         }
     }
+
+    pub fn max_hp(&self, cfg: &crate::stats::StatsConfig) -> u32 {
+        cfg.max_hp(&self.stats.abilities, self.skills.value(crate::skills::CONDITIONING))
+    }
+
+    pub fn max_stamina(&self, cfg: &crate::stats::StatsConfig) -> u32 {
+        cfg.max_stamina(&self.stats.abilities, self.skills.value(crate::skills::CONDITIONING))
+    }
 }
 
 impl Mobile for Player {

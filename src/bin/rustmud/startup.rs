@@ -42,7 +42,8 @@ pub(super) fn load_game() -> (GameState, WorldSave, AiRunner) {
         std::process::exit(1);
     });
     let stages: Vec<&str> = stats_cfg.attunement_stages.iter().map(|s| s.name.as_str()).collect();
-    let skills_errors = skills_cfg.validate(&profession_ids, &stages);
+    let mut skills_errors = skills_cfg.validate(&profession_ids, &stages);
+    skills_errors.extend(skills_cfg.treatment_problems(&world.object_registry));
     if !skills_errors.is_empty() {
         for e in &skills_errors {
             eprintln!("{SKILLS_CONFIG}: {e}");

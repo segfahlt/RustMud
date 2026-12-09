@@ -267,6 +267,14 @@ impl Default for Condition {
 // ObjectTemplate  (the blueprint — shared by all instances of this object)
 // ---------------------------------------------------------------------------
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Treatment {
+    /// A skill id from `data/world/skills.json`.
+    pub skill:      String,
+    /// How hard the treatment is, in skill points.
+    pub difficulty: f64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ObjectTemplate {
     pub id:          String,
@@ -336,6 +344,10 @@ pub struct ObjectTemplate {
     /// Message shown to the player on consume. Defaults to a generic "You consume <short>."
     #[serde(default)]
     pub consume_message: Option<String>,
+    /// Using it on a wound is a skill check: success heals the full
+    /// `health_restore`, failure half, and the use trains the skill.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub treatment:       Option<Treatment>,
 
     // --- Container fields ---
 

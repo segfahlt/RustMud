@@ -7,7 +7,7 @@
         "Your six stats are Strength, Dexterity, Constitution, Intelligence, Wisdom and Charisma. At creation each starts at {buy_base}; you spend {buy_budget} points to buy them up to {buy_max}, and your profession adds +2 to one and +1 to another.",
         "There are no levels. Stats rise through use of the skills they govern, low stats more easily than high ones. No stat goes above {stat_max}, and the six together (the stat total on the score screen) go no higher than {total_max}.",
         "Each stat shows a direction: ▲ may rise, ▼ gives up points to rising stats once the total is at its cap, ● stays as it is. Set it with 'stat <name> raise', 'lower' or 'lock'.",
-        "Not in the game yet: stats do not grow yet, and most of what they govern (combat, carrying, checks) is still to come. Today Constitution sets your hit points and stamina."
+        "In the game now: stats rise as the skills they govern improve (see 'help training'), and skill checks use them, so far only Medicine's. Constitution sets your hit points and stamina. Not in the game yet: combat and carrying."
       ],
       "see_also": ["modifier", "stat", "score", "pointbuy"]
     },
@@ -37,7 +37,7 @@
       "ability": "con",
       "text": [
         "Constitution (CON) is toughness: how much punishment you can take, how long you can keep going, and how well you resist toxins and the coherence field's Exposure.",
-        "In the game now: it sets your maximum hit points and stamina."
+        "In the game now: it sets your maximum hit points and stamina, and can rise as Conditioning improves."
       ],
       "see_also": ["hit points", "stamina", "exposure", "stats"]
     },
@@ -47,7 +47,7 @@
       "ability": "int",
       "text": [
         "Intelligence (INT) is reasoning and learning: technical and scientific skills, analysis, and the quality of most things you make.",
-        "Not in the game yet: what it governs comes with skill checks and crafting."
+        "In the game now: it adds to Medicine checks, and can rise as Medicine, Navigation or Xenobiology improve. Not in the game yet: other skill checks and crafting."
       ],
       "see_also": ["stats", "modifier"]
     },
@@ -57,7 +57,7 @@
       "ability": "wis",
       "text": [
         "Wisdom (WIS) is awareness and judgement: noticing things, tracking, sensing the coherence field (how quickly Attunement grows), and keeping your Composure.",
-        "Not in the game yet: what it governs comes with skill checks, Attunement and Composure."
+        "In the game now: it adds to Medicine checks, and can rise as Medicine, Navigation or Xenobiology improve. Not in the game yet: other skill checks, Attunement and Composure."
       ],
       "see_also": ["attunement", "composure", "stats"]
     },
@@ -76,16 +76,28 @@
       "keywords": ["mod"],
       "text": [
         "The number in brackets after a stat, such as (+2), is its modifier: what the stat adds to rolls and checks. It is (stat − 10) ÷ 2, rounded down, so 10 or 11 gives +0, 14 gives +2 and 8 gives −1.",
-        "Not in the game yet: the checks that use it."
+        "In the game now: a check gains {check_per_mod} percentage points of success per point of modifier; a skill with two stats uses the mean of their modifiers, rounded down. So far the only check is Medicine, when you treat a wound."
       ],
       "see_also": ["stats"]
+    },
+    {
+      "name": "Training",
+      "keywords": ["learning", "gains"],
+      "text": [
+        "Skills rise through use. Each use of a skill on a real task has a chance to raise it by 0.1: {gain_chance}% for an untrained skill, falling as the skill rises, to about a sixth of that near 100.",
+        "Only real challenges count. A task more than {challenge_margin} points below your skill teaches nothing, so ground you know well stops teaching you. A skill rises at most once every {gain_cooldown} seconds.",
+        "When a skill rises, one of the stats that govern it may rise by 1, a low stat much more readily than a high one.",
+        "Your skills together hold at most {skill_cap} points. At the cap, a skill rises only by taking 0.1 from a skill you have set to lower ('skill <name> lower').",
+        "In the game now: walking out into the wild and between outdoor areas trains Conditioning and Navigation, most on untrodden ground, and Navigation more where the coherence field is dense. Using a medical kit or similar on a wound tests and trains Medicine. Examining a creature closely trains Xenobiology, more for creatures higher in the food chain. Not in the game yet: study, teaching and the other skills' training."
+      ],
+      "see_also": ["skills", "skill", "stats"]
     },
     {
       "name": "Hit points",
       "keywords": ["hp", "health"],
       "text": [
-        "Hit points are how much harm you can take. Your maximum is {hp_base} + {hp_per_con} × CON; the Conditioning skill will add to it.",
-        "In the game now: medical kits and similar items restore them. Not in the game yet: healing with rest, food and sleep."
+        "Hit points are how much harm you can take. Your maximum is {hp_base} + {hp_per_con} × CON + {hp_per_conditioning} × your Conditioning skill, rounded down.",
+        "In the game now: medical kits and similar items restore them, the full amount when your Medicine check succeeds and half when it fails; food and water restore a little. Not in the game yet: healing with rest and sleep."
       ],
       "see_also": ["constitution", "stamina"]
     },
@@ -93,7 +105,7 @@
       "name": "Stamina",
       "keywords": ["sp"],
       "text": [
-        "Stamina is how long you can keep up hard effort: moving under a heavy load, fighting, hard work. Your maximum is {stamina_base} + {stamina_per_con} × CON; the Conditioning skill will add to it. It comes back quickly when you rest.",
+        "Stamina is how long you can keep up hard effort: moving under a heavy load, fighting, hard work. Your maximum is {stamina_base} + {stamina_per_con} × CON + {stamina_per_conditioning} × your Conditioning skill, rounded down. It comes back quickly when you rest.",
         "Not in the game yet: nothing spends stamina yet."
       ],
       "see_also": ["constitution", "hit points"]

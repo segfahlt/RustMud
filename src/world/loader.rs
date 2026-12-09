@@ -82,7 +82,7 @@ impl FixtureFile {
             value:       0,
             equip_slot:      None,
             health_restore:  0,
-            consume_message: None,
+            consume_message: None, treatment: None,
             capacity:        0,
             state_lines:      self.state_lines,
             permanence:       Some(self.permanence),

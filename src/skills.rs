@@ -101,6 +101,10 @@ impl CharacterSkills {
         }
     }
 
+    pub fn entries(&self) -> impl Iterator<Item = (&String, &SkillEntry)> {
+        self.0.iter()
+    }
+
     /// The sum of every value, in tenths.
     pub fn total(&self) -> u32 {
         self.0.values().map(|e| u32::from(e.value.0)).sum()
@@ -145,6 +149,72 @@ pub struct SkillDef {
     pub related:     Vec<String>,
 }
 
+/// How a check is rolled: the chance of success in percent is
+/// `base + (skill - difficulty) + per_modifier × stat modifier`, kept between
+/// `min` and `max`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct CheckRules {
+    pub base:         i32,
+    pub per_modifier: i32,
+    pub min:          i32,
+    pub max:          i32,
+}
+
+/// When a use of a skill may raise it, and by how much the chance falls as
+/// the skill rises. The design is "How skills are learned" in `design/skills.md`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct GainRules {
+    /// The chance of a gain at 0: `chance × (1 - value / scale)`.
+    pub chance:           f64,
+    pub scale:            f64,
+    /// No gain from a task this far or more below the skill, in points.
+    pub challenge_margin: f64,
+    /// At most one gain per skill in this many real seconds.
+    pub cooldown_secs:    u64,
+    /// Each related skill at `related_min` or more multiplies the chance by
+    /// one more `related_bonus`, up to `related_max`.
+    pub related_min:      f64,
+    pub related_bonus:    f64,
+    pub related_max:      f64,
+}
+
+/// How hard moving outdoors and studying creatures are, in skill points.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Exertion {
+    /// By traffic stage, from `pristine` to `road`: fresh ground is harder.
+    pub stages:               HashMap<String, f64>,
+    /// Navigation adds this times the zone's coherence density (0 to 100).
+    pub navigation_coherence: f64,
+    /// Xenobiology, by the creature's food-chain tier.
+    pub creatures:            HashMap<String, f64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Training {
+    pub check:    CheckRules,
+    pub gain:     GainRules,
+    pub exertion: Exertion,
+}
+
+impl Default for Training {
+    fn default() -> Self {
+        Training {
+            check: CheckRules { base: 50, per_modifier: 5, min: 5, max: 95 },
+            gain:  GainRules {
+                chance: 0.25, scale: 120.0, challenge_margin: 25.0, cooldown_secs: 30,
+                related_min: 40.0, related_bonus: 0.25, related_max: 2.0,
+            },
+            exertion: Exertion { stages: HashMap::new(), navigation_coherence: 0.0, creatures: HashMap::new() },
+        }
+    }
+}
+
+/// The skill that adds to hit points and stamina.
+pub const CONDITIONING: &str = "conditioning";
+
+pub const TRAFFIC_STAGES: [&str; 6] = ["pristine", "marked", "path", "footpath", "trail", "road"];
+pub const TIERS: [&str; 5] = ["grazer", "scavenger", "predator", "apex", "coherence"];
+
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct SkillsConfig {
     /// The most skill points a character can hold in total.
@@ -155,6 +225,7 @@ pub struct SkillsConfig {
     /// Starting skills and their values, by profession id.
     pub professions: HashMap<String, BTreeMap<String, u16>>,
     pub skills:      Vec<SkillDef>,
+    pub training:    Training,
 }
 
 /// What a typed skill name matched.
@@ -214,6 +285,12 @@ impl SkillsConfig {
                 }
             }
         }
+        errors.extend(self.training.problems());
+        for id in ["conditioning", "navigation", "medicine", "xenobiology"] {
+            if !seen.contains(id) {
+                errors.push(format!("skill '{id}' is trained by the game but is not in the list"));
+            }
+        }
         let mut last = -1.0;
         for r in &self.ranks {
             if r.min <= last {
@@ -249,6 +326,26 @@ impl SkillsConfig {
                 errors.push(format!("profession '{id}' starts with {total} points, above the cap of {}", self.cap));
             }
         }
+        errors
+    }
+
+    /// Treatments that could never work: an unknown skill, or an item that is
+    /// not a healing consumable.
+    pub fn treatment_problems(&self, registry: &crate::world::ObjectRegistry) -> Vec<String> {
+        let mut errors: Vec<String> = registry.values()
+            .filter_map(|t| t.treatment.as_ref().map(|tr| (t, tr)))
+            .flat_map(|(t, tr)| {
+                let mut found = Vec::new();
+                if self.skill(&tr.skill).is_none() {
+                    found.push(format!("object '{}' is a treatment with unknown skill '{}'", t.id, tr.skill));
+                }
+                if !matches!(t.category, crate::world::object::ObjectCategory::Consumable) || t.health_restore == 0 {
+                    found.push(format!("object '{}' has a treatment but is not a consumable that restores health", t.id));
+                }
+                found
+            })
+            .collect();
+        errors.sort();
         errors
     }
 
@@ -296,6 +393,38 @@ impl SkillsConfig {
     }
 }
 
+impl Training {
+    fn problems(&self) -> Vec<String> {
+        let mut errors = Vec::new();
+        let (c, g, e) = (&self.check, &self.gain, &self.exertion);
+        if !(0 <= c.min && c.min <= c.max && c.max <= 100) {
+            errors.push("training.check: min and max must be percents with min no higher than max".to_string());
+        }
+        if !(g.chance > 0.0 && g.chance <= 1.0) {
+            errors.push("training.gain.chance must be above 0 and at most 1".to_string());
+        }
+        if g.scale <= 100.0 {
+            errors.push("training.gain.scale must be above 100, or skills near 100 never gain".to_string());
+        }
+        if g.challenge_margin < 0.0 || g.related_bonus < 0.0 || g.related_max < 1.0 {
+            errors.push("training.gain: challenge_margin and related_bonus cannot be negative, nor related_max below 1".to_string());
+        }
+        for (what, map, keys) in [("stages", &e.stages, &TRAFFIC_STAGES[..]), ("creatures", &e.creatures, &TIERS[..])] {
+            for k in keys {
+                if !map.contains_key(*k) {
+                    errors.push(format!("training.exertion.{what} has no '{k}'"));
+                }
+            }
+            let mut extra: Vec<&String> = map.keys().filter(|k| !keys.contains(&k.as_str())).collect();
+            extra.sort();
+            for k in extra {
+                errors.push(format!("training.exertion.{what} has unknown '{k}'"));
+            }
+        }
+        errors
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod test_support {
     use super::*;
@@ -303,7 +432,10 @@ pub(crate) mod test_support {
     /// Five skills in two groups and two eras, with starting skills for the
     /// two professions the creation tests use.
     pub(crate) fn config() -> SkillsConfig {
+        let shipped: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string("data/world/skills.json").unwrap()).unwrap();
         serde_json::from_value(serde_json::json!({
+            "training": shipped["training"],
             "cap": 700,
             "ranks": [{"name": "Untrained", "min": 0}, {"name": "Novice", "min": 0.1},
                       {"name": "Competent", "min": 20}, {"name": "Skilled", "min": 40},
@@ -378,6 +510,42 @@ mod tests {
                      "'fabrication' has the name of a group"] {
             assert!(errors.iter().any(|e| e.contains(want)), "{want}: {errors:?}");
         }
+    }
+
+    #[test]
+    fn validate_reports_training_problems() {
+        let mut cfg = SkillsConfig::load(Path::new("data/world/skills.json")).unwrap();
+        cfg.training.gain.chance = 1.5;
+        cfg.training.gain.scale = 100.0;
+        cfg.training.check.min = 96;
+        cfg.training.exertion.stages.remove("road");
+        cfg.training.exertion.creatures.insert("dragon".into(), 90.0);
+        cfg.skills.retain(|s| s.id != "navigation");
+        cfg.skills.iter_mut().for_each(|s| s.related.retain(|r| r != "navigation"));
+        let errors = cfg.training.problems();
+        for want in ["gain.chance", "gain.scale", "check: min and max", "stages has no 'road'", "unknown 'dragon'"] {
+            assert!(errors.iter().any(|e| e.contains(want)), "{want}: {errors:?}");
+        }
+        assert!(cfg.validate(&[], &STAGES).iter().any(|e| e.contains("'navigation' is trained by the game")));
+    }
+
+    #[test]
+    fn treatments_must_name_a_skill_and_heal() {
+        let world = crate::world::loader::load_world(Path::new("data")).unwrap();
+        let cfg = SkillsConfig::load(Path::new("data/world/skills.json")).unwrap();
+        assert_eq!(cfg.treatment_problems(&world.object_registry), Vec::<String>::new(), "the shipped items");
+        let mut registry = crate::world::ObjectRegistry::new();
+        let mut kit = world.object_registry["medical_kit"].clone();
+        kit.treatment.as_mut().unwrap().skill = "juggling".into();
+        registry.insert(kit.id.clone(), kit.clone());
+        kit.id = "inert_kit".into();
+        kit.health_restore = 0;
+        kit.treatment.as_mut().unwrap().skill = "medicine".into();
+        registry.insert(kit.id.clone(), kit);
+        assert_eq!(cfg.treatment_problems(&registry), [
+            "object 'inert_kit' has a treatment but is not a consumable that restores health",
+            "object 'medical_kit' is a treatment with unknown skill 'juggling'",
+        ]);
     }
 
     #[test]

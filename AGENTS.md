@@ -46,13 +46,14 @@ src/
     ohelp.rs          object template reference for builders
     stats.rs          score, stat, pointbuy; stats at login and creation
     skills.rs         skills, skill; starting skills at login
+    training.rs       skill checks and gains, stat growth, the outdoor exercise listener
     admin.rs          builder/admin reports: ofind, mobgen, areainfo, eventlog
     test_support.rs   fixtures shared by the game tests
   persist.rs          accounts, characters, per-player state, world save; atomic writes and backups
   login_guard.rs      login rate-limiting and failure backoff
   creation.rs         character creation flow, professions, personal lockers
   stats.rs            the six stats, point-buy sheet, vitals formulas, Eye stats (`stats.json`)
-  skills.rs           the skill list, ranks, values in tenths, directions, name matching (`skills.json`)
+  skills.rs           the skill list, ranks, values in tenths, directions, name matching, training rules (`skills.json`)
   help.rs             help topics that are not commands (stats, vitals, Attunement, ...) (`help.json`)
   appearance.rs       character appearance sheets and formatting
   describe.rs         player `describe` command and AI description proposals

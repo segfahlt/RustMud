@@ -119,13 +119,15 @@ pub enum Audience {
 
 /// What a listener asks for. The dispatcher applies them in order once the
 /// listener returns.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     Message { to: Audience, text: String },
     /// An NPC speaks aloud to everyone in a place.
     NpcSay { npc: String, place: PlayerLocation, text: String },
     /// An NPC remembers talking with a player, and the topic if one matched.
     Remember { player: u32, npc: String, topic: Option<String> },
+    /// A player exercises a skill on a task of this many points (`game::training`).
+    Practise { player: u32, skill: &'static str, difficulty: f64 },
     Raise(Event),
 }
 
@@ -143,6 +145,10 @@ impl Actions {
 
     pub fn npc_say(&mut self, npc: &str, place: PlayerLocation, text: impl Into<String>) {
         self.0.push(Action::NpcSay { npc: npc.to_string(), place, text: text.into() });
+    }
+
+    pub fn practise(&mut self, player: u32, skill: &'static str, difficulty: f64) {
+        self.0.push(Action::Practise { player, skill, difficulty });
     }
 
     pub fn remember(&mut self, player: u32, npc: &str, topic: Option<String>) {
@@ -193,6 +199,7 @@ impl Events {
     pub fn standard() -> Self {
         let mut events = Events::default();
         events.register(Box::new(Presence));
+        events.register(Box::new(crate::game::training::Exercise));
         events
     }
 
@@ -324,6 +331,7 @@ pub fn happened(state: &mut GameState, events: impl IntoIterator<Item = Event>) 
                 Action::NpcSay { npc, place, text }     => crate::npcs::say(state, &npc, place, &text),
                 Action::Remember { player, npc, topic } => crate::npcs::remember(state, player, &npc, topic, now),
                 Action::Raise(next)                     => queue.push_back(next),
+                practise @ Action::Practise { .. }      => crate::game::training::apply(state, practise),
             }
         }
     }

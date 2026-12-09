@@ -21,7 +21,13 @@
     "hp_base": 20,
     "hp_per_con": 4,
     "stamina_base": 50,
-    "stamina_per_con": 3
+    "stamina_per_con": 3,
+    "hp_per_conditioning": 0.5,
+    "stamina_per_conditioning": 0.5
+  },
+  "growth": {
+    "chance": 0.06,
+    "exponent": 2
   },
   "start": {
     "friction": 80,

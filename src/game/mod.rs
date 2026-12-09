@@ -30,6 +30,7 @@ mod movement;
 mod ohelp;
 mod skills;
 mod stats;
+pub mod training;
 #[cfg(test)]
 mod test_support;
 
@@ -86,6 +87,12 @@ pub struct GameState {
     pub editing: HashMap<u32, Vec<String>>,
     /// Messages for players who are editing, delivered when they finish.
     pub held: HashMap<u32, Vec<String>>,
+    /// Recent skill gains by character id, kept across logins so logging out
+    /// does not cut a cooldown short.
+    pub recent: HashMap<String, training::Recent>,
+    /// Lines for a player that belong after their command's output, such as
+    /// a skill gain from walking into a place; `execute` adds them.
+    pub notes: HashMap<u32, Vec<String>>,
     pub events: crate::events::Events,
     /// Where each NPC is, sorted by id.
     pub npcs: Vec<crate::npcs::NpcInstance>,
@@ -117,6 +124,8 @@ impl GameState {
             describe_times: HashMap::new(),
             editing: HashMap::new(),
             held: HashMap::new(),
+            recent: HashMap::new(),
+            notes: HashMap::new(),
             events: crate::events::Events::standard(),
             npcs: Vec::new(),
         };
@@ -241,6 +250,9 @@ impl GameState {
     /// Drains and returns all messages queued for delivery to clients other
     /// than the acting player. Called by the connection layer after execute().
     pub fn take_outbox(&mut self) -> Vec<(u32, String)> {
+        for (id, lines) in std::mem::take(&mut self.notes) {
+            self.outbox.extend(lines.into_iter().map(|l| (id, l)));
+        }
         let mut out = std::mem::take(&mut self.outbox);
         if !self.editing.is_empty() {
             out.retain(|(id, text)| {
@@ -436,6 +448,10 @@ impl GameState {
         }
         if let Some(p) = self.players.remove(&client_id) {
             self.proposals.remove(&p.character_id);
+            let cooldown = std::time::Duration::from_secs(self.skills_cfg.training.gain.cooldown_secs);
+            if self.recent.get(&p.character_id).is_some_and(|r| r.idle_for(cooldown)) {
+                self.recent.remove(&p.character_id);
+            }
         }
         self.editing.remove(&client_id);
         self.held.remove(&client_id);
@@ -537,8 +553,8 @@ impl GameState {
         snap.location  = home;
         snap.health    = snap.max_health;
         snap.last_area = None;
-        if let Some(stats) = snap.stats.as_mut() {
-            stats.stamina = self.stats_cfg.max_stamina(&stats.abilities);
+        if let (Some(stats), Some(p)) = (snap.stats.as_mut(), self.players.get(&client_id)) {
+            stats.stamina = p.max_stamina(&self.stats_cfg);
         }
         Some(snap)
     }
@@ -562,6 +578,14 @@ impl GameState {
 
 // Returns (output_text, keep_playing).
 pub fn execute(cmd: Command, client_id: u32, state: &mut GameState) -> (String, bool) {
+    let (mut out, prompt) = run(cmd, client_id, state);
+    if let Some(lines) = state.notes.remove(&client_id) {
+        out.extend(lines);
+    }
+    (out, prompt)
+}
+
+fn run(cmd: Command, client_id: u32, state: &mut GameState) -> (String, bool) {
     match cmd {
         Command::Look(None)      => (describe_location(client_id, state), true),
         Command::Look(Some(dir)) => (look_direction(dir, client_id, state), true),
@@ -679,7 +703,7 @@ mod tests {
         assert_eq!(*named(&sent, CLIENT, "Char.Name")[0], serde_json::json!({ "name": "Tester", "fullname": "Tester" }));
         let vitals = named(&sent, CLIENT, "Char.Vitals")[0];
         let p = &state.players[&CLIENT];
-        let max_sp = state.stats_cfg.max_stamina(&p.stats.abilities);
+        let max_sp = p.max_stamina(&state.stats_cfg);
         assert_eq!(vitals["string"], format!("H:{0}/{0} S:{1}/{1}", p.core.max_health, max_sp));
         assert_eq!((vitals["ep"].as_u64(), vitals["maxep"].as_u64()), (Some(u64::from(max_sp)), Some(u64::from(max_sp))));
         assert_eq!(named(&sent, CLIENT, "Char.Status")[0]["con"], 10);

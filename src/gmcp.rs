@@ -201,7 +201,7 @@ fn status(state: &GameState, player: &Player) -> Map<String, Value> {
 /// Stamina goes in IRE's endurance fields, `ep` and `maxep`, which clients already read.
 fn vitals(state: &GameState, player: &Player) -> Value {
     let (hp, max) = (player.core.health, player.core.max_health);
-    let (sp, max_sp) = (player.stats.stamina, state.stats_cfg.max_stamina(&player.stats.abilities));
+    let (sp, max_sp) = (player.stats.stamina, player.max_stamina(&state.stats_cfg));
     json!({ "hp": hp, "maxhp": max, "ep": sp, "maxep": max_sp, "string": format!("H:{hp}/{max} S:{sp}/{max_sp}") })
 }
 

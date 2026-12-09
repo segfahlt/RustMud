@@ -947,7 +947,7 @@ mod tests {
             category: ObjectCategory::Data,
             weight: Default::default(), bulk: Default::default(), material: Default::default(),
             flags: vec![], value: 0,
-            equip_slot: None, health_restore: 0, consume_message: None, capacity: 0,
+            equip_slot: None, health_restore: 0, consume_message: None, treatment: None, capacity: 0,
             state_lines: None, permanence: None, minimum_stage: None,
             connects_to_room: None, direction: None, coherence_driven: false, persist_state: false,
         });

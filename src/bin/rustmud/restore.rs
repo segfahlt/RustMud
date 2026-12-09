@@ -101,12 +101,13 @@ pub(super) async fn restore_character(
         p.profession      = char_file.as_ref().and_then(|f| f.profession.clone());
         p.appearance      = char_file.as_ref().and_then(|f| f.appearance.clone());
     }
-    state.restore_stats(client_id, player_save.as_ref());
+    // Skills first: Conditioning adds to the maximum health and stamina the stats set.
     let skills_note = if state.restore_skills(client_id, player_save.as_ref()) {
         "{Y}Your profession's starting skills have been added. Type 'skills' to see them.{/}\n\n"
     } else {
         ""
     };
+    state.restore_stats(client_id, player_save.as_ref());
     if !is_new {
         rustmud::describe::ensure_description(state, client_id);
     }

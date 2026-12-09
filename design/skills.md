@@ -529,12 +529,54 @@ arrive; today the answer is an empty list, `src/gmcp.rs`).
 2. `skills::attempt` and the skills listener, wired into what already
    exists: Conditioning and Navigation when moving outdoors, Medicine with
    medical kits, Xenobiology when examining creatures; Hauling once carrying
-   capacity exists. See "What trains each skill".
+   capacity exists. See "What trains each skill". **Built 2026-12-09**, as
+   described in "As built" below; Hauling waits for carrying capacity.
 3. Study through `kb` and data chips, with the study ceiling, and teaching
    between players and from NPCs.
 4. Each later system brings its skills: combat (weapons, Tactics), crafting
    (the crafting skills, recipes and bootstrap stations), economy
    (Bargaining, Appraisal), coherence (Field Sense, Relic Use, Psionics).
+
+### As built (2026-12-09)
+
+`src/game/training.rs`; every number is in `training` in
+`data/world/skills.json`.
+
+- **The check** (`attempt`): success chance in percent is
+  `50 + (skill − difficulty) + 5 × modifier`, kept between 5 and 95. A skill
+  with two stats uses the mean of their modifiers, rounded down. A skill that
+  cannot be used untrained, or that needs an Attunement stage not reached,
+  always fails. Each check is also practice.
+- **Practice** (`practise`) follows "How skills are learned": the challenge
+  rule (no gain from a task more than 25 below the skill), the chance
+  `0.25 × (1 − value / 120)`, related skills, and one gain per skill per 30
+  real seconds. Cooldowns are kept by character across logins and are not
+  saved. Only skills set to raise gain. At the cap the highest lowering
+  skill gives way by 0.1; with none, the player is told once, until a gain
+  succeeds again.
+- **Every gain** is shown to the player ("Your Navigation improves to 12.1.")
+  and may raise a governing stat (`design/player-stats.md`, "Growth").
+- **Moving outdoors:** arriving in an outdoor area on foot, from another
+  area or out of a building (not a teleport or login), trains Conditioning
+  against the area's traffic stage before this visit counts (pristine 60,
+  marked 50, path 40, footpath 30, trail 20, road 10), and Navigation
+  against that plus 0.3 × the zone's coherence density. Leaving a building
+  counts because the shipped world has no exits between outdoor areas yet:
+  each wild zone is one edge area reached through a Firstfall gate. The
+  biome and load parts of the table above wait for biome harshness and
+  carrying capacity.
+- **Medicine:** an item with a `treatment` (`{"skill": "medicine",
+  "difficulty": 10}`) used on a wound is a check: success heals the full
+  `health_restore`, failure half. Used at full health it is neither tested
+  nor trained. Food and water have no treatment. Shipped: antiseptic
+  supplies and stimulant doses 5, stimpak 10, medical kit 15, personal
+  medical kit 20. Startup refuses a treatment naming an unknown skill.
+- **Xenobiology:** `examine` of a creature (not `look at`) is practice
+  against its food-chain tier: grazer 10, scavenger 20, predator 35,
+  coherence 50, apex 55. "Not yet studied" is left to the challenge rule and
+  cooldown rather than a per-species record.
+- **Related skills:** the rule is built, but no skill in `skills.json` lists
+  its related skills yet.
 
 ---
 

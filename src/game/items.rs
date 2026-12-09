@@ -26,16 +26,28 @@ pub(super) fn cmd_consume(target: &str, client_id: u32, state: &mut GameState) -
         inventory.remove(idx);
     }
 
-    let heal = tmpl.health_restore;
+    let mut heal = tmpl.health_restore;
+    let hurt = state.players.get(&client_id).is_some_and(|p| p.core.health < p.core.max_health);
+    let mut after = String::new();
+    // Only a real wound is a task: treating someone unhurt neither tests nor trains.
+    if let (Some(t), true, true) = (&tmpl.treatment, hurt, heal > 0) {
+        let tried = state.attempt(client_id, &t.skill, t.difficulty);
+        if !tried.success {
+            heal /= 2;
+            after.push_str("{y}The treatment goes badly; it helps, but less than it should.{/}\n");
+        }
+        after.extend(tried.lines);
+    }
     if heal > 0 {
         let player = state.players.get_mut(&client_id).unwrap();
         player.core.health = (player.core.health + heal).min(player.core.max_health);
     }
 
-    match tmpl.consume_message {
+    let said = match tmpl.consume_message {
         Some(msg) => format!("{}\n", msg),
         None      => format!("You consume {}.\n", tmpl.short),
-    }
+    };
+    said + &after
 }
 
 pub(super) fn parse_qty_target(input: &str) -> (u32, &str) {

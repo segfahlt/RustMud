@@ -32,7 +32,7 @@ pub(super) fn make_state() -> GameState {
         value:        0,
         equip_slot:       None,
         health_restore:   0,
-        consume_message:  None,
+        consume_message:  None, treatment: None,
         capacity:         0,
         state_lines:      None,
         permanence:       None,
@@ -124,7 +124,7 @@ pub(super) fn make_state_with_data_items() -> GameState {
         material: Default::default(), flags: vec![], value: 0,
         state_lines: None, permanence: None, minimum_stage: None,
         connects_to_room: None, direction: None,
-        equip_slot: None, health_restore: 0, consume_message: None, capacity: 0,
+        equip_slot: None, health_restore: 0, consume_message: None, treatment: None, capacity: 0,
         coherence_driven: false, persist_state: false,
     });
 
@@ -142,7 +142,7 @@ pub(super) fn make_state_with_data_items() -> GameState {
         material: Default::default(), flags: vec![], value: 0,
         state_lines: None, permanence: None, minimum_stage: None,
         connects_to_room: None, direction: None,
-        equip_slot: None, health_restore: 0, consume_message: None, capacity: 0,
+        equip_slot: None, health_restore: 0, consume_message: None, treatment: None, capacity: 0,
         coherence_driven: false, persist_state: false,
     });
 
@@ -160,7 +160,7 @@ pub(super) fn make_state_with_data_items() -> GameState {
         material: Default::default(), flags: vec![], value: 0,
         state_lines: None, permanence: None, minimum_stage: None,
         connects_to_room: None, direction: None,
-        equip_slot: None, health_restore: 0, consume_message: None, capacity: 0,
+        equip_slot: None, health_restore: 0, consume_message: None, treatment: None, capacity: 0,
         coherence_driven: false, persist_state: false,
     });
 
@@ -182,7 +182,7 @@ pub(super) fn make_state_with_gated_items() -> GameState {
         category: ObjectCategory::Quest,
         weight: Default::default(), bulk: Default::default(), material: Default::default(),
         flags: vec![], value: 0,
-        equip_slot: None, health_restore: 0, consume_message: None, capacity: 0,
+        equip_slot: None, health_restore: 0, consume_message: None, treatment: None, capacity: 0,
         state_lines: None, permanence: None, minimum_stage: None,
         connects_to_room: None, direction: None, coherence_driven: false, persist_state: false,
     });
@@ -194,7 +194,7 @@ pub(super) fn make_state_with_gated_items() -> GameState {
         category: ObjectCategory::Bonded,
         weight: Default::default(), bulk: Default::default(), material: Default::default(),
         flags: vec![ObjectFlag::Bonded], value: 50,
-        equip_slot: None, health_restore: 0, consume_message: None, capacity: 0,
+        equip_slot: None, health_restore: 0, consume_message: None, treatment: None, capacity: 0,
         state_lines: None, permanence: None, minimum_stage: None,
         connects_to_room: None, direction: None, coherence_driven: false, persist_state: false,
     });
@@ -206,7 +206,7 @@ pub(super) fn make_state_with_gated_items() -> GameState {
         category: ObjectCategory::Tool,
         weight: Default::default(), bulk: Default::default(), material: Default::default(),
         flags: vec![ObjectFlag::NoDrop], value: 0,
-        equip_slot: None, health_restore: 0, consume_message: None, capacity: 0,
+        equip_slot: None, health_restore: 0, consume_message: None, treatment: None, capacity: 0,
         state_lines: None, permanence: None, minimum_stage: None,
         connects_to_room: None, direction: None, coherence_driven: false, persist_state: false,
     });
@@ -231,7 +231,7 @@ pub(super) fn make_state_with_container() -> GameState {
         category: ObjectCategory::Container,
         weight: Default::default(), bulk: Default::default(), material: Default::default(),
         flags: vec![], value: 10,
-        equip_slot: None, health_restore: 0, consume_message: None, capacity: 5,
+        equip_slot: None, health_restore: 0, consume_message: None, treatment: None, capacity: 5,
         state_lines: None, permanence: None, minimum_stage: None,
         connects_to_room: None, direction: None, coherence_driven: false, persist_state: false,
     });
@@ -243,7 +243,7 @@ pub(super) fn make_state_with_container() -> GameState {
         category: ObjectCategory::Component,
         weight: Default::default(), bulk: Default::default(), material: Default::default(),
         flags: vec![], value: 0,
-        equip_slot: None, health_restore: 0, consume_message: None, capacity: 0,
+        equip_slot: None, health_restore: 0, consume_message: None, treatment: None, capacity: 0,
         state_lines: None, permanence: None, minimum_stage: None,
         connects_to_room: None, direction: None, coherence_driven: false, persist_state: false,
     });
@@ -266,7 +266,7 @@ pub(super) fn make_state_with_locker() -> GameState {
         category: ObjectCategory::Structural,
         weight: Default::default(), bulk: Default::default(), material: Default::default(),
         flags: vec![ObjectFlag::Personal], value: 0,
-        equip_slot: None, health_restore: 0, consume_message: None, capacity: 2,
+        equip_slot: None, health_restore: 0, consume_message: None, treatment: None, capacity: 2,
         state_lines: None, permanence: None, minimum_stage: None,
         connects_to_room: None, direction: None, coherence_driven: false, persist_state: false,
     });
@@ -293,7 +293,7 @@ pub(super) fn make_state_with_stackables() -> GameState {
         category: ObjectCategory::Component,
         weight: Default::default(), bulk: Default::default(), material: Default::default(),
         flags: vec![ObjectFlag::Stackable, ObjectFlag::Salvaged], value: 2,
-        equip_slot: None, health_restore: 0, consume_message: None, capacity: 0,
+        equip_slot: None, health_restore: 0, consume_message: None, treatment: None, capacity: 0,
         state_lines: None, permanence: None, minimum_stage: None,
         connects_to_room: None, direction: None, coherence_driven: false, persist_state: false,
     });
@@ -318,7 +318,7 @@ pub(super) fn make_state_with_equip_items() -> GameState {
         look:        None,
         category: ObjectCategory::Weapon,
         weight: Default::default(), bulk: Default::default(), material: Default::default(),
-        flags: vec![], value: 10, equip_slot: None, health_restore: 0, consume_message: None, capacity: 0,
+        flags: vec![], value: 10, equip_slot: None, health_restore: 0, consume_message: None, treatment: None, capacity: 0,
         state_lines: None, permanence: None, minimum_stage: None,
         connects_to_room: None, direction: None, coherence_driven: false, persist_state: false,
     });
@@ -329,7 +329,7 @@ pub(super) fn make_state_with_equip_items() -> GameState {
         look:        None,
         category: ObjectCategory::Weapon,
         weight: Default::default(), bulk: Default::default(), material: Default::default(),
-        flags: vec![], value: 30, equip_slot: None, health_restore: 0, consume_message: None, capacity: 0,
+        flags: vec![], value: 30, equip_slot: None, health_restore: 0, consume_message: None, treatment: None, capacity: 0,
         state_lines: None, permanence: None, minimum_stage: None,
         connects_to_room: None, direction: None, coherence_driven: false, persist_state: false,
     });
@@ -340,7 +340,7 @@ pub(super) fn make_state_with_equip_items() -> GameState {
         look:        None,
         category: ObjectCategory::Armor,
         weight: Default::default(), bulk: Default::default(), material: Default::default(),
-        flags: vec![], value: 50, equip_slot: Some(EquipSlot::Torso), health_restore: 0, consume_message: None, capacity: 0,
+        flags: vec![], value: 50, equip_slot: Some(EquipSlot::Torso), health_restore: 0, consume_message: None, treatment: None, capacity: 0,
         state_lines: None, permanence: None, minimum_stage: None,
         connects_to_room: None, direction: None, coherence_driven: false, persist_state: false,
     });
@@ -351,7 +351,7 @@ pub(super) fn make_state_with_equip_items() -> GameState {
         look:        None,
         category: ObjectCategory::Armor,
         weight: Default::default(), bulk: Default::default(), material: Default::default(),
-        flags: vec![], value: 5, equip_slot: Some(EquipSlot::Hands), health_restore: 0, consume_message: None, capacity: 0,
+        flags: vec![], value: 5, equip_slot: Some(EquipSlot::Hands), health_restore: 0, consume_message: None, treatment: None, capacity: 0,
         state_lines: None, permanence: None, minimum_stage: None,
         connects_to_room: None, direction: None, coherence_driven: false, persist_state: false,
     });
@@ -383,7 +383,7 @@ pub(super) fn make_state_with_consumables() -> GameState {
         category: ObjectCategory::Consumable,
         weight: Default::default(), bulk: Default::default(), material: Default::default(),
         flags: vec![], value: 5,
-        equip_slot: None, health_restore: 20, consume_message: None, capacity: 0,
+        equip_slot: None, health_restore: 20, consume_message: None, treatment: None, capacity: 0,
         state_lines: None, permanence: None, minimum_stage: None,
         connects_to_room: None, direction: None, coherence_driven: false, persist_state: false,
     });
@@ -397,6 +397,7 @@ pub(super) fn make_state_with_consumables() -> GameState {
         flags: vec![], value: 40,
         equip_slot: None, health_restore: 50, capacity: 0,
         consume_message: Some("The injector fires. Warmth spreads through your arm.".to_string()),
+        treatment: Some(crate::world::object::Treatment { skill: "medicine".to_string(), difficulty: 15.0 }),
         state_lines: None, permanence: None, minimum_stage: None,
         connects_to_room: None, direction: None, coherence_driven: false, persist_state: false,
     });
@@ -408,7 +409,7 @@ pub(super) fn make_state_with_consumables() -> GameState {
         category: ObjectCategory::Component,
         weight: Default::default(), bulk: Default::default(), material: Default::default(),
         flags: vec![], value: 0,
-        equip_slot: None, health_restore: 0, consume_message: None, capacity: 0,
+        equip_slot: None, health_restore: 0, consume_message: None, treatment: None, capacity: 0,
         state_lines: None, permanence: None, minimum_stage: None,
         connects_to_room: None, direction: None, coherence_driven: false, persist_state: false,
     });
@@ -429,7 +430,7 @@ pub(super) fn plain_template(id: &str, capacity: u32) -> ObjectTemplate {
         category: ObjectCategory::Component,
         weight: Default::default(), bulk: Default::default(), material: Default::default(),
         flags: vec![], value: 0,
-        equip_slot: None, health_restore: 0, consume_message: None, capacity,
+        equip_slot: None, health_restore: 0, consume_message: None, treatment: None, capacity,
         state_lines: None, permanence: None, minimum_stage: None,
         connects_to_room: None, direction: None, coherence_driven: false, persist_state: false,
     }

@@ -110,6 +110,7 @@
       "flags": ["CORPORATE_ISSUE"],
       "value": 60,
       "health_restore": 40,
+      "treatment": {"skill": "medicine", "difficulty": 15},
       "consume_message": "The dressings and sutures do their work. The case is spent."
     },
     {
@@ -138,6 +139,7 @@
       "flags": ["CORPORATE_ISSUE"],
       "value": 15,
       "health_restore": 10,
+      "treatment": {"skill": "medicine", "difficulty": 5},
       "consume_message": "The antiseptic stings, then cools."
     },
     {
@@ -640,6 +642,7 @@
       "flags": ["EARTH_ORIGIN"],
       "value": 90,
       "health_restore": 60,
+      "treatment": {"skill": "medicine", "difficulty": 20},
       "consume_message": "The wound closes under the strips and the analgesics take the edge off."
     },
     {
@@ -655,6 +658,7 @@
       "flags": ["EARTH_ORIGIN", "STACKABLE"],
       "value": 30,
       "health_restore": 15,
+      "treatment": {"skill": "medicine", "difficulty": 5},
       "consume_message": "A hiss, a sting, and the world sharpens at the edges."
     },
     {
