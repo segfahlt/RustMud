@@ -666,6 +666,55 @@ fn caught_reply(client_id: u32, state: &mut GameState, f: impl FnOnce(&mut GameS
     }
 }
 
+/// `exit` quits outdoors. Inside a building it usually means "leave the
+/// building", so there it stays `Exit` and only names the way out.
+pub fn resolve_exit(cmd: Command, client_id: u32, state: &GameState) -> Command {
+    let indoors = state.players.get(&client_id)
+        .is_some_and(|p| matches!(p.core.location, PlayerLocation::Room { .. }));
+    match cmd {
+        Command::Exit if !indoors => Command::Quit,
+        other => other,
+    }
+}
+
+fn way_out(client_id: u32, state: &GameState) -> String {
+    let room = state.players.get(&client_id).and_then(|p| match p.core.location {
+        PlayerLocation::Room { room_id } => state.world.get_room(room_id),
+        _ => None,
+    });
+    let mut out: Vec<String> = room.map(|r| r.exits.iter()
+        .filter(|(_, dest)| matches!(dest, crate::world::hex::ExitDestination::Fixture(_)))
+        .map(|(dir, _)| dir.to_string())
+        .collect()).unwrap_or_default();
+    out.sort();
+    let walk = match out.as_slice() {
+        [] => "Find a way out through the rooms".to_string(),
+        [one] => format!("The way out is {one}"),
+        many => format!("The ways out are {}", many.join(", ")),
+    };
+    format!("You are inside a building. {walk}. To leave the game, type 'quit'.\n")
+}
+
+/// Whether this player may run this server command; false for anything that
+/// is not one, so a server command missing from `server_command_perm` fails
+/// closed.
+pub fn may_run_server_command(cmd: &Command, client_id: u32, state: &GameState) -> bool {
+    server_command_perm(cmd).is_some_and(|p| state.can(client_id, p))
+}
+
+/// The permission a server command needs. These signal the server, so the
+/// connection layer runs them rather than `execute`, but checks this.
+pub fn server_command_perm(cmd: &Command) -> Option<crate::roles::Perm> {
+    use crate::roles::Perm;
+    match cmd {
+        Command::Shutdown      => Some(Perm::Shutdown),
+        Command::Reboot        => Some(Perm::Reboot),
+        // Sending everyone home and disconnecting them is as drastic as a shutdown.
+        Command::RebootRefresh => Some(Perm::Shutdown),
+        _                      => None,
+    }
+}
+
 /// Returns (output_text, keep_playing).
 pub fn execute(cmd: Command, client_id: u32, state: &mut GameState) -> (String, bool) {
     state.note_activity(client_id, unix_ms_now() / 60_000);
@@ -725,6 +774,7 @@ fn run(cmd: Command, client_id: u32, state: &mut GameState) -> (String, bool) {
         Command::Pref { name, value } =>
             (crate::prefs::cmd_pref(name.as_deref(), value.as_deref(), client_id, state), true),
         Command::Quit            => ("Farewell.\n".to_string(), false),
+        Command::Exit            => (way_out(client_id, state), true),
         Command::Teleport(loc)   => (guarded(state, client_id, crate::roles::Perm::Teleport, |s| teleport(loc, client_id, s)), true),
         Command::GotoPlayer(n)   =>
             (guarded(state, client_id, crate::roles::Perm::Teleport, |s| goto_player(&n, client_id, s)), true),
@@ -782,6 +832,87 @@ mod tests {
     
     use crate::world::EvolutionStage;
     use crate::world::object::FixturePermanence;
+
+    #[test]
+    fn exit_quits_outdoors_but_shows_the_way_out_inside() {
+        let mut state = make_state();
+        assert!(matches!(resolve_exit(Command::Exit, CLIENT, &state), Command::Quit));
+        state.players.get_mut(&CLIENT).unwrap().core.location = PlayerLocation::room(ROOM_ID);
+        let cmd = resolve_exit(Command::Exit, CLIENT, &state);
+        assert!(matches!(cmd, Command::Exit), "not quit indoors");
+        let (out, keep_playing) = execute(cmd, CLIENT, &mut state);
+        assert_eq!(out, "You are inside a building. The way out is south. To leave the game, type 'quit'.\n");
+        assert!(keep_playing);
+        assert!(matches!(resolve_exit(Command::Look(None), CLIENT, &state), Command::Look(None)), "others pass through");
+    }
+
+    #[test]
+    fn drink_consumes_like_eat() {
+        let mut state = crate::game::test_support::make_state_with_consumables();
+        execute(Command::Drink("stimpak".into()), CLIENT, &mut state);
+        assert!(!state.players[&CLIENT].inventory.iter().any(|o| o.template_id == "stimpak"));
+    }
+
+    #[test]
+    fn ooc_reaches_everyone_else_and_echoes_to_the_speaker() {
+        let mut state = make_state();
+        state.add_player(2, "bob", "Bob", start_loc());
+        state.take_outbox();
+        let (out, _) = execute(Command::Ooc("brb {R}".into()), CLIENT, &mut state);
+        assert_eq!(out, "{K}[OOC] You: brb {{R}{/}\n");
+        assert_eq!(state.take_outbox(), vec![(2, "{K}[OOC] Tester: brb {{R}{/}\n".to_string())]);
+    }
+
+    #[test]
+    fn ohelp_finds_descriptions_whatever_the_case() {
+        let mut state = make_state();
+        state.world.object_registry.get_mut("gate").unwrap().description = "A Rusted gate.".into();
+        let (out, _) = execute(Command::OHelp(crate::commands::OHelpQuery::Desc("rusted".into())), CLIENT, &mut state);
+        assert!(out.contains("gate"), "{out}");
+        let (out, _) = execute(Command::OHelp(crate::commands::OHelpQuery::Desc("velvet".into())), CLIENT, &mut state);
+        assert!(out.contains("No object descriptions contain"), "{out}");
+    }
+
+    #[test]
+    fn wmap_shows_the_world_map() {
+        let mut state = make_state();
+        let (out, keep) = execute(Command::WorldMap, CLIENT, &mut state);
+        assert_eq!((out, keep), (state.world.world_map.render(), true));
+    }
+
+    #[test]
+    fn teleport_and_the_event_log_need_their_permissions() {
+        let mut state = make_state();
+        let room = PlayerLocation::room(ROOM_ID);
+        assert_eq!(execute(Command::Teleport(room), CLIENT, &mut state).0, "Permission denied.\n");
+        assert_eq!(execute(Command::EventLog(5), CLIENT, &mut state).0, "Permission denied.\n");
+        assert_eq!(state.players[&CLIENT].core.location, start_loc());
+        state.players.get_mut(&CLIENT).unwrap().roles = ["builder".to_string()].into();
+        assert_eq!(execute(Command::Teleport(room), CLIENT, &mut state).0, "Permission denied.\n", "build is not teleport");
+        state.players.get_mut(&CLIENT).unwrap().roles = ["admin".to_string()].into();
+        execute(Command::Teleport(room), CLIENT, &mut state);
+        assert_eq!(state.players[&CLIENT].core.location, room);
+        assert_ne!(execute(Command::EventLog(5), CLIENT, &mut state).0, "Permission denied.\n");
+    }
+
+    #[test]
+    fn server_commands_need_their_permissions() {
+        use crate::roles::Perm;
+        let mut state = make_state();
+        let allowed = |state: &GameState, cmd: Command| may_run_server_command(&cmd, CLIENT, state);
+        assert_eq!(server_command_perm(&Command::Look(None)), None, "ordinary commands need nothing");
+        for cmd in [Command::Shutdown, Command::Reboot, Command::RebootRefresh] {
+            assert!(!allowed(&state, cmd), "a player without roles");
+        }
+        state.players.get_mut(&CLIENT).unwrap().roles = ["dev".to_string()].into();
+        assert!(allowed(&state, Command::Reboot));
+        assert!(!allowed(&state, Command::RebootRefresh), "dev cannot send everyone home");
+        assert!(!allowed(&state, Command::Shutdown));
+        state.players.get_mut(&CLIENT).unwrap().roles = ["admin".to_string()].into();
+        assert!([Command::Shutdown, Command::Reboot, Command::RebootRefresh].into_iter().all(|c| allowed(&state, c)));
+        assert!(!allowed(&state, Command::Look(None)), "not a server command, so never allowed by this");
+        assert_eq!(server_command_perm(&Command::RebootRefresh), Some(Perm::Shutdown));
+    }
 
     #[test]
     fn a_panic_in_a_command_is_caught_and_reported() {
@@ -1037,7 +1168,7 @@ mod tests {
         state.gmcp_request(CLIENT, "Comm.Channel.Players", "");
         let sent = gmcp(&mut state);
         assert_eq!(*named(&sent, CLIENT, "Comm.Channel.Players")[0], serde_json::json!([
-            { "name": "Bob",    "channels": ["tell", "gossip", "ooc", "faction"] },
+            { "name": "Bob",    "channels": ["tell", "gossip", "ooc"] },
             { "name": "Cy",     "channels": ["tell", "gossip", "ooc"] },
             { "name": "Tester", "channels": ["tell", "gossip", "ooc", "faction"] },
         ]));

@@ -73,8 +73,9 @@ fn ohelp_search(text: &str, state: &GameState) -> String {
 
 fn ohelp_desc(text: &str, state: &GameState) -> String {
     let reg = &state.world.object_registry;
+    let needle = text.to_lowercase();
     let mut matches: Vec<&ObjectTemplate> = reg.values()
-        .filter(|t| t.description.contains(text))
+        .filter(|t| t.description.to_lowercase().contains(&needle))
         .collect();
 
     if matches.is_empty() {

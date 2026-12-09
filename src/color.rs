@@ -42,17 +42,30 @@ pub fn colorize(text: &str, color: bool) -> String {
 
 /// Makes player-written text safe to embed in output that goes through
 /// `colorize`: color tags are escaped so they show literally, and control
-/// characters (including ESC, which starts raw ANSI sequences) are removed.
+/// characters (including ESC, which starts raw ANSI sequences) are removed,
+/// as are invisible characters that reorder, hide or break other text.
 pub fn escape_player_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
         match ch {
             '{' => out.push_str("{{"),
-            c if c.is_control() => {}
+            c if c.is_control() || invisible(c) => {}
             c => out.push(c),
         }
     }
     out
+}
+
+/// Characters that reorder, hide or break other text: right-to-left marks
+/// and overrides could reverse what others wrote on the same line, zero-width
+/// spaces, fillers and tag characters hide text, and separators fake a new
+/// line. The zero-width joiners (U+200C, U+200D) stay: emoji sequences and
+/// Persian and Indic scripts need them.
+fn invisible(c: char) -> bool {
+    matches!(c,
+        '\u{00AD}' | '\u{061C}' | '\u{115F}' | '\u{1160}' | '\u{180E}' | '\u{200B}' | '\u{200E}' | '\u{200F}'
+        | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206F}' | '\u{3164}'
+        | '\u{FEFF}' | '\u{FFA0}' | '\u{FFF9}'..='\u{FFFB}' | '\u{E0000}'..='\u{E007F}')
 }
 
 fn expand_tag(tag: &str, color: bool) -> Option<&'static str> {
@@ -93,6 +106,16 @@ fn expand_tag(tag: &str, color: bool) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invisible_and_reordering_characters_are_removed() {
+        assert_eq!(escape_player_text("hi\u{202E}dlrow\u{200B} there\u{2028}fake"), "hidlrow therefake");
+        assert_eq!(escape_player_text("café, naïve, 日本"), "café, naïve, 日本", "ordinary text is untouched");
+        assert_eq!(escape_player_text("a\u{E0068}\u{E0069}b\u{3164}c"), "abc", "tag characters and fillers");
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+        assert_eq!(escape_player_text(family), family, "joiners stay for emoji");
+        assert_eq!(escape_player_text("\u{0645}\u{06CC}\u{200C}\u{062E}"), "\u{0645}\u{06CC}\u{200C}\u{062E}", "and for Persian");
+    }
 
     #[test] fn no_tags_unchanged()     { assert_eq!(colorize("hello", true),  "hello"); }
     #[test] fn no_tags_no_color()      { assert_eq!(colorize("hello", false), "hello"); }

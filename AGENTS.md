@@ -45,7 +45,7 @@ src/
     containers.rs     put, get from, look in, open and close, lockers, worn packs
     equipment.rs      wield, equip, remove, equipment
     comms.rs          say, yell, whisper, tell, the channels
-    ohelp.rs          object template reference for builders
+    ohelp.rs          object template reference (`ohelp`), open to everyone like all help
     stats.rs          score, stat, pointbuy; stats at login and creation
     skills.rs         skills, skill; starting skills at login
     training.rs       skill checks and gains, stat growth, the outdoor exercise listener

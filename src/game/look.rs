@@ -125,6 +125,14 @@ pub fn area_info(client_id: u32, state: &GameState) -> String {
     out
 }
 
+fn place_name(world: &World, place: PlayerLocation) -> Option<String> {
+    match place {
+        PlayerLocation::Area { zone_q, zone_r, area_id } =>
+            world.get_area(AreaRef { zone: HexCoord::new(zone_q, zone_r), area_id }).map(|a| a.name.clone()),
+        PlayerLocation::Room { room_id } => world.get_room(room_id).map(|r| r.name.clone()),
+    }
+}
+
 pub(super) fn look_direction(dir: Direction, client_id: u32, state: &GameState) -> String {
     let player = match state.players.get(&client_id) {
         Some(p) => p,
@@ -133,16 +141,19 @@ pub(super) fn look_direction(dir: Direction, client_id: u32, state: &GameState) 
     match player.core.location {
         PlayerLocation::Area { zone_q, zone_r, area_id } => {
             let area_ref = AreaRef { zone: HexCoord::new(zone_q, zone_r), area_id };
-            let area = match state.world.get_area(area_ref) {
-                Some(a) => a,
-                None    => return "(You are nowhere. This is a bug.)\n".to_string(),
-            };
-            match area.exits.get(&dir) {
-                Some(dest) => match state.world.get_area(*dest) {
-                    Some(dest_area) => format!("To the {}: {}\n", dir, dest_area.name),
-                    None            => String::new(),
-                },
-                None => format!("There is nothing to the {}.\n", dir),
+            if state.world.get_area(area_ref).is_none() {
+                return "(You are nowhere. This is a bug.)\n".to_string();
+            }
+            // Where walking that way leads: the Exits line's exits, gateways into
+            // buildings included, then a gateway that names no direction.
+            let dest = area_exits(&state.world, area_ref).into_iter()
+                .find(|(d, _)| *d == dir)
+                .map(|(_, dest)| dest)
+                .or_else(|| state.world.find_gateway(area_ref, dir).map(PlayerLocation::room));
+            let name = dest.and_then(|dest| place_name(&state.world, dest));
+            match name {
+                Some(name) => format!("To the {dir}: {name}\n"),
+                None       => format!("There is nothing to the {dir}.\n"),
             }
         }
         PlayerLocation::Room { room_id } => {
@@ -154,11 +165,15 @@ pub(super) fn look_direction(dir: Direction, client_id: u32, state: &GameState) 
                 Some(ExitDestination::Room { room_id: dest_id }) => {
                     match state.world.get_room(*dest_id) {
                         Some(dest_room) => format!("To the {}: {}\n", dir, dest_room.name),
-                        None            => String::new(),
+                        None            => format!("There is nothing to the {dir}.\n"),
                     }
                 }
-                Some(ExitDestination::Fixture(_)) => {
-                    format!("A building entrance leads {}.\n", dir)
+                Some(ExitDestination::Fixture(fixture_ref)) => {
+                    let outside = AreaRef { zone: fixture_ref.zone, area_id: fixture_ref.area_id };
+                    match state.world.get_area(outside) {
+                        Some(area) => format!("To the {dir}, the way out: {}\n", area.name),
+                        None       => format!("The way out leads {dir}.\n"),
+                    }
                 }
                 None => format!("There is nothing to the {}.\n", dir),
             }
@@ -466,12 +481,31 @@ pub(super) fn cmd_read(target: &str, client_id: u32, state: &GameState) -> Strin
 mod tests {
     use super::*;
     use crate::game::test_support::*;
-    
-    
-    
-    
-    
-    
+
+    fn look(s: &mut GameState, dir: Direction) -> String {
+        execute(Command::Look(Some(dir)), CLIENT, s).0
+    }
+
+    #[test]
+    fn look_in_a_direction_matches_the_exits_line() {
+        let mut s = make_state();
+        assert_eq!(look(&mut s, Direction::North), "To the north: North Area\n");
+        assert_eq!(look(&mut s, Direction::East), "There is nothing to the east.\n");
+
+        s.players.get_mut(&CLIENT).unwrap().core.location = PlayerLocation::area(HexCoord::new(0, 0), 2);
+        assert_eq!(look(&mut s, Direction::East), "To the east: Test Room\n",
+                   "a gate naming no direction is reached from any side, so look agrees with walking");
+        s.world.object_registry.get_mut("gate").unwrap().direction = Some("north".into());
+        assert!(describe_location(CLIENT, &s).contains("north"), "the Exits line lists the gate");
+        assert_eq!(look(&mut s, Direction::North), "To the north: Test Room\n", "and look agrees");
+
+        s.players.get_mut(&CLIENT).unwrap().core.location = PlayerLocation::room(ROOM_ID);
+        assert_eq!(look(&mut s, Direction::South), "To the south, the way out: North Area\n");
+        assert_eq!(look(&mut s, Direction::West), "There is nothing to the west.\n");
+
+        s.players.get_mut(&CLIENT).unwrap().core.location = PlayerLocation::area(HexCoord::new(9, 9), 1);
+        assert_eq!(look(&mut s, Direction::North), "(You are nowhere. This is a bug.)\n");
+    }
 
     #[test]
     fn look_shows_other_players_here_but_not_yourself() {

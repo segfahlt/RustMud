@@ -300,15 +300,16 @@ pub fn request(state: &GameState, client_id: u32, message: &str, data: &str, vie
                 push(out, client_id, "Char.Items.List", list(&format!("rep{id}"), &items));
             }
         }
-        // Only channels the asker shares with each player, so a rival's
-        // faction is never revealed. Say, yell and whisper depend on place.
+        // Channels open to everyone. Faction is listed only for the asker:
+        // with two factions, showing it for allies would mark everyone else
+        // as a rival. Say, yell and whisper depend on place.
         "comm.channel.players" => {
             let mut others: Vec<&Player> = state.players.values().collect();
             others.sort_by(|a, b| a.core.name.cmp(&b.core.name));
             let list: Vec<Value> = others.iter()
                 .map(|p| {
                     let mut channels = vec!["tell", "gossip", "ooc"];
-                    if p.faction == player.faction {
+                    if p.character_id == player.character_id {
                         channels.push("faction");
                     }
                     json!({ "name": p.core.name, "channels": channels })

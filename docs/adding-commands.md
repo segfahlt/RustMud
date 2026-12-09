@@ -54,7 +54,7 @@ Set `full_word_only: true` for anything that must never run by accident (`shutdo
 
 ### Aliases
 
-Use aliases for shortcuts that can't be expressed as name prefixes — special characters (`?` for help) or full alternative words (`exit` for quit, `take` for get, `goto` for teleport). Do **not** use aliases as abbreviations; the prefix matcher handles those automatically.
+Use aliases for shortcuts that can't be expressed as name prefixes — special characters (`?` for help) or full alternative words (`take` for get, `goto` for teleport). Do **not** use aliases as abbreviations; the prefix matcher handles those automatically.
 
 ### Categories
 
@@ -71,10 +71,11 @@ and `describe`, which receive the player's text as typed. Any player text shown 
 ## 3. Handle it (`src/game/`)
 
 Write the handler in the `src/game/` file for its topic (`items.rs`, `comms.rs`, ...), or a new file
-if no topic fits, and add a match arm in `execute()` in `src/game/mod.rs`:
+if no topic fits, and add a match arm in `run()` in `src/game/mod.rs` (`execute()` calls it, then
+adds any notes for the player):
 
 ```rust
-pub fn execute(cmd: Command, client_id: u32, state: &mut GameState) -> (String, bool) {
+fn run(cmd: Command, client_id: u32, state: &mut GameState) -> (String, bool) {
     match cmd {
         // ... existing ...
         Command::Say(msg) => (say_message(msg, client_id, state), true),
@@ -83,26 +84,35 @@ pub fn execute(cmd: Command, client_id: u32, state: &mut GameState) -> (String, 
 ```
 
 Return `(output_text, keep_playing)`. `false` for keep_playing ends the session (used only by `Quit`).
+Test it through `execute()`.
 
 ---
 
-## Admin commands
+## Staff commands
 
-Admin reports that only read the game (like `ofind` or `mobgen`) go in `src/game/admin.rs`, behind
-`builder_report()` or a function like it that checks the player's permissions.
+Staff commands are gated by permissions (`design/roles.md`), never by a role name. Use an existing
+`Perm` in `src/roles.rs`, or add one there with its name and description (and to the starting roles
+in `data/world/roles.json` if they should have it). Label the help description with the permission,
+e.g. `[build]`.
 
-Admin commands that control the server need a signal to the main loop — they can't be handled entirely in `execute()` because they need to interact with the gateway (broadcast, disconnect all, etc.).
+Most staff commands go through `run()` like any other, and check there, so they are tested through
+`execute()`: either inside the handler (`if !state.can(client_id, Perm::Build) { return
+"Permission denied.\n".into() }`, as `builder_report()` in `src/game/admin.rs` does) or with
+`guarded(state, client_id, Perm::Teleport, ...)` at the match arm.
 
-Handle them in `on_command()` in `src/bin/rustmud/playing.rs` **before** the `Ok(cmd) =>` catch-all:
+Only commands that control the server need the main loop, because they talk to the gateway
+(broadcast, disconnect all) or end the process. Give each one its permission in
+`server_command_perm()` in `src/game/mod.rs` (a command missing there is refused to everyone), and
+handle it in `on_command()` in `src/bin/rustmud/playing.rs` **before** the `Ok(cmd) =>` catch-all:
 
 ```rust
-Ok(Command::NewAdminThing) => {
-    if !has_perm(&permissions, Permission::Admin) {
-        "Permission denied.\n\n> ".to_string()
+Ok(Command::NewServerThing) => {
+    if !allowed {
+        "Permission denied.\n\n{c}>{/} ".to_string()
     } else {
         // send gateway messages, fire signal, etc.
         let _ = signal_tx.send(Signal::SomeSignal).await;
-        "Done.\n\n> ".to_string()
+        "Done.\n\n{c}>{/} ".to_string()
     }
 }
 ```

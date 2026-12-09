@@ -82,16 +82,17 @@ pub enum Command {
     FactionChat(String),         // faction <message>         — everyone online sharing your faction
     Help(Option<String>),       // help | help <topic>
     OHelp(OHelpQuery),          // ohelp object reference system
-    OFind(String),              // ofind <template_id>  [Admin|Builder]
-    MobGen(Option<(i32, i32, u32)>), // mobgen [<q> <r> <area_id>]  [Admin|Builder]
-    AreaInfo,                   // areainfo  [Admin|Builder]
-    EventLog(usize),            // eventlog [count]  [Admin]
+    OFind(String),              // ofind <template_id>  [build]
+    MobGen(Option<(i32, i32, u32)>), // mobgen [<q> <r> <area_id>]  [build]
+    AreaInfo,                   // areainfo  [build]
+    EventLog(usize),            // eventlog [count]  [events]
     Quit,
-    Shutdown,                   // kill game + gateway  [Admin]
-    Reboot,                     // graceful game restart [Admin|Dev]
-    RebootRefresh,              // game restart + player reset [Admin]
-    Teleport(PlayerLocation),   // teleport to room/area  [Admin]
-    GotoPlayer(String),         // teleport <player>  [Admin]
+    Exit,                       // exit: quits outdoors; inside, shows the way out
+    Shutdown,                   // kill game + gateway  [shutdown]
+    Reboot,                     // graceful game restart [reboot]
+    RebootRefresh,              // game restart + player reset [shutdown]
+    Teleport(PlayerLocation),   // teleport to room/area  [teleport]
+    GotoPlayer(String),         // teleport <player>  [teleport]
 }
 
 // --- ParseError ---
@@ -605,7 +606,32 @@ mod tests {
     // --- quit ---
     #[test] fn parse_quit()      { assert!(matches!(parse("quit"), Ok(Command::Quit))); }
     #[test] fn parse_quit_short(){ assert!(matches!(parse("q"),    Ok(Command::Quit))); }
-    #[test] fn parse_quit_exit() { assert!(matches!(parse("exit"), Ok(Command::Quit))); }
+    #[test] fn parse_exit() {
+        assert!(matches!(parse("exit"), Ok(Command::Exit)));
+        assert!(matches!(parse("exit north"), Err(ParseError::MissingTarget(m)) if m.starts_with("'exit' takes nothing")));
+    }
+    #[test] fn exit_with_a_direction_does_not_quit() {
+        assert!(matches!(parse("exit north"), Err(ParseError::MissingTarget(m)) if m.contains("type the direction")));
+        assert!(matches!(parse("quit now"), Err(ParseError::MissingTarget(m)) if m.starts_with("'quit' takes nothing")));
+    }
+    #[test] fn tell_and_whisper_accept_tabs() {
+        assert!(matches!(parse("tell\tBob\thi there"), Ok(Command::Tell { target, text }) if target == "Bob" && text == "hi there"));
+        assert!(matches!(parse("whisper Bob\thi"), Ok(Command::Whisper { target, text }) if target == "Bob" && text == "hi"));
+    }
+    #[test] fn parse_enter() {
+        assert!(matches!(parse("enter north"), Ok(Command::Enter(Direction::North))));
+        assert!(matches!(parse("enter"), Err(ParseError::MissingTarget(m)) if m.starts_with("Enter which way")));
+    }
+    #[test] fn parse_wmap() {
+        assert!(matches!(parse("wmap"), Ok(Command::WorldMap)));
+        assert!(matches!(parse("worldmap"), Ok(Command::WorldMap)));
+        assert!(matches!(parse("wmap big"), Err(ParseError::MissingTarget(_))));
+    }
+    #[test] fn parse_reboot() {
+        assert!(matches!(parse("reboot"), Ok(Command::Reboot)));
+        assert!(matches!(parse("reboot refresh"), Ok(Command::RebootRefresh)));
+        assert!(matches!(parse("reboot now"), Err(ParseError::UnknownCommand(_))));
+    }
 
     // --- whitespace and case ---
     #[test] fn parse_trims_whitespace() { assert!(matches!(parse("  look  "), Ok(Command::Look(None)))); }

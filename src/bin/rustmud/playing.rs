@@ -18,9 +18,12 @@ pub(super) async fn on_command(
         send(writer, GatewayMsg::Output { client_id, text }).await;
         return Some(SessionState::Playing { account_id, character_id });
     }
-    let text = match parse(&input) {
+    let parsed = parse(&input).map(|cmd| resolve_exit(cmd, client_id, state));
+    // Only the server commands below read this; anything else is never allowed by it.
+    let allowed = parsed.as_ref().ok().is_some_and(|cmd| may_run_server_command(cmd, client_id, state));
+    let text = match parsed {
         Ok(Command::Shutdown) => {
-            if !state.can(client_id, Perm::Shutdown) {
+            if !allowed {
                 "Permission denied.\n\n{c}>{/} ".to_string()
             } else {
                 send(writer, GatewayMsg::Broadcast {
@@ -31,7 +34,7 @@ pub(super) async fn on_command(
             }
         }
         Ok(Command::Reboot) => {
-            if !state.can(client_id, Perm::Reboot) {
+            if !allowed {
                 "Permission denied.\n\n{c}>{/} ".to_string()
             } else {
                 send(writer, GatewayMsg::Broadcast {
@@ -42,7 +45,7 @@ pub(super) async fn on_command(
             }
         }
         Ok(Command::RebootRefresh) => {
-            if !state.can(client_id, Perm::Shutdown) {
+            if !allowed {
                 "Permission denied.\n\n{c}>{/} ".to_string()
             } else {
                 send(writer, GatewayMsg::Broadcast {

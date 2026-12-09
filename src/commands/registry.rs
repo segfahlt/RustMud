@@ -359,7 +359,7 @@ impl Registry {
                 description: "Display the world geological survey map.",
                 details: "Shows the survey map of the world, with a key to the terrain.\n\
                         See also: look",
-                parse: |_| Ok(Command::WorldMap),
+                parse: |rest| no_args(rest, "wmap", Command::WorldMap),
             },
             CommandDef {
                 name: "talk", priority: 20, aliases: &[], full_word_only: false,
@@ -612,7 +612,7 @@ impl Registry {
                 name: "ofind", priority: 10, aliases: &[], full_word_only: false,
                 category: Category::Admin,
                 usage: "ofind <template_id>",
-                description: "Find every instance of a template ID. [Admin|Builder]",
+                description: "Find every instance of a template ID. [build]",
                 details: "Finds every copy of an object, by its template id: on the ground, in\n\
                         containers, and carried or worn by players online or in their saves.\n\
                         Example: ofind service_pistol\n\
@@ -628,7 +628,7 @@ impl Registry {
                 name: "mobgen", priority: 10, aliases: &[], full_word_only: false,
                 category: Category::Admin,
                 usage: "mobgen | mobgen <q> <r> <area_id>",
-                description: "Dry-run mob generation here or at an area. [Admin|Builder]",
+                description: "Dry-run mob generation here or at an area. [build]",
                 details: "Shows which creatures would be generated here, or at another outdoor\n\
                         area, without creating any.\n\
                         Examples: mobgen, mobgen 0 0 3",
@@ -806,7 +806,7 @@ impl Registry {
                 name: "areainfo", priority: 30, aliases: &[], full_word_only: false,
                 category: Category::Admin,
                 usage: "areainfo",
-                description: "Show this area's evolution and traffic. [Admin|Builder]",
+                description: "Show this area's evolution and traffic. [build]",
                 details: "Shows this outdoor area's evolution stage and how much traffic it has\n\
                         had.",
                 parse: |rest| no_args(rest, "areainfo", Command::AreaInfo),
@@ -815,7 +815,7 @@ impl Registry {
                 name: "eventlog", priority: 30, aliases: &[], full_word_only: false,
                 category: Category::Admin,
                 usage: "eventlog [count]",
-                description: "Show the most recent world events. [Admin]",
+                description: "Show the most recent world events. [events]",
                 details: "Shows the most recent world events, such as arrivals, departures and\n\
                         conversations with NPCs, newest last. Shows 20 unless a count of 1 to\n\
                         200 is given.\n\
@@ -823,18 +823,27 @@ impl Registry {
                 parse: parse_eventlog,
             },
             CommandDef {
-                name: "quit", priority: 10, aliases: &["exit"], full_word_only: false,
+                name: "quit", priority: 10, aliases: &[], full_word_only: false,
                 category: Category::Info,
                 usage: "quit",
                 description: "Quit the game.",
-                details: "Saves your character and leaves the game.",
-                parse: |_| Ok(Command::Quit),
+                details: "Saves your character and leaves the game. Type it on its own.",
+                parse: |rest| parse_quit(rest, "quit").map(|_| Command::Quit),
+            },
+            CommandDef {
+                name: "exit", priority: 10, aliases: &[], full_word_only: true,
+                category: Category::Info,
+                usage: "exit",
+                description: "Quit the game; inside a building, shows the way out.",
+                details: "Outdoors, exit is the same as quit. Inside a building it does not quit:\n\
+                        it names the way out, since that is usually what was meant.",
+                parse: |rest| parse_quit(rest, "exit").map(|_| Command::Exit),
             },
             CommandDef {
                 name: "shutdown", priority: 20, aliases: &[], full_word_only: true,
                 category: Category::Admin,
                 usage: "shutdown",
-                description: "Shut down the game and gateway. [Admin]",
+                description: "Shut down the game and gateway. [shutdown]",
                 details: "Saves everything and shuts down the game and the gateway. Everyone is\n\
                         disconnected. Must be typed in full.",
                 parse: |_| Ok(Command::Shutdown),
@@ -843,7 +852,7 @@ impl Registry {
                 name: "reboot", priority: 20, aliases: &[], full_word_only: true,
                 category: Category::Admin,
                 usage: "reboot [refresh]",
-                description: "Restart the game ('refresh' sends all home). [Admin|Dev]",
+                description: "Restart the game. [reboot; 'refresh': shutdown]",
                 details: "Saves everything and restarts the game; players stay connected and come\n\
                         back where they were. 'reboot refresh' sends everyone to their home and\n\
                         disconnects them instead. Must be typed in full.",
@@ -1139,9 +1148,8 @@ fn parse_faction_chat(rest: &str) -> Result<Command, ParseError> {
 
 fn parse_whisper(rest: &str) -> Result<Command, ParseError> {
     let usage = "Usage: whisper <player> <message>";
-    let mut parts = rest.splitn(2, ' ');
-    let target = parts.next().unwrap_or("").trim();
-    let text   = parts.next().unwrap_or("").trim();
+    let (target, text) = rest.trim().split_once(char::is_whitespace).unwrap_or((rest.trim(), ""));
+    let text = text.trim();
     if target.is_empty() || text.is_empty() {
         return Err(ParseError::MissingTarget(usage.to_string()));
     }
@@ -1170,9 +1178,8 @@ fn parse_ask(rest: &str) -> Result<Command, ParseError> {
 
 fn parse_tell(rest: &str) -> Result<Command, ParseError> {
     let usage = "Usage: tell <player> <message>";
-    let mut parts = rest.splitn(2, ' ');
-    let target = parts.next().unwrap_or("").trim();
-    let text   = parts.next().unwrap_or("").trim();
+    let (target, text) = rest.trim().split_once(char::is_whitespace).unwrap_or((rest.trim(), ""));
+    let text = text.trim();
     if target.is_empty() || text.is_empty() {
         return Err(ParseError::MissingTarget(usage.to_string()));
     }
@@ -1189,9 +1196,18 @@ fn parse_go(rest: &str) -> Result<Command, ParseError> {
     }
 }
 
+/// Only the bare word quits: `exit north` is someone trying to walk out.
+fn parse_quit(rest: &str, word: &str) -> Result<(), ParseError> {
+    if rest.trim().is_empty() {
+        return Ok(());
+    }
+    Err(ParseError::MissingTarget(format!(
+        "'{word}' takes nothing after it. To leave the game, type 'quit' on its own; to walk, type the direction.")))
+}
+
 fn parse_enter(rest: &str) -> Result<Command, ParseError> {
     if rest.is_empty() {
-        return Err(ParseError::MissingDirection);
+        return Err(ParseError::MissingTarget("Enter which way? Try: enter <direction>".to_string()));
     }
     match prefix_match_direction(rest) {
         Some(dir) => Ok(Command::Enter(dir)),
@@ -1331,7 +1347,7 @@ mod tests {
     // --- exact matches ---
     #[test] fn find_exact_name()  { assert_eq!(reg().find("look").unwrap().name, "look"); }
     #[test] fn find_exact_alias() { assert_eq!(reg().find("?").unwrap().name,    "help"); }
-    #[test] fn find_exit_alias()  { assert_eq!(reg().find("exit").unwrap().name, "quit"); }
+    #[test] fn find_exit()        { assert_eq!(reg().find("exit").unwrap().name, "exit"); }
     #[test] fn find_move_alias()  { assert_eq!(reg().find("move").unwrap().name, "go"); }
     #[test] fn find_i_alias()     { assert_eq!(reg().find("i").unwrap().name,    "inventory"); }
     #[test] fn find_inv_alias()   { assert_eq!(reg().find("inv").unwrap().name,  "inventory"); }
