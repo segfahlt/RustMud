@@ -28,6 +28,7 @@ mod items;
 mod look;
 mod movement;
 mod ohelp;
+mod stats;
 #[cfg(test)]
 mod test_support;
 
@@ -62,6 +63,7 @@ pub struct GameState {
     /// Output still waiting behind a --More-- prompt, by client id.
     pub more: HashMap<u32, String>,
     pub creation: CreationConfig,
+    pub stats_cfg: crate::stats::StatsConfig,
     /// GMCP messages (client, message, JSON data) waiting to go out, such as `Room.WrongDir`.
     pub gmcp_out: crate::gmcp::Out,
     /// What each client was last sent over GMCP, so only changes go out.
@@ -99,6 +101,7 @@ impl GameState {
             reported_windows: HashMap::new(),
             more: HashMap::new(),
             creation: CreationConfig::default(),
+            stats_cfg: crate::stats::StatsConfig::default(),
             gmcp_out: Vec::new(),
             gmcp_views: HashMap::new(),
             gmcp_clients: std::collections::HashSet::new(),
@@ -492,6 +495,7 @@ impl GameState {
             locker:     p.locker.clone(),
             description: p.description.clone(),
             npc_history: p.npc_history.clone(),
+            stats:      Some(p.stats.clone()),
         })
     }
 
@@ -525,6 +529,9 @@ impl GameState {
         snap.location  = home;
         snap.health    = snap.max_health;
         snap.last_area = None;
+        if let Some(stats) = snap.stats.as_mut() {
+            stats.stamina = self.stats_cfg.max_stamina(&stats.abilities);
+        }
         Some(snap)
     }
 
@@ -584,6 +591,9 @@ pub fn execute(cmd: Command, client_id: u32, state: &mut GameState) -> (String, 
         Command::Help(topic)     => (help_text(topic.as_deref()), true),
         Command::OHelp(query)    => (cmd_ohelp(&query, state), true),
         Command::Time            => (describe_time(state.clock.now()), true),
+        Command::Score           => (stats::cmd_score(client_id, state), true),
+        Command::Stat { ability, trend } => (stats::cmd_stat(ability, trend, client_id, state), true),
+        Command::PointBuy(args)  => (stats::cmd_pointbuy(&args, client_id, state), true),
         Command::Pref { name, value } =>
             (crate::prefs::cmd_pref(name.as_deref(), value.as_deref(), client_id, state), true),
         Command::Quit            => ("Farewell.\n".to_string(), false),
@@ -657,7 +667,12 @@ mod tests {
             "Room.Players", "Char.Items.List",
         ]);
         assert_eq!(*named(&sent, CLIENT, "Char.Name")[0], serde_json::json!({ "name": "Tester", "fullname": "Tester" }));
-        assert_eq!(named(&sent, CLIENT, "Char.Vitals")[0]["string"], format!("H:{0}/{0}", state.players[&CLIENT].core.max_health));
+        let vitals = named(&sent, CLIENT, "Char.Vitals")[0];
+        let p = &state.players[&CLIENT];
+        let max_sp = state.stats_cfg.max_stamina(&p.stats.abilities);
+        assert_eq!(vitals["string"], format!("H:{0}/{0} S:{1}/{1}", p.core.max_health, max_sp));
+        assert_eq!((vitals["ep"].as_u64(), vitals["maxep"].as_u64()), (Some(u64::from(max_sp)), Some(u64::from(max_sp))));
+        assert_eq!(named(&sent, CLIENT, "Char.Status")[0]["con"], 10);
         assert_eq!(named(&sent, CLIENT, "Comm.Channel.List")[0].as_array().unwrap().len(), 7);
         assert_eq!(named(&sent, CLIENT, "Char.Items.List")[0]["location"], "inv");
         assert_eq!(named(&sent, CLIENT, "Char.Items.List")[1]["location"], "room");

@@ -59,6 +59,9 @@ pub enum Command {
     Inventory,                  // inventory | i
     WorldMap,                   // wmap | worldmap
     Time,                       // time
+    Score,                      // score
+    Stat { ability: crate::stats::Ability, trend: crate::stats::Trend },  // stat <name> raise|lower|lock
+    PointBuy(String),           // pointbuy [<stat> <score>|suggested|reset|done|back]
     Pref { name: Option<String>, value: Option<String> },  // pref [<name> [<value>]]
     Describe(DescribeArg),                                   // describe [<facts>|retry|accept|cancel]
     Say(String),                 // say <message>            — current location only
@@ -415,6 +418,28 @@ mod tests {
     #[test] fn parse_describe_too_long() {
         let long = format!("describe {}", "x".repeat(MAX_FACTS_CHARS + 1));
         assert!(matches!(parse(&long), Err(ParseError::MissingTarget(_))));
+    }
+
+    // --- score / stat / pointbuy ---
+    #[test] fn parse_score()           { assert!(matches!(parse("score"),       Ok(Command::Score))); }
+    #[test] fn parse_score_with_args() { assert!(matches!(parse("score str"),   Err(ParseError::MissingTarget(_)))); }
+    #[test] fn parse_stat() {
+        use crate::stats::{Ability, Trend};
+        assert!(matches!(parse("stat str lock"),  Ok(Command::Stat { ability: Ability::Str, trend: Trend::Lock })));
+        assert!(matches!(parse("stat Wisdom LOWER"), Ok(Command::Stat { ability: Ability::Wis, trend: Trend::Lower })));
+    }
+    #[test] fn parse_stat_errors() {
+        assert!(matches!(parse("stat"),           Err(ParseError::MissingTarget(m)) if m.starts_with("Usage")));
+        assert!(matches!(parse("stat str"),       Err(ParseError::MissingTarget(m)) if m.starts_with("Usage")));
+        assert!(matches!(parse("stat str grow"),  Err(ParseError::MissingTarget(m)) if m.starts_with("Usage")));
+        assert!(matches!(parse("stat luck lock"), Err(ParseError::MissingTarget(m)) if m.contains("not a stat")));
+    }
+    #[test] fn parse_pointbuy() {
+        assert!(matches!(parse("pointbuy"),        Ok(Command::PointBuy(a)) if a.is_empty()));
+        assert!(matches!(parse("pointbuy STR 14"), Ok(Command::PointBuy(a)) if a == "str 14"));
+    }
+    #[test] fn parse_pointbuy_too_many_words() {
+        assert!(matches!(parse("pointbuy str 14 dex 12"), Err(ParseError::MissingTarget(m)) if m.starts_with("Usage")));
     }
 
     // --- time / areainfo ---

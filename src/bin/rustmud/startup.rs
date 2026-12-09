@@ -25,6 +25,18 @@ pub(super) fn load_game() -> (GameState, WorldSave, AiRunner) {
         }
         std::process::exit(1);
     }
+    let stats_cfg = StatsConfig::load(Path::new(STATS_CONFIG)).unwrap_or_else(|e| {
+        eprintln!("Error loading stats settings: {e}");
+        std::process::exit(1);
+    });
+    let profession_ids: Vec<&str> = creation.professions.iter().map(|p| p.id.as_str()).collect();
+    let stats_errors = stats_cfg.validate(&profession_ids);
+    if !stats_errors.is_empty() {
+        for e in &stats_errors {
+            eprintln!("{STATS_CONFIG}: {e}");
+        }
+        std::process::exit(1);
+    }
 
     let mut save = load_world_save(Path::new(SAVE_PATH)).unwrap_or_else(|e| {
         eprintln!("Error loading save file {SAVE_PATH}: {e}");
@@ -71,6 +83,7 @@ pub(super) fn load_game() -> (GameState, WorldSave, AiRunner) {
 
     let mut state    = GameState::new(world);
     state.creation   = creation;
+    state.stats_cfg  = stats_cfg;
     state.ai         = ai_cfg.clone();
     if ai_cfg.testing {
         eprintln!("AI testing mode is on: per-player AI limits are off ({}).", rustmud::ai::CONFIG_PATH);

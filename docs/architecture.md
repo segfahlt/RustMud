@@ -112,6 +112,7 @@ All writes are atomic: write a temp file, fsync, rename over the target, fsync t
 | `data/world/ai.json` | AI provider and per-use configuration (`key_env`, caps, models) |
 | `data/world/clock.json` | Game clock settings and time-of-day phases |
 | `data/world/creation.json` | Character creation professions, kits, and Earth items |
+| `data/world/stats.json` | Point-buy costs and budget, profession stat bonuses and suggested spreads, vitals formulas, caps, attunement stages |
 
 ### Key invariants
 
@@ -141,6 +142,7 @@ src/
     equipment.rs      — wield, equip, remove, equipment
     comms.rs          — say, yell, whisper, tell, the channels
     ohelp.rs          — object template reference for builders
+    stats.rs          — score, stat, pointbuy; stats at login and creation
     admin.rs          — builder/admin reports: ofind, mobgen, areainfo, eventlog
   color.rs            — {tag} colour codes, escape_player_text()
   telnet.rs           — LineDecoder: strips telnet negotiation, NAWS/GMCP framing, handles backspace, caps line length
@@ -153,6 +155,7 @@ src/
   events.rs           — action event core, presence & talk listeners, eventlog
   npcs.rs             — NPC dialogue (`talk`/`ask`) and per-character NPC history
   creation.rs         — character creation flow, professions, personal lockers
+  stats.rs            — the six stats, point-buy sheet, vitals formulas, Eye stats
   appearance.rs       — character appearance sheets and formatting
   describe.rs         — `describe` command and AI description proposals
   ai.rs               — async LLM provider client (Anthropic/OpenAI), daily caps

@@ -8,12 +8,13 @@ Status: **Implemented** (`src/creation.rs`, `src/appearance.rs`, `src/describe.r
 
 Character creation happens before the player enters the world. It establishes who they were on Earth and what they brought with them. It does not lock their future — the planet changes people. A military contractor can become a Synchronized mystic. A scientist can become a settler farmer. Profession is origin, not destiny.
 
-Creation is four steps:
+Creation is five steps:
 
 1. **Name** — who are you?
 2. **Appearance** — what do you look like?
 3. **Profession** — what did you do on Earth?
-4. **Personal items** — what did you bring?
+4. **Stats** — point-buy for the six stats, with the profession's bonus shown (`design/player-stats.md`)
+5. **Personal items** — what did you bring?
 
 After creation, the arrival narrative plays and they wake in the cryo-bay.
 
@@ -239,7 +240,7 @@ The locker description changes based on profession. A soldier's locker has a dif
 ### Implementation (2026-12-06)
 
 - Professions, kits, the personal-item list and the questions asked about personal items live in `data/world/creation.json`. The game refuses to start if any template named there is missing. Item templates are in `data/buildings/shuttle_perihelion.json`.
-- Creation runs name → appearance → profession → five personal items → a question for the items you describe yourself (photograph, letter, book title, …; `skip` keeps them plain) → a summary to confirm. `cancel` at any step returns to the character list; nothing is written until the player confirms.
+- Creation runs name → appearance → profession → stats (point-buy; `suggested` fills in a spread for the profession) → five personal items → a question for the items you describe yourself (photograph, letter, book title, …; `skip` keeps them plain) → a summary to confirm. `cancel` at any step returns to the character list; nothing is written until the player confirms.
 - The locker is the `cargo_locker` fixture in Cargo Bay 3, flagged `PERSONAL` and `CLOSEABLE`: every character sees and fills only their own, and it is closed at every login until they `open` it. Its contents are saved with the character (`locker` in the player file). `open locker`, `look in locker`, `get <item>|all from locker`, `put <item> in locker`.
 - The transit record (`examine record`) carries the character's name, profession, Corporate ID, locker number and arrival note. The arrival note is also shown when the character is created.
 - Every new character wakes wearing a ship suit (`worn_at_start`), and every locker gets colony-issue boots (`every_locker`) on top of the profession kit. Each profession's kit includes something to wear on the body: armor, scrubs, coveralls, a jacket or a suit.

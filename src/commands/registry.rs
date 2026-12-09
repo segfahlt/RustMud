@@ -55,6 +55,16 @@ fn parse_pref(rest: &str) -> Result<Command, ParseError> {
     Ok(Command::Pref { name, value })
 }
 
+fn parse_stat(rest: &str) -> Result<Command, ParseError> {
+    let usage = || ParseError::MissingTarget("Usage: stat <name> raise|lower|lock (for example: stat str lock)".to_string());
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    let [name, trend] = words.as_slice() else { return Err(usage()) };
+    let ability = crate::stats::Ability::parse(name)
+        .ok_or_else(|| ParseError::MissingTarget(format!("'{name}' is not a stat: str, dex, con, int, wis or cha.")))?;
+    let trend = crate::stats::Trend::parse(trend).ok_or_else(usage)?;
+    Ok(Command::Stat { ability, trend })
+}
+
 fn parse_eventlog(rest: &str) -> Result<Command, ParseError> {
     if rest.is_empty() {
         return Ok(Command::EventLog(20));
@@ -606,6 +616,50 @@ impl Registry {
                 details: "Shows the time of day and the game day. A game day lasts two real\n\
                         hours.",
                 parse: |rest| no_args(rest, "time", Command::Time),
+            },
+            CommandDef {
+                name: "score", priority: 10, aliases: &[], full_word_only: false,
+                category: Category::Info,
+                usage: "score",
+                description: "Show your stats, vitals and condition.",
+                details: "Shows your six stats with their modifiers, your hit points and stamina,\n\
+                        and the stats unique to The Eye: Attunement, Exposure, Composure and\n\
+                        Friction. The symbol after each stat is its direction: \u{25b2} may rise,\n\
+                        \u{25bc} gives way to other stats, \u{25cf} stays as it is.\n\
+                        See also: stat, pointbuy.",
+                parse: |rest| no_args(rest, "score", Command::Score),
+            },
+            CommandDef {
+                name: "stat", priority: 30, aliases: &[], full_word_only: false,
+                category: Category::Info,
+                usage: "stat <name> raise|lower|lock",
+                description: "Set whether a stat may rise, give way, or stay.",
+                details: "Stats rise slowly as you use the skills that lean on them, up to a\n\
+                        total cap. raise lets a stat grow (the default). lower lets it give up\n\
+                        points to raising stats once your total is at the cap. lock keeps it\n\
+                        as it is.\n\
+                        Example: stat str lock\n\
+                        See also: score.",
+                parse: parse_stat,
+            },
+            CommandDef {
+                name: "pointbuy", priority: 30, aliases: &[], full_word_only: false,
+                category: Category::Info,
+                usage: "pointbuy [<stat> <score>|suggested|reset|done|back]",
+                description: "Choose the stats of a character made before stats existed.",
+                details: "Only for characters made before stats existed, and only once. Every\n\
+                        stat starts at 8 and can be bought up to 15; your profession adds its\n\
+                        bonus on top. suggested fills in a spread for your profession; done\n\
+                        sets the stats once every point is spent; back decides later.\n\
+                        Example: pointbuy con 14\n\
+                        See also: score.",
+                parse: |rest| {
+                    if rest.split_whitespace().count() > 2 {
+                        return Err(ParseError::MissingTarget(
+                            "Usage: pointbuy [<stat> <score>|suggested|reset|done|back], one change at a time.".to_string()));
+                    }
+                    Ok(Command::PointBuy(rest.to_string()))
+                },
             },
             CommandDef {
                 name: "pref", priority: 30, aliases: &[], full_word_only: false,

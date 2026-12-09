@@ -1,5 +1,5 @@
-//! The character-creation steps after the name: profession, personal items,
-//! descriptions of the personal ones, and a final confirmation. The choices
+//! The character-creation steps after the name: appearance, profession, stats,
+//! personal items, descriptions of the personal ones, and a final confirmation. The choices
 //! come from data/world/creation.json; the result fills the new character's
 //! locker in Cargo Bay 3.
 
@@ -11,6 +11,7 @@ use serde::Deserialize;
 use crate::appearance::{Appearance, Field, FIELDS};
 use crate::color::escape_player_text;
 use crate::mob::Equipment;
+use crate::stats::{Ability, PointBuy, SheetResult, StatsConfig};
 use crate::world::{ObjectInstance, ObjectRegistry};
 
 pub const TRANSIT_RECORD: &str = "transit_record";
@@ -221,6 +222,8 @@ pub enum Step {
     /// Choosing a value for one line of the sheet.
     AppearanceField(Field),
     Profession,
+    /// Point-buy, after the profession so its bonus shows.
+    Stats,
     Items,
     /// Asking the question of `picks[index]`.
     Describe(usize),
@@ -241,6 +244,8 @@ pub struct Draft {
     pub picks:      Vec<Pick>,
     pub step:       Step,
     pub appearance: Appearance,
+    /// Made on reaching the Stats step, and kept if the player goes back.
+    pub stats:      Option<PointBuy>,
 }
 
 pub enum Outcome {
@@ -262,18 +267,29 @@ impl Draft {
             picks:      vec![],
             step:       Step::Appearance,
             appearance: Appearance::random(&mut rand::thread_rng()),
+            stats:      None,
         }
     }
 
-    pub fn screen(&self, cfg: &CreationConfig, registry: &ObjectRegistry) -> String {
+    pub fn screen(&self, cfg: &CreationConfig, stats: &StatsConfig, registry: &ObjectRegistry) -> String {
         match self.step {
             Step::Appearance  => appearance_menu(&self.appearance),
             Step::AppearanceField(f) => Appearance::field_prompt(f),
             Step::Profession  => profession_menu(cfg),
+            Step::Stats       => {
+                let sheet = self.stats.clone().unwrap_or_else(|| PointBuy::new(stats));
+                format!("{}Type a stat and a score ({{G}}str 14{{/}}), {{G}}suggested{{/}}, {{G}}reset{{/}}, \
+                         {{G}}done{{/}} or {{G}}back{{/}}: ",
+                    sheet.screen(stats, self.profession_id(cfg)))
+            }
             Step::Items       => item_menu(cfg, &self.picks),
             Step::Describe(i) => describe_prompt(cfg, &self.picks[i]),
-            Step::Confirm     => self.summary(cfg, registry),
+            Step::Confirm     => self.summary(cfg, stats, registry),
         }
+    }
+
+    fn profession_id<'a>(&self, cfg: &'a CreationConfig) -> Option<&'a str> {
+        self.profession.map(|n| cfg.professions[n].id.as_str())
     }
 
     /// Whether the player is writing a free-text answer, where words such as
@@ -291,7 +307,7 @@ impl Draft {
         !has_choices
     }
 
-    pub fn input(&mut self, input: &str, cfg: &CreationConfig, registry: &ObjectRegistry) -> Outcome {
+    pub fn input(&mut self, input: &str, cfg: &CreationConfig, stats: &StatsConfig, registry: &ObjectRegistry) -> Outcome {
         let input = input.trim();
         if input.eq_ignore_ascii_case("cancel") && !self.is_writing(cfg) {
             return Outcome::Cancel;
@@ -299,7 +315,8 @@ impl Draft {
         let note = match self.step.clone() {
             Step::Appearance  => self.choose_appearance(input),
             Step::AppearanceField(f) => self.set_appearance(f, input),
-            Step::Profession  => self.choose_profession(input, cfg, registry),
+            Step::Profession  => self.choose_profession(input, cfg, stats, registry),
+            Step::Stats       => self.choose_stats(input, cfg, stats),
             Step::Items       => self.choose_items(input, cfg),
             Step::Describe(i) => self.describe(i, input, cfg),
             Step::Confirm     => match input.to_lowercase().as_str() {
@@ -313,7 +330,7 @@ impl Draft {
                 _ => "{R}Type 'yes' to create this character, or 'restart' to choose again.{/}\n".to_string(),
             },
         };
-        Outcome::Continue(format!("{note}{}", self.screen(cfg, registry)))
+        Outcome::Continue(format!("{note}{}", self.screen(cfg, stats, registry)))
     }
 
     fn choose_appearance(&mut self, input: &str) -> String {
@@ -363,7 +380,7 @@ impl Draft {
         }
     }
 
-    fn choose_profession(&mut self, input: &str, cfg: &CreationConfig, registry: &ObjectRegistry) -> String {
+    fn choose_profession(&mut self, input: &str, cfg: &CreationConfig, stats: &StatsConfig, registry: &ObjectRegistry) -> String {
         let lower = input.to_lowercase();
         if lower == "back" {
             self.step = Step::Appearance;
@@ -386,10 +403,27 @@ impl Draft {
         match found {
             Some(n) => {
                 self.profession = Some(n);
-                self.step = Step::Items;
+                self.stats.get_or_insert_with(|| PointBuy::new(stats));
+                self.step = Step::Stats;
                 format!("{{G}}Profession: {}.{{/}}\n\n", cfg.professions[n].name)
             }
             None => format!("{{R}}'{}' is not one of the choices.{{/}}\n\n", escape_player_text(input)),
+        }
+    }
+
+    fn choose_stats(&mut self, input: &str, cfg: &CreationConfig, stats: &StatsConfig) -> String {
+        let profession = self.profession_id(cfg);
+        let sheet = self.stats.get_or_insert_with(|| PointBuy::new(stats));
+        match sheet.input(input, stats, profession) {
+            SheetResult::Continue(note) => note,
+            SheetResult::Back => {
+                self.step = Step::Profession;
+                String::new()
+            }
+            SheetResult::Done => {
+                self.step = Step::Items;
+                "{G}Stats chosen.{/}\n\n".to_string()
+            }
         }
     }
 
@@ -398,7 +432,7 @@ impl Draft {
         let total = cfg.personal_items.len();
         if lower == "back" {
             self.picks.clear();
-            self.step = Step::Profession;
+            self.step = Step::Stats;
             return String::new();
         }
         if lower == "clear" {
@@ -488,12 +522,16 @@ impl Draft {
             .map_or(Step::Confirm, Step::Describe)
     }
 
-    fn summary(&self, cfg: &CreationConfig, registry: &ObjectRegistry) -> String {
+    fn summary(&self, cfg: &CreationConfig, stats: &StatsConfig, registry: &ObjectRegistry) -> String {
         let Some(prof) = self.profession.map(|n| &cfg.professions[n]) else {
             return String::new();
         };
-        let mut out = format!("{}{{C}}Profession:{{/}} {{W}}{}{{/}}\n{{C}}Skills:{{/}}     {}\n\n{{C}}Appearance:{{/}}\n{}\n{{C}}Locker kit:{{/}}\n",
-            banner(&escape_player_text(&self.name)), prof.name, prof.skills, self.appearance.sheet());
+        let scores = self.stats.as_ref().map_or(String::new(), |sheet| {
+            let final_scores = stats.with_bonus(Some(&prof.id), &sheet.bought);
+            Ability::ALL.iter().map(|&a| format!("{} {}", a.short(), final_scores.get(a))).collect::<Vec<_>>().join("  ")
+        });
+        let mut out = format!("{}{{C}}Profession:{{/}} {{W}}{}{{/}}\n{{C}}Stats:{{/}}      {}\n{{C}}Skills:{{/}}     {}\n\n{{C}}Appearance:{{/}}\n{}\n{{C}}Locker kit:{{/}}\n",
+            banner(&escape_player_text(&self.name)), prof.name, scores, prof.skills, self.appearance.sheet());
         for k in &prof.kit {
             out.push_str(&format!("  {}\n", kit_line(registry, &k.template_id, k.quantity)));
         }
@@ -743,7 +781,7 @@ mod tests {
         let (cfg, reg) = (config(), registry());
         let mut last = String::new();
         for i in inputs {
-            last = match draft.input(i, &cfg, &reg) {
+            last = match draft.input(i, &cfg, &crate::stats::test_support::config(), &reg) {
                 Outcome::Continue(t) => t,
                 Outcome::Finish      => "FINISH".to_string(),
                 Outcome::Cancel      => "CANCEL".to_string(),
@@ -774,7 +812,7 @@ mod tests {
     fn profession_by_number_or_name() {
         let mut d = at_profession("Ann");
         run(&mut d, &["2"]);
-        assert_eq!((d.profession, &d.step), (Some(1), &Step::Items));
+        assert_eq!((d.profession, &d.step), (Some(1), &Step::Stats));
         let mut d = at_profession("Ann");
         run(&mut d, &["mil"]);
         assert_eq!(d.profession, Some(0));
@@ -799,7 +837,7 @@ mod tests {
     #[test]
     fn items_toggle_and_stop_at_the_limit() {
         let mut d = at_profession("Ann");
-        let out = run(&mut d, &["1", "3", "3", "1 2 3"]);
+        let out = run(&mut d, &["1", "suggested", "done", "3", "3", "1 2 3"]);
         assert!(out.contains("Lucky charm was not added"), "{out}");
         assert_eq!(d.picks.iter().map(|p| p.item).collect::<Vec<_>>(), vec![0, 1]);
         assert_eq!(d.step, Step::Describe(0));
@@ -808,7 +846,7 @@ mod tests {
     #[test]
     fn bad_item_number_is_reported() {
         let mut d = at_profession("Ann");
-        let out = run(&mut d, &["1", "7 x"]);
+        let out = run(&mut d, &["1", "suggested", "done", "7 x"]);
         assert!(out.contains("'7' is not an item number") && out.contains("'x' is not"), "{out}");
         assert!(d.picks.is_empty());
     }
@@ -816,7 +854,7 @@ mod tests {
     #[test]
     fn questions_are_asked_only_for_items_that_have_them() {
         let mut d = at_profession("Ann");
-        let out = run(&mut d, &["1", "3 2"]);
+        let out = run(&mut d, &["1", "suggested", "done", "3 2"]);
         assert_eq!(d.step, Step::Describe(1), "the charm (pick 0) has no question");
         assert!(out.contains("Title?"), "{out}");
         let out = run(&mut d, &["skip"]);
@@ -827,7 +865,7 @@ mod tests {
     #[test]
     fn empty_or_long_answers_are_refused() {
         let mut d = at_profession("Ann");
-        run(&mut d, &["1", "1 3"]);
+        run(&mut d, &["1", "suggested", "done", "1 3"]);
         assert!(run(&mut d, &[""]).contains("Write a few words"));
         assert!(run(&mut d, &[&"x".repeat(301)]).contains("limit is 300"));
         assert_eq!(d.step, Step::Describe(0));
@@ -837,7 +875,7 @@ mod tests {
     fn creation_starts_with_the_appearance_sheet() {
         let mut d = Draft::new("Ann");
         assert_eq!(d.step, Step::Appearance);
-        let screen = d.screen(&config(), &registry());
+        let screen = d.screen(&config(), &crate::stats::test_support::config(), &registry());
         assert!(screen.contains("What do you look like?") && screen.contains("9."), "{screen}");
         run(&mut d, &["1"]);
         assert_eq!(d.step, Step::AppearanceField(Field::Sex));
@@ -881,14 +919,14 @@ mod tests {
     #[test]
     fn the_summary_shows_the_appearance() {
         let mut d = at_profession("Ann");
-        let out = run(&mut d, &["1", "3 1", "skip"]);
+        let out = run(&mut d, &["1", "suggested", "done", "3 1", "skip"]);
         assert!(out.contains("Appearance:") && out.contains("Hair colour"), "{out}");
     }
 
     #[test]
     fn confirm_finishes_and_restart_starts_over() {
         let mut d = at_profession("Ann");
-        run(&mut d, &["1", "3 1", "skip"]);
+        run(&mut d, &["1", "suggested", "done", "3 1", "skip"]);
         assert_eq!(d.step, Step::Confirm);
         assert_eq!(run(&mut d.clone(), &["yes"]), "FINISH");
         let looks = d.appearance.clone();
@@ -901,7 +939,7 @@ mod tests {
     fn a_field_is_chosen_from_the_list_by_number_or_name() {
         for (answer, field) in [("2", "biology"), ("Med", "medicine"), ("botany", "botany")] {
             let mut d = at_profession("Ann");
-            run(&mut d, &["1", "3 4", answer]);
+            run(&mut d, &["1", "suggested", "done", "3 4", answer]);
             assert_eq!(d.picks[1].answer.as_deref(), Some(field), "{answer}");
             assert_eq!(d.step, Step::Confirm);
         }
@@ -911,7 +949,7 @@ mod tests {
     fn a_field_must_be_one_of_the_choices() {
         let mut d = at_profession("Ann");
         for bad in ["4", "b", "astrology", "skip", ""] {
-            let out = run(&mut d, &["1", "3 4", bad]);
+            let out = run(&mut d, &["1", "suggested", "done", "3 4", bad]);
             assert!(out.contains("Choose a number from 1 to 3"), "{bad}: {out}");
             assert_eq!(d.step, Step::Describe(1), "{bad}");
             d = at_profession("Ann");
@@ -922,11 +960,11 @@ mod tests {
     fn cancel_works_on_a_list_of_choices_but_not_in_free_text() {
         let cfg = config();
         let mut d = at_profession("Ann");
-        run(&mut d, &["1", "3 4"]);
+        run(&mut d, &["1", "suggested", "done", "3 4"]);
         assert!(!d.is_writing(&cfg), "the field list takes a number, not free text");
         assert_eq!(run(&mut d, &["cancel"]), "CANCEL");
         let mut d = at_profession("Ann");
-        run(&mut d, &["1", "1 3"]);
+        run(&mut d, &["1", "suggested", "done", "1 3"]);
         assert!(d.is_writing(&cfg), "the photograph is described freely");
         assert_ne!(run(&mut d, &["cancel"]), "CANCEL", "'cancel' is part of the description");
     }
@@ -936,7 +974,7 @@ mod tests {
         let (cfg, mut reg) = (config(), registry());
         reg.insert("chip".into(), template("chip", false));
         let mut d = at_profession("Ann");
-        let out = run(&mut d, &["1", "3 4", "1"]);
+        let out = run(&mut d, &["1", "suggested", "done", "3 4", "1"]);
         assert!(out.contains("Knowledge chip{/} — Medicine"), "the summary shows the label: {out}");
         let locker = build_locker(&d, "ann", &cfg, &reg);
         let chip = locker.iter().find(|o| o.template_id == "chip").unwrap();
@@ -967,7 +1005,7 @@ mod tests {
     #[test]
     fn cancel_while_answering_is_the_answer() {
         let mut d = at_profession("Ann");
-        run(&mut d, &["1", "3 2", "Cancel"]);
+        run(&mut d, &["1", "suggested", "done", "3 2", "Cancel"]);
         assert_eq!(d.step, Step::Confirm);
         assert_eq!(d.picks[1].answer.as_deref(), Some("Cancel"));
     }
@@ -975,7 +1013,7 @@ mod tests {
     #[test]
     fn back_from_a_question_returns_to_the_items() {
         let mut d = at_profession("Ann");
-        run(&mut d, &["1", "3 2", "back"]);
+        run(&mut d, &["1", "suggested", "done", "3 2", "back"]);
         assert_eq!(d.step, Step::Items);
         assert_eq!(d.picks.len(), 1, "the last pick is undone so the list is open again");
     }
@@ -983,24 +1021,41 @@ mod tests {
     #[test]
     fn control_characters_alone_are_not_an_answer() {
         let mut d = at_profession("Ann");
-        run(&mut d, &["1", "1 3"]);
+        run(&mut d, &["1", "suggested", "done", "1 3"]);
         assert!(run(&mut d, &["\x07\x1b"]).contains("Write a few words"));
         run(&mut d, &["Two\x07 kids"]);
         assert_eq!(d.picks[0].answer.as_deref(), Some("Two kids"));
     }
 
     #[test]
-    fn back_returns_to_professions() {
+    fn back_returns_to_stats_then_professions() {
         let mut d = at_profession("Ann");
-        run(&mut d, &["1", "3", "back"]);
-        assert_eq!((d.step.clone(), d.picks.len()), (Step::Profession, 0));
+        run(&mut d, &["1", "suggested", "done", "3", "back"]);
+        assert_eq!((d.step.clone(), d.picks.len()), (Step::Stats, 0));
+        run(&mut d, &["back"]);
+        assert_eq!(d.step, Step::Profession);
+        run(&mut d, &["2"]);
+        assert_eq!(d.stats.as_ref().unwrap().bought.con, 15, "the bought stats are kept");
+    }
+
+    #[test]
+    fn stats_step_shows_the_profession_bonus_and_needs_every_point() {
+        let mut d = at_profession("Ann");
+        let out = crate::color::colorize(&run(&mut d, &["1"]), false);
+        assert!(out.contains("Constitution CON      8     +2     10 (+0)"), "{out}");
+        assert!(out.contains("Points left: 27") && out.contains("suggested"), "{out}");
+        let out = run(&mut d, &["con 15", "done"]);
+        assert!(out.contains("18 point(s) to spend"), "{out}");
+        assert_eq!(d.step, Step::Stats);
+        run(&mut d, &["suggested", "done"]);
+        assert_eq!(d.step, Step::Items);
     }
 
     #[test]
     fn locker_holds_record_guide_kit_and_personal_items() {
         let (cfg, reg) = (config(), registry());
         let mut d = at_profession("Ann");
-        run(&mut d, &["1", "1 2", "Two kids {R}on a beach.", "Dune"]);
+        run(&mut d, &["1", "suggested", "done", "1 2", "Two kids {R}on a beach.", "Dune"]);
         let locker = build_locker(&d, "ann", &cfg, &reg);
         let ids: Vec<&str> = locker.iter().map(|o| o.template_id.as_str()).collect();
         assert_eq!(ids, vec![TRANSIT_RECORD, SURVIVAL_GUIDE, "rifle", "ration", "ration", "ration", "photo", "book"]);
@@ -1024,7 +1079,7 @@ mod tests {
         let worn = starting_equipment(&cfg, &reg);
         assert_eq!(worn.torso.as_ref().map(|o| o.template_id.as_str()), Some("suit"));
         let mut d = at_profession("Bo");
-        run(&mut d, &["2", "3 1", "skip"]);
+        run(&mut d, &["2", "suggested", "done", "3 1", "skip"]);
         let locker = build_locker(&d, "bo", &cfg, &reg);
         assert!(locker.iter().any(|o| o.template_id == "chip" && o.quantity == 2));
     }
@@ -1056,7 +1111,7 @@ mod tests {
     fn stackable_kit_items_come_as_one_stack() {
         let (cfg, reg) = (config(), registry());
         let mut d = at_profession("Bo");
-        run(&mut d, &["2", "3 1", "skip"]);
+        run(&mut d, &["2", "suggested", "done", "3 1", "skip"]);
         let locker = build_locker(&d, "bo", &cfg, &reg);
         let chips: Vec<_> = locker.iter().filter(|o| o.template_id == "chip").collect();
         assert_eq!((chips.len(), chips[0].quantity), (1, 50));
@@ -1066,8 +1121,8 @@ mod tests {
     fn menus_line_up_once_colors_are_removed() {
         let (cfg, reg) = (config(), registry());
         let mut d = at_profession("Ann");
-        run(&mut d, &["1", "2"]);
-        let plain = crate::color::colorize(&d.screen(&cfg, &reg), false);
+        run(&mut d, &["1", "suggested", "done", "2"]);
+        let plain = crate::color::colorize(&d.screen(&cfg, &crate::stats::test_support::config(), &reg), false);
         let rows: Vec<&str> = plain.lines().filter(|l| l.contains(". ")).collect();
         assert_eq!(rows[0], "    1. Family photograph               3. Lucky charm                   ");
         assert_eq!(rows[1].trim_end(), "  * 2. Paper book                      4. Knowledge chip", "a chosen item is starred");
@@ -1077,11 +1132,15 @@ mod tests {
     fn shipped_menus_fit_eighty_columns() {
         let world = crate::world::loader::load_world(Path::new("data")).unwrap();
         let cfg = CreationConfig::load(Path::new("data/world/creation.json")).unwrap();
+        let stats = StatsConfig::load(Path::new("data/world/stats.json")).unwrap();
         let reg = &world.object_registry;
         let mut d = at_profession("Ann");
-        let mut screens = vec![d.screen(&cfg, reg)];
-        d.input("1", &cfg, reg);
-        screens.push(d.screen(&cfg, reg));
+        let mut screens = vec![d.screen(&cfg, &stats, reg)];
+        for input in ["1", "suggested", "done"] {
+            d.input(input, &cfg, &stats, reg);
+            screens.push(d.screen(&cfg, &stats, reg));
+        }
+        assert_eq!(d.step, Step::Items);
         for screen in screens {
             for line in crate::color::colorize(&screen, false).lines() {
                 assert!(line.trim_end().chars().count() <= 80, "too wide: {line}");

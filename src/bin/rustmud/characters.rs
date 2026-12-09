@@ -207,7 +207,7 @@ pub(super) async fn on_char_name(
         return Some(SessionState::NeedCharName { account_id, draft });
     }
     let draft = named_draft(draft, input);
-    let text = format!("\n{}", draft.screen(&state.creation, &state.world.object_registry));
+    let text = format!("\n{}", draft.screen(&state.creation, &state.stats_cfg, &state.world.object_registry));
     send(writer, GatewayMsg::Output { client_id, text }).await;
     Some(SessionState::Creating { account_id, draft })
 }
@@ -221,7 +221,7 @@ pub(super) async fn on_creating(
     sessions:   &mut HashMap<u32, SessionState>,
     writer:     &mut tokio::net::unix::OwnedWriteHalf,
 ) -> Option<SessionState> {
-    match draft.input(&input, &state.creation, &state.world.object_registry) {
+    match draft.input(&input, &state.creation, &state.stats_cfg, &state.world.object_registry) {
         Outcome::Continue(text) => {
             send(writer, GatewayMsg::Output { client_id, text }).await;
             Some(SessionState::Creating { account_id, draft })
@@ -317,6 +317,9 @@ async fn finish_character(
         Ok(s) => {
             report_login(client_id, state);
             state.outfit_new_character(client_id, &draft);
+            if let Some(sheet) = &draft.stats {
+                state.start_stats(client_id, &sheet.bought);
+            }
             rustmud::describe::ensure_description(state, client_id);
             save_player(client_id, &char_id, state);
             send(writer, GatewayMsg::Authenticated { client_id, character_id: char_id }).await;

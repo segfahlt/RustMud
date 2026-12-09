@@ -77,7 +77,9 @@ pub fn update(state: &GameState, client_id: u32, view: &mut View, out: &mut Out)
     if !view.named {
         push(out, client_id, "Char.Name", json!({ "name": player.core.name, "fullname": player.core.name }));
         push(out, client_id, "Char.StatusVars",
-            json!({ "name": "Name", "profession": "Profession", "faction": "Faction" }));
+            json!({ "name": "Name", "profession": "Profession", "faction": "Faction",
+                    "str": "Strength", "dex": "Dexterity", "con": "Constitution",
+                    "int": "Intelligence", "wis": "Wisdom", "cha": "Charisma" }));
         view.named = true;
     }
     if !view.channels {
@@ -103,7 +105,7 @@ pub fn update(state: &GameState, client_id: u32, view: &mut View, out: &mut Out)
     }
     view.status = Some(status);
 
-    let vitals = vitals(player);
+    let vitals = vitals(state, player);
     if view.vitals.as_ref() != Some(&vitals) {
         push(out, client_id, "Char.Vitals", vitals.clone());
         view.vitals = Some(vitals);
@@ -190,12 +192,17 @@ fn status(state: &GameState, player: &Player) -> Map<String, Value> {
     m.insert("name".into(), player.core.name.clone().into());
     m.insert("profession".into(), profession.into());
     m.insert("faction".into(), player.faction.label().into());
+    for a in crate::stats::Ability::ALL {
+        m.insert(a.short().to_lowercase(), player.stats.abilities.get(a).into());
+    }
     m
 }
 
-fn vitals(player: &Player) -> Value {
+/// Stamina goes in IRE's endurance fields, `ep` and `maxep`, which clients already read.
+fn vitals(state: &GameState, player: &Player) -> Value {
     let (hp, max) = (player.core.health, player.core.max_health);
-    json!({ "hp": hp, "maxhp": max, "string": format!("H:{hp}/{max}") })
+    let (sp, max_sp) = (player.stats.stamina, state.stats_cfg.max_stamina(&player.stats.abilities));
+    json!({ "hp": hp, "maxhp": max, "ep": sp, "maxep": max_sp, "string": format!("H:{hp}/{max} S:{sp}/{max_sp}") })
 }
 
 /// IRE.Time sends strings. The game has days and hours but no months or years.

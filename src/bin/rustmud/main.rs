@@ -25,6 +25,7 @@ use rustmud::proto::{GameMsg, GatewayMsg};
 use rustmud::world::loader::{flush_room_id_sequence, load_world};
 use rustmud::world::{restore_floor, AreaRef, HexCoord, PlayerLocation, World};
 use rustmud::creation::{CreationConfig, Draft, Outcome};
+use rustmud::stats::StatsConfig;
 use rustmud::ai::{AiConfig, AiReply, DailyCounts};
 
 mod ai_runner;
@@ -59,6 +60,7 @@ const CHARS_DIR:    &str = "data/characters";
 const SAVE_PATH:    &str = "data/save/state.json";
 const CLOCK_CONFIG: &str = "data/world/clock.json";
 const CREATION_CONFIG: &str = "data/world/creation.json";
+const STATS_CONFIG: &str = "data/world/stats.json";
 
 #[tokio::main]
 async fn main() {

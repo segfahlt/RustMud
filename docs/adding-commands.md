@@ -43,7 +43,7 @@ CommandDef {
 | 15 | Item and chat commands (`get`, `drop`, `read`, `say`, `tell`, `yell`, ...) |
 | 16 | `remove` (so `r`/`re` is read; `rem` reaches remove) |
 | 20 | Rarely abbreviated and admin commands (`drink`, `open`, `close`, `talk`, `ask`, `teleport`, `shutdown`, `reboot`) |
-| 30 | Utility & diagnostic commands (`time`, `pref`, `describe`, `areainfo`, `eventlog`) |
+| 30 | Utility & diagnostic commands (`time`, `pref`, `stat`, `pointbuy`, `describe`, `areainfo`, `eventlog`) |
 | 99 | Internal/fallback forms (`getfrom`) |
 
 Lower number = higher priority. When a prefix matches multiple commands, the lowest priority number wins. If the best two matches share a priority, the player gets `AmbiguousCommand`; the `no_prefix_is_ambiguous` test in `registry.rs` fails if any prefix of any command name is ambiguous, so pick priorities that avoid ties.

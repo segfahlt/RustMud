@@ -1,6 +1,11 @@
 # Player Stats
 
-Status: **Draft** (2026-12-08). A proposal for review; nothing here is built.
+Status: **Draft** (2026-12-08). Build step 1 is in the game (2026-12-08): the
+six stats, point-buy and profession bonuses in creation, `pointbuy` for older
+characters, HP and stamina from CON, saving, GMCP, `score` and `stat`. Not yet:
+stat growth and Conditioning in the vitals (they come with skills), Focus (with
+Attunement), and any effect of the Eye stats, which are stored and shown at
+their starting values.
 Skills, which carry progression, are in `design/skills.md`.
 
 ---

@@ -110,6 +110,9 @@ pub struct CharacterSave {
     /// What each NPC remembers of this character, by NPC id.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub npc_history: HashMap<String, crate::npcs::NpcHistory>,
+    /// None for characters saved before stats existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stats: Option<crate::stats::CharacterStats>,
 }
 
 // --- World save (data/save/state.json) ---
@@ -695,6 +698,7 @@ mod tests {
             npc_history: HashMap::from([("priya".to_string(), crate::npcs::NpcHistory {
                 first_met: 100, last_met: 200, times_talked: 2, topics: vec!["gate".into()],
             })]),
+            stats:      Some(crate::stats::CharacterStats::default()),
         }
     }
 

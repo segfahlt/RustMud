@@ -41,9 +41,9 @@ Sources (read 2026-12-06):
 | Message | When | Data |
 |---|---|---|
 | `Char.Name` | Login | `{ name, fullname }` |
-| `Char.StatusVars` | Login | `{ name, profession, faction }` with captions |
-| `Char.Status` | Login in full, then changed keys only | `{ name, profession, faction }` |
-| `Char.Vitals` | When health changes | `{ hp, maxhp, string: "H:hp/max" }` (numbers, not IRE's strings) |
+| `Char.StatusVars` | Login | `{ name, profession, faction, str, dex, con, int, wis, cha }` with captions |
+| `Char.Status` | Login in full, then changed keys only | `{ name, profession, faction, str, dex, con, int, wis, cha }` |
+| `Char.Vitals` | When health or stamina changes | `{ hp, maxhp, ep, maxep, string: "H:hp/max S:sp/max" }`; stamina uses IRE's endurance fields `ep`/`maxep` (numbers, not IRE's strings) |
 | `Char.Items.List` | Login (`inv`), every move (`room`), on request | `{ location, items: [{ id, name, attrib }] }` |
 | `Char.Items.Add` / `.Remove` | An item or creature appears or goes | `{ location, item }` |
 | `Char.Items.Update` | A carried item changes (stack size, worn) | `{ location: "inv", item }` |

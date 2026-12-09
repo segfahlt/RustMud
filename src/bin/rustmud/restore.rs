@@ -84,12 +84,9 @@ pub(super) async fn restore_character(
         }
     };
 
-    let (location, health, max_health) = match &player_save {
-        Some(cs) => {
-            let loc = if location_exists(cs.location, &state.world) { cs.location } else { start_loc() };
-            (loc, cs.health, cs.max_health)
-        }
-        None => (start_loc(), 100, 100),
+    let location = match &player_save {
+        Some(cs) if location_exists(cs.location, &state.world) => cs.location,
+        _ => start_loc(),
     };
 
     state.more.remove(&client_id);
@@ -99,13 +96,12 @@ pub(super) async fn restore_character(
         state.restore_saved(client_id, cs);
     }
     if let Some(p) = state.players.get_mut(&client_id) {
-        p.core.health     = health;
-        p.core.max_health = max_health;
         p.is_admin        = has_perm(&permissions, Permission::Admin);
         p.faction         = char_file.as_ref().map(|f| f.faction).unwrap_or_default();
         p.profession      = char_file.as_ref().and_then(|f| f.profession.clone());
         p.appearance      = char_file.as_ref().and_then(|f| f.appearance.clone());
     }
+    state.restore_stats(client_id, player_save.as_ref());
     if !is_new {
         rustmud::describe::ensure_description(state, client_id);
     }
@@ -114,7 +110,8 @@ pub(super) async fn restore_character(
     let text = if is_new {
         format!("{loc_desc}\n{{c}}>{{/}} ")
     } else {
-        format!("{restore_note}Welcome back, {display_name}!\n\n{loc_desc}\n{{c}}>{{/}} ")
+        format!("{restore_note}{}Welcome back, {display_name}!\n\n{loc_desc}\n{{c}}>{{/}} ",
+            state.stats_login_note(client_id))
     };
     send(writer, GatewayMsg::Output { client_id, text }).await;
 

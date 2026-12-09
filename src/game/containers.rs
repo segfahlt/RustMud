@@ -384,8 +384,8 @@ mod tests {
             "personal_items": [{"id":"p","group":"","label":"Pebble","blurb":"","template_id":"pebble"}]
         }"#).unwrap();
         let mut draft = crate::creation::Draft::new("Tester");
-        for input in ["done", "1", "1"] {
-            draft.input(input, &state.creation, &state.world.object_registry);
+        for input in ["done", "1", "str 15", "dex 15", "con 15", "done", "1"] {
+            draft.input(input, &state.creation, &state.stats_cfg, &state.world.object_registry);
         }
         state.outfit_new_character(CLIENT, &draft);
         let p = &state.players[&CLIENT];
