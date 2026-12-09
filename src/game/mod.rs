@@ -31,6 +31,7 @@ mod ohelp;
 mod skills;
 mod stats;
 mod group;
+pub mod set;
 mod study;
 pub mod teaching;
 pub mod training;
@@ -650,7 +651,7 @@ fn run(cmd: Command, client_id: u32, state: &mut GameState) -> (String, bool) {
         Command::Quit            => ("Farewell.\n".to_string(), false),
         // Admin commands are intercepted in the connection layer before reaching here.
         Command::Shutdown | Command::Reboot | Command::RebootRefresh | Command::Teleport(_)
-        | Command::OFind(_) | Command::MobGen(_) | Command::AreaInfo | Command::EventLog(_) =>
+        | Command::OFind(_) | Command::MobGen(_) | Command::AreaInfo | Command::EventLog(_) | Command::Set(_) =>
             ("(admin command reached execute — this is a bug)\n".to_string(), true),
     }
 }

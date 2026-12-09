@@ -67,6 +67,7 @@ pub enum Command {
     Study(String),              // study [<archive|chip> <skill> [insight]]
     Group(String),              // group [invite <player>|accept|leave]
     Teach(String),              // teach [<player> <skill>|accept|stop]
+    Set(String),                // set <player> <attribute> <value>  [Admin]
     Pref { name: Option<String>, value: Option<String> },  // pref [<name> [<value>]]
     Describe(DescribeArg),                                   // describe [<facts>|retry|accept|cancel]
     Say(String),                 // say <message>            — current location only
@@ -483,6 +484,11 @@ mod tests {
         assert!(matches!(parse("teach accept"), Ok(Command::Teach(a)) if a == "accept"));
         assert!(matches!(parse("teach bob"), Err(ParseError::MissingTarget(m)) if m.starts_with("Usage: teach")));
         assert!(matches!(parse("group invite"), Err(ParseError::MissingTarget(m)) if m.starts_with("Usage: group")));
+    }
+
+    #[test] fn parse_set() {
+        assert!(matches!(parse("set Ashvarga Medicine 60"), Ok(Command::Set(a)) if a == "ashvarga medicine 60"));
+        assert!(matches!(parse("set ashvarga 60"), Err(ParseError::MissingTarget(m)) if m.starts_with("Usage: set")));
     }
 
     // --- time / areainfo ---

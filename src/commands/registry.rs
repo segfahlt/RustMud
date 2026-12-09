@@ -859,6 +859,19 @@ impl Registry {
                         Examples: teleport 28, goto 0 0 3",
                 parse: parse_teleport,
             },
+            CommandDef {
+                name: "set", priority: 20, aliases: &[], full_word_only: true,
+                category: Category::Admin,
+                usage: "set <player> <attribute> <value>",
+                description: "Change an online player's stats, skills or vitals. [Admin]",
+                details: "Attributes: str dex con int wis cha (1 to the stat maximum); any skill\n\
+                        by name (0-100, tenths allowed); hp and stamina (up to the maximum);\n\
+                        insight; attunement, exposure, friction and composure (0-100).\n\
+                        The player is told, and the change is logged. Skills may go over\n\
+                        the total cap; you are warned when they do.\n\
+                        Examples: set ashvarga medicine 60, set tamsin con 14, set ash hp 20",
+                parse: parse_set,
+            },
         ])
     }
 
@@ -1202,6 +1215,14 @@ fn parse_ohelp(rest: &str) -> Result<Command, ParseError> {
         return Ok(Command::OHelp(OHelpQuery::Desc(text.to_string())));
     }
     Ok(Command::OHelp(OHelpQuery::Search(rest.to_string())))
+}
+
+fn parse_set(rest: &str) -> Result<Command, ParseError> {
+    let rest = rest.trim().to_lowercase();
+    if rest.split_whitespace().count() < 3 {
+        return Err(ParseError::MissingTarget("Usage: set <player> <attribute> <value>".to_string()));
+    }
+    Ok(Command::Set(rest))
 }
 
 fn parse_teleport(rest: &str) -> Result<Command, ParseError> {

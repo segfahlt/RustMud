@@ -62,6 +62,10 @@ pub(super) async fn on_command(
                 format!("{output}\n{{c}}>{{/}} ")
             }
         }
+        Ok(Command::Set(args)) => {
+            let output = rustmud::game::set::cmd_set(&args, &permissions, client_id, state);
+            format!("{output}\n{{c}}>{{/}} ")
+        }
         Ok(cmd @ (Command::OFind(_) | Command::MobGen(_) | Command::AreaInfo)) => {
             let output = builder_report(cmd, &permissions, client_id, state);
             format!("{output}\n{{c}}>{{/}} ")
