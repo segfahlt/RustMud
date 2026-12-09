@@ -272,3 +272,7 @@ Categories: `Code` `Architecture` `Refactor` `Fix` `Config` `Docs` `Design` `Pla
 ## 2026-12-09T21:26:26Z | Fix
 **Files:** `src/game/roles.rs`, `src/roles.rs`, `src/game/mod.rs`, `src/bin/rustmud/restore.rs`, `design/roles.md`
 **Description:** Fixes from the code review of roles. Deleting a role takes it from every character (online and in their files), so a later role with the same name is not inherited; leftovers are dropped at login. `role assign|remove` accepts only plain character ids (lowercase letters) whose file has that id, so a path such as "../wiped/..." can no longer load an old copy and write it over a live character. `role grant|revoke` also needs every permission the target role has, so a junior manager cannot weaken roles above them. An unknown permission in roles.json is skipped with a warning instead of stopping startup. Tests point the roles file and characters folder at a temporary folder (in `GameState::new` under test), so no test can write real data. The role's existence is checked before permissions, and a stale comment in `run()` was corrected.
+
+## 2026-12-09T21:31:59Z | Config
+**Files:** `.gitignore`
+**Description:** Ignore `__pycache__/`, which the mudplay MCP server's Python creates each time Claude Code starts it.

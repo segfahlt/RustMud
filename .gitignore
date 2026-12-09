@@ -12,3 +12,5 @@ worldgen/pyvenv.cfg
 worldgen/.venv/
 data/wiped/
 data/state/last_room_id
+# Python bytecode (tools/mudplay)
+__pycache__/
