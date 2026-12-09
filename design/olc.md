@@ -28,7 +28,7 @@ OLC (Online Creation) lets builders create and edit world content in-game withou
 
 ### Room ID Sequence
 
-Room IDs are assigned by the server from a global sequence stored in `data/state/last_room_id`. This file contains a single integer — the last assigned Room ID. On startup the server loads it into an in-memory atomic counter. OLC `redit` and player `build` commands both claim the next ID by incrementing the counter. The file is flushed on graceful shutdown and periodically during uptime.
+Room IDs are assigned by the server from a global sequence stored in `data/state/last_room_id`. This file contains a single integer — the last assigned Room ID. On startup the server loads it into an in-memory atomic counter. OLC `redit` and player `build` commands both claim the next ID by incrementing the counter. The file is flushed on graceful shutdown and periodically during uptime. It is runtime state, ignored by git, so each machine keeps its own; once rooms built in the game are saved into shared data files, ids must also stay unique across machines, which a counter on each machine does not guarantee.
 
 Hand-crafted building interiors are currently loaded from `data/buildings/*.json` (`src/world/loader.rs`). Once OLC is built, server-created rooms will claim IDs from `data/state/last_room_id` so the server remains the single authority on runtime ID assignment.
 

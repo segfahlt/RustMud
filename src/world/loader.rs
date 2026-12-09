@@ -296,7 +296,7 @@ pub fn load_world(data_dir: &Path) -> Result<World, LoadError> {
 pub fn flush_room_id_sequence(data_dir: &Path, world: &World) -> io::Result<()> {
     let path = data_dir.join("state").join("last_room_id");
     let text = format!("{}\n", world.room_id_seq_snapshot());
-    // The file is tracked in git; rewriting identical contents every autosave would churn it.
+    // Skip the write when nothing changed: autosave runs often and the value rarely moves.
     if fs::read_to_string(&path).ok().as_deref() == Some(text.as_str()) {
         return Ok(());
     }

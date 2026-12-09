@@ -11,3 +11,4 @@ worldgen/lib64
 worldgen/pyvenv.cfg
 worldgen/.venv/
 data/wiped/
+data/state/last_room_id
