@@ -93,7 +93,9 @@ pub struct Room {
 }
 
 impl Room {
-    pub fn render(&self, registry: &ObjectRegistry, is_admin: bool, mob_lines: &[String]) -> String {
+    /// `unseen` holds ids of hidden objects the viewer has not found.
+    pub fn render(&self, registry: &ObjectRegistry, is_admin: bool, mob_lines: &[String],
+                  unseen: &std::collections::HashSet<String>) -> String {
         let exits = if self.exits.is_empty() {
             "none".to_string()
         } else {
@@ -116,7 +118,7 @@ impl Room {
         let mut out = format!("{}\n{}", header, self.description);
 
         let mut extras: Vec<&str> = Vec::new();
-        for obj in &self.objects {
+        for obj in self.objects.iter().filter(|o| !unseen.contains(&o.id)) {
             let line = obj.visible_line(registry);
             if !line.is_empty() {
                 extras.push(line);
@@ -178,7 +180,7 @@ mod tests {
     #[test]
     fn render_non_admin_no_id() {
         let room = make_room(7);
-        let out = room.render(&HashMap::new(), false, &[]);
+        let out = room.render(&HashMap::new(), false, &[], &Default::default());
         assert!(out.contains("Test Room"));
         assert!(!out.contains("#7"));
     }
@@ -186,14 +188,14 @@ mod tests {
     #[test]
     fn render_admin_shows_id() {
         let room = make_room(7);
-        let out = room.render(&HashMap::new(), true, &[]);
+        let out = room.render(&HashMap::new(), true, &[], &Default::default());
         assert!(out.contains("#7"));
     }
 
     #[test]
     fn render_includes_exits_label() {
         let room = make_room(1);
-        let out = room.render(&HashMap::new(), false, &[]);
+        let out = room.render(&HashMap::new(), false, &[], &Default::default());
         assert!(out.contains("Exits:"));
     }
 

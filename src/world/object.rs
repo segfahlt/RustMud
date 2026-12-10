@@ -225,7 +225,7 @@ impl Default for Material {
 // Condition  (current state of the instance)
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Condition {
     Pristine,
@@ -389,8 +389,17 @@ impl ObjectTemplate {
     }
 
     pub fn is_no_drop(&self) -> bool {
-        self.flags.contains(&ObjectFlag::NoDrop)
-            || matches!(self.category, ObjectCategory::Quest)
+        self.flags.contains(&ObjectFlag::NoDrop) || self.is_quest()
+    }
+
+    /// A quest item, by category or by the QUEST flag on another category.
+    pub fn is_quest(&self) -> bool {
+        matches!(self.category, ObjectCategory::Quest) || self.flags.contains(&ObjectFlag::Quest)
+    }
+
+    /// Left out of what a player sees until they find it with `search`.
+    pub fn is_hidden(&self) -> bool {
+        self.flags.contains(&ObjectFlag::Hidden)
     }
 
     pub fn is_closeable(&self) -> bool {
@@ -449,6 +458,10 @@ pub struct ObjectInstance {
     /// `field` of a knowledge chip chosen at character creation.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub properties:  BTreeMap<String, String>,
+    /// Game time a player dropped this on the floor; it decays after a while.
+    /// None for anything placed by the world files or not on a floor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dropped_at:  Option<u64>,
 }
 
 fn default_quantity() -> u32 { 1 }
@@ -478,6 +491,7 @@ impl ObjectInstance {
             contents:    vec![],
             bound_to:    None,
             properties:  BTreeMap::new(),
+            dropped_at:  None,
         }
     }
 

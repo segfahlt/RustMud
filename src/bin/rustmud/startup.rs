@@ -6,6 +6,11 @@ pub(super) fn load_game() -> (GameState, WorldSave, AiRunner) {
         eprintln!("Error loading world: {e}");
         std::process::exit(1);
     });
+    let missing = rustmud::world::mob_gen::missing_loot(&world.object_registry);
+    if !missing.is_empty() {
+        eprintln!("Error loading world:\n  {}", missing.join("\n  "));
+        std::process::exit(1);
+    }
     let time_cfg = TimeConfig::load(Path::new(CLOCK_CONFIG)).unwrap_or_else(|e| {
         eprintln!("Error loading clock settings: {e}");
         std::process::exit(1);
@@ -93,7 +98,11 @@ pub(super) fn load_game() -> (GameState, WorldSave, AiRunner) {
         for area in zone.areas_mut() {
             let key = format!("{}:{}:{}", coord.q, coord.r, area.id);
             if let Some(objects) = save.area_objects.get(&key) {
-                area.objects = restore_floor(&area.objects, objects, &world_registry);
+                let (kept, dropped) = restore_floor(&area.objects, objects, &world_registry);
+                for d in dropped {
+                    eprintln!("Restore: removed {d} from area {key}");
+                }
+                area.objects = kept;
             }
             if let Some(evolution) = save.area_evolution.get(&key) {
                 area.evolution = evolution.clone();
@@ -102,7 +111,11 @@ pub(super) fn load_game() -> (GameState, WorldSave, AiRunner) {
     }
     for (&room_id, room) in world.rooms.iter_mut() {
         if let Some(objects) = save.room_objects.get(&room_id) {
-            room.objects = restore_floor(&room.objects, objects, &world_registry);
+            let (kept, dropped) = restore_floor(&room.objects, objects, &world_registry);
+            for d in dropped {
+                eprintln!("Restore: removed {d} from room {room_id}");
+            }
+            room.objects = kept;
         }
     }
 

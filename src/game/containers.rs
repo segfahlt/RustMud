@@ -31,8 +31,11 @@ pub(super) fn find_container(container: &str, client_id: u32, state: &GameState)
     let registry = &state.world.object_registry;
     let Some(player) = state.players.get(&client_id) else { return Err(ContainerError::Missing) };
     let named = |obj: &ObjectInstance| registry.get(&obj.template_id).filter(|_| obj.matches(container, registry));
-    let floor = location_objects(player.core.location, &state.world);
-    let best_container = |objs: &'_ [ObjectInstance]| objs.iter().enumerate()
+    let unseen = state.unseen_here(client_id);
+    let floor: Vec<&ObjectInstance> = location_objects(player.core.location, &state.world).iter()
+        .filter(|o| !unseen.contains(&o.id))
+        .collect();
+    let best_container = |objs: &[&ObjectInstance]| objs.iter().enumerate()
         .filter_map(|(i, o)| {
             let t = registry.get(&o.template_id).filter(|t| t.is_container())?;
             Some((o.match_rank(container, registry)?, i, t))
@@ -42,7 +45,8 @@ pub(super) fn find_container(container: &str, client_id: u32, state: &GameState)
 
     // A container wins over anything else of the same name, so carried
     // lockpicks do not hide the locker from `open lock`.
-    if let Some((idx, tmpl)) = best_container(&player.inventory) {
+    let carried: Vec<&ObjectInstance> = player.inventory.iter().collect();
+    if let Some((idx, tmpl)) = best_container(&carried) {
         return Ok((ContainerAt::Carried(idx), tmpl.clone()));
     }
     let worn: Vec<(EquipSlot, &ObjectInstance)> = EquipSlot::all().into_iter()
@@ -57,14 +61,14 @@ pub(super) fn find_container(container: &str, client_id: u32, state: &GameState)
     if let Some((_, slot, tmpl)) = worn_container {
         return Ok((ContainerAt::Worn(slot), tmpl.clone()));
     }
-    if let Some((_, t)) = best_container(floor) {
+    if let Some((_, t)) = best_container(&floor) {
         return if t.is_personal() {
             Ok((ContainerAt::Locker, t.clone()))
         } else {
             Err(ContainerError::OnFloor(t.short.clone()))
         };
     }
-    match player.inventory.iter().chain(worn.iter().map(|(_, o)| *o)).chain(floor).find_map(named) {
+    match player.inventory.iter().chain(worn.iter().map(|(_, o)| *o)).chain(floor.iter().copied()).find_map(named) {
         Some(t) => Err(ContainerError::NotContainer(t.short.clone())),
         None    => Err(ContainerError::Missing),
     }

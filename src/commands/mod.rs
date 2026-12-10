@@ -65,6 +65,7 @@ pub enum Command {
     Skills(Option<String>),     // skills [all|<group>|<era>]
     Skill { name: String, trend: crate::stats::Trend },  // skill <name> raise|lower|lock
     Study(String),              // study [<archive|chip> <skill> [insight]]
+    Search,                     // search: look for hidden things here (Perception)
     Group(String),              // group [invite <player>|accept|leave]
     Teach(String),              // teach [<player> <skill>|accept|stop]
     Set(String),                // set <player> <attribute> <value>  [set]
@@ -622,6 +623,11 @@ mod tests {
         assert!(matches!(parse("enter north"), Ok(Command::Enter(Direction::North))));
         assert!(matches!(parse("enter"), Err(ParseError::MissingTarget(m)) if m.starts_with("Enter which way")));
     }
+    #[test] fn parse_search() {
+        assert!(matches!(parse("search"), Ok(Command::Search)));
+        assert!(matches!(parse("search crate"), Err(ParseError::MissingTarget(_))));
+    }
+
     #[test] fn parse_wmap() {
         assert!(matches!(parse("wmap"), Ok(Command::WorldMap)));
         assert!(matches!(parse("worldmap"), Ok(Command::WorldMap)));

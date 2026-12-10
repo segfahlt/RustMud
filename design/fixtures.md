@@ -609,4 +609,4 @@ State transitions happen in the command handler that caused the change — updat
 - Do fixtures have condition/durability? (A workbench can wear out, need repair — interesting but complex)
 - Can fixtures be added to rooms dynamically through gameplay? (A player builds a vendor stand — this implies OLC-level access for players, a later feature)
 - Mob interaction with fixtures: can an NPC use a crafting station? (Useful for economy simulation but not MVP)
-- Hidden fixtures: fixtures that only appear after a `search` action — stored in zone file with `visible: false`, state changes to `visible` on discovery
+- Hidden fixtures: not yet. Items can be `HIDDEN` and found with `search` (2026-12-09, `design/objects.md`), but world loading refuses the flag on a fixture until exits, walking, terminals and lockers check what each player has found.

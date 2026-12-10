@@ -85,8 +85,9 @@ impl HexCoord {
         HexCoord { q, r }
     }
 
-    /// Returns the six axial neighbors in direction order: N, NE, SE, S, SW, NW.
-    /// Only hex directions (no E/W/Up/Down) — Area navigation only.
+    /// Returns the six axial neighbors of a zone hex in direction order:
+    /// N, NE, SE, S, SW, NW. This is zone geometry; Areas inside a zone may
+    /// also use east and west (see design/world-map.md).
     pub fn neighbors(self) -> [(Direction, HexCoord); 6] {
         [
             (Direction::North,     HexCoord::new(self.q,     self.r - 1)),

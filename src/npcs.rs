@@ -615,7 +615,7 @@ pub(crate) mod tests {
         let s = state();
         let room = crate::game::describe_location(1, &s);
         assert!(room.contains("Gate Guard Priya leans against the gatehouse wall."), "{room}");
-        let items = crate::gmcp::room_items(&s, PlayerLocation::room(ROOM));
+        let items = crate::gmcp::room_items(&s, 1, PlayerLocation::room(ROOM));
         let npc = items.iter().find(|i| i.id == "npc-priya").expect("listed");
         assert_eq!((npc.name.as_str(), npc.attrib.as_str()), ("Gate Guard Priya", "m"));
     }

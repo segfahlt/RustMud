@@ -728,6 +728,17 @@ impl Registry {
                 parse: parse_teach,
             },
             CommandDef {
+                name: "search", priority: 35, aliases: &[], full_word_only: false,
+                category: Category::Info,
+                usage: "search",
+                description: "Look carefully for anything hidden here.",
+                details: "Some things are hidden and do not show when you look around. Searching\n\
+                        is a Perception check: on a success you find everything hidden here. What\n\
+                        you find stays visible to you until it is moved or the game restarts.\n\
+                        Finding nothing does not mean nothing is there.",
+                parse: |rest| no_args(rest, "search", Command::Search),
+            },
+            CommandDef {
                 name: "study", priority: 35, aliases: &[], full_word_only: false,
                 category: Category::Info,
                 usage: "study [<archive|chip> <skill> [insight]]",

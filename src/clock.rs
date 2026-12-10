@@ -17,11 +17,14 @@ pub struct TimeConfig {
     pub real_minutes_per_game_day: u32,
     pub tick_seconds:              u64,
     pub evolution:                 EvolutionConfig,
+    /// Game days before an item a player dropped decays away.
+    pub dropped_item_game_days:    u32,
 }
 
 impl Default for TimeConfig {
     fn default() -> Self {
-        TimeConfig { real_minutes_per_game_day: 120, tick_seconds: 10, evolution: EvolutionConfig::default() }
+        TimeConfig { real_minutes_per_game_day: 120, tick_seconds: 10, evolution: EvolutionConfig::default(),
+                     dropped_item_game_days: 2 }
     }
 }
 
@@ -34,8 +37,9 @@ impl TimeConfig {
             Err(e)                                                  => return Err(format!("{}: {e}", path.display())),
         };
         let cfg: TimeConfig = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-        if cfg.real_minutes_per_game_day == 0 || cfg.tick_seconds == 0 {
-            return Err(format!("{}: real_minutes_per_game_day and tick_seconds must be above 0", path.display()));
+        if cfg.real_minutes_per_game_day == 0 || cfg.tick_seconds == 0 || cfg.dropped_item_game_days == 0 {
+            return Err(format!("{}: real_minutes_per_game_day, tick_seconds and dropped_item_game_days must be above 0",
+                               path.display()));
         }
         Ok(cfg)
     }

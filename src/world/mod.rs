@@ -23,25 +23,45 @@ pub use room::{Direction, Room};
 pub use worldmap::WorldMap;
 pub use zone::Zone;
 
-/// Floor objects after a restart: the saved objects, plus any fixture in the
-/// data files that the save lacks. Play never removes a fixture, so a missing
-/// one was added to the data after the save was written.
-pub fn restore_floor(from_data: &[ObjectInstance], saved: &[ObjectInstance], registry: &ObjectRegistry) -> Vec<ObjectInstance> {
-    let mut objects = saved.to_vec();
-    let mut seen: HashMap<&str, usize> = HashMap::new();
-    for obj in from_data {
-        let is_fixture = registry.get(&obj.template_id).is_some_and(|t| t.category.is_fixture());
-        if !is_fixture {
-            continue;
-        }
-        let nth = seen.entry(&obj.template_id).or_default();
-        *nth += 1;
-        // The nth copy in the data is new if the save has fewer than n.
-        if saved.iter().filter(|s| s.template_id == obj.template_id).count() < *nth {
+/// Floor objects after a restart, and what was dropped from the save.
+/// Play neither creates nor removes fixtures, so the data files decide which
+/// fixtures a floor has: saved copies keep their state up to the number the
+/// data places, extra saved copies (a fixture moved elsewhere in the data) go,
+/// and data copies the save lacks are added. Saved objects whose template no
+/// longer exists go too, since nothing could show or pick them up.
+pub fn restore_floor(from_data: &[ObjectInstance], saved: &[ObjectInstance], registry: &ObjectRegistry)
+    -> (Vec<ObjectInstance>, Vec<String>)
+{
+    let is_fixture = |id: &str| registry.get(id).is_some_and(|t| t.category.is_fixture());
+    let in_data = |id: &str| from_data.iter().filter(|o| o.template_id == id).count();
+    let mut objects = Vec::new();
+    let mut dropped = Vec::new();
+    let mut kept: HashMap<&str, usize> = HashMap::new();
+    for obj in saved {
+        let id = obj.template_id.as_str();
+        if !registry.contains_key(id) {
+            dropped.push(format!("'{id}' (no such template)"));
+        } else if is_fixture(id) {
+            let n = kept.entry(id).or_default();
+            if *n < in_data(id) {
+                *n += 1;
+                objects.push(obj.clone());
+            } else {
+                dropped.push(format!("fixture '{id}' (the data no longer places it here)"));
+            }
+        } else {
             objects.push(obj.clone());
         }
     }
-    objects
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    for obj in from_data.iter().filter(|o| is_fixture(&o.template_id)) {
+        let nth = seen.entry(&obj.template_id).or_default();
+        *nth += 1;
+        if kept.get(obj.template_id.as_str()).copied().unwrap_or(0) < *nth {
+            objects.push(obj.clone());
+        }
+    }
+    (objects, dropped)
 }
 
 /// The lowest stage an Area may slide back to: the highest `minimum_stage` of its
@@ -134,6 +154,33 @@ impl World {
         self.zones.values_mut()
     }
 
+    /// Removes items players dropped at least `max_age` game seconds before
+    /// `now`. Quest and bonded items stay, and so does anything holding other
+    /// items, so a dropped bag never takes its contents with it. Returns the
+    /// ids of what went.
+    pub fn decay_dropped(&mut self, now: u64, max_age: u64) -> Vec<String> {
+        let registry = &self.object_registry;
+        let lasts = |o: &ObjectInstance| {
+            let Some(at) = o.dropped_at else { return true };
+            let keep = registry.get(&o.template_id).is_none_or(|t| t.is_quest() || t.is_bonded_flag())
+                || o.bound_to.is_some() || !o.contents.is_empty();
+            keep || now.saturating_sub(at) < max_age
+        };
+        let mut gone = Vec::new();
+        let floors = self.zones.values_mut().flat_map(|z| z.areas_mut().map(|a| &mut a.objects))
+            .chain(self.rooms.values_mut().map(|r| &mut r.objects));
+        for objects in floors {
+            objects.retain(|o| {
+                let keep = lasts(o);
+                if !keep {
+                    gone.push(o.id.clone());
+                }
+                keep
+            });
+        }
+        gone
+    }
+
     /// Applies every Area stage change due by game time `now`; returns the Areas that changed.
     pub fn update_evolution(&mut self, now: u64, cfg: &evolution::EvolutionConfig)
         -> Vec<(AreaRef, EvolutionStage)>
@@ -202,6 +249,12 @@ impl World {
                 let area_ref = AreaRef { zone: coord, area_id };
                 let area = self.get_area(area_ref).unwrap();
                 for (dir, dest) in &area.exits {
+                    if matches!(dir, Direction::Up | Direction::Down) {
+                        errors.push(format!(
+                            "Area ({},{}) id={} exit {dir}: up and down cannot be walked outdoors",
+                            coord.q, coord.r, area_id
+                        ));
+                    }
                     if self.get_area(*dest).is_none() {
                         errors.push(format!(
                             "Area ({},{}) id={} exit {:?}: points to missing area zone=({},{}) id={}",
@@ -266,13 +319,31 @@ impl World {
                                     room_id, dir, fixture_ref.fixture_id,
                                     fixture_ref.zone.q, fixture_ref.zone.r, fixture_ref.area_id
                                 ));
-                            } else if self.object_registry.get(&fixture_ref.fixture_id)
-                                .and_then(|t| t.connects_to_room).is_none()
-                            {
-                                errors.push(format!(
-                                    "Room {} exit {:?}: fixture '{}' is not a gateway",
-                                    room_id, dir, fixture_ref.fixture_id
-                                ));
+                            } else {
+                                let gate = self.object_registry.get(&fixture_ref.fixture_id);
+                                match gate.and_then(|t| t.connects_to_room) {
+                                    None => errors.push(format!(
+                                        "Room {} exit {:?}: fixture '{}' is not a gateway",
+                                        room_id, dir, fixture_ref.fixture_id
+                                    )),
+                                    // Walking out and back in must return to the same room by
+                                    // the opposite way, as with exits between rooms.
+                                    Some(inside) if inside != *room_id => errors.push(format!(
+                                        "Room {} exit {dir}: gateway '{}' leads into room {inside}, not back here",
+                                        room_id, fixture_ref.fixture_id
+                                    )),
+                                    Some(_) => {
+                                        let way_in = gate.and_then(|t| t.direction.as_deref())
+                                            .and_then(|d| d.parse::<Direction>().ok());
+                                        if way_in.is_some_and(|d| d != dir.opposite()) {
+                                            errors.push(format!(
+                                                "Room {} exit {dir}: gateway '{}' is entered going {}, not {}",
+                                                room_id, fixture_ref.fixture_id,
+                                                way_in.map(|d| d.to_string()).unwrap_or_default(), dir.opposite()
+                                            ));
+                                        }
+                                    }
+                                }
                             }
                         } else {
                             errors.push(format!(
@@ -297,6 +368,15 @@ impl World {
             .map(|t| t.id.as_str())
             .collect();
         lidless.sort();
+        // Exits, terminals and lockers do not check who has found what yet.
+        let mut hidden_fixtures: Vec<&str> = self.object_registry.values()
+            .filter(|t| t.is_hidden() && t.category.is_fixture())
+            .map(|t| t.id.as_str())
+            .collect();
+        hidden_fixtures.sort();
+        for id in hidden_fixtures {
+            errors.push(format!("Template '{id}' is a fixture marked HIDDEN; only items can be hidden for now"));
+        }
         for id in lidless {
             errors.push(format!("Template '{id}' is CLOSEABLE but not a container (it has no capacity)"));
         }
@@ -321,6 +401,9 @@ impl World {
         for mob in mobs {
             let (_, problems) = crate::mob::player::Equipment::outfit(&mob.equipment, &self.object_registry);
             errors.extend(problems.into_iter().map(|p| format!("creature '{}': {p}", mob.id)));
+            errors.extend(mob.loot_table.iter()
+                .filter(|l| !self.object_registry.contains_key(&l.template_id))
+                .map(|l| format!("creature '{}': loot '{}' is not an object template", mob.id, l.template_id)));
         }
         errors
     }
@@ -418,13 +501,37 @@ mod tests {
             registry.insert(id.to_string(), t);
         }
         let data = vec![ObjectInstance::new("locker"), ObjectInstance::new("note")];
-        let restored = restore_floor(&data, &[], &registry);
+        let (restored, dropped) = restore_floor(&data, &[], &registry);
         let ids: Vec<&str> = restored.iter().map(|o| o.template_id.as_str()).collect();
         assert_eq!(ids, vec!["locker"], "a taken note stays taken; the new fixture appears");
-        let again = restore_floor(&data, &restored, &registry);
+        assert!(dropped.is_empty());
+        let (again, _) = restore_floor(&data, &restored, &registry);
         assert_eq!(again.len(), 1, "a fixture already saved is not doubled");
         let two = vec![ObjectInstance::new("locker"), ObjectInstance::new("locker")];
-        assert_eq!(restore_floor(&two, &restored, &registry).len(), 2, "a second copy added to the data appears");
+        assert_eq!(restore_floor(&two, &restored, &registry).0.len(), 2, "a second copy added to the data appears");
+    }
+
+    #[test]
+    fn restore_floor_drops_moved_fixtures_and_unknown_templates() {
+        let mut registry = ObjectRegistry::new();
+        for (id, category) in [("locker", "structural"), ("note", "data")] {
+            let t: ObjectTemplate = serde_json::from_str(&format!(
+                r#"{{"id":"{id}","names":["{id}"],"short":"a {id}","room_look":"","description":"","category":"{category}"}}"#
+            )).unwrap();
+            registry.insert(id.to_string(), t);
+        }
+        let mut open_locker = ObjectInstance::new("locker");
+        open_locker.state = Some("open".into());
+        let saved = vec![open_locker, ObjectInstance::new("locker"), ObjectInstance::new("note"), ObjectInstance::new("gone")];
+
+        let (kept, dropped) = restore_floor(&[ObjectInstance::new("locker")], &saved, &registry);
+        let ids: Vec<&str> = kept.iter().map(|o| o.template_id.as_str()).collect();
+        assert_eq!(ids, vec!["locker", "note"], "one locker as in the data, the dropped note stays");
+        assert_eq!(kept[0].state.as_deref(), Some("open"), "the saved copy keeps its state");
+        assert_eq!(dropped.len(), 2, "{dropped:?}");
+
+        let (kept, _) = restore_floor(&[], &saved, &registry);
+        assert!(kept.iter().all(|o| o.template_id == "note"), "a locker moved out of this place goes");
     }
 
     #[test]
@@ -460,6 +567,64 @@ mod tests {
             objects:             vec![],
             mob_spawns:          vec![],
         }
+    }
+
+    fn gate_template(id: &str, room_id: u32, direction: &str) -> ObjectTemplate {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "names": [id], "short": "a gate", "room_look": "", "description": "",
+            "category": "structural", "connects_to_room": room_id, "direction": direction,
+        })).unwrap()
+    }
+
+    #[test]
+    fn validate_refuses_hidden_fixtures() {
+        let mut world = make_world();
+        let mut gate = gate_template("hatch", 1, "north");
+        gate.flags.push(crate::world::object::ObjectFlag::Hidden);
+        world.object_registry.insert("hatch".into(), gate);
+        assert_eq!(world.validate(), vec!["Template 'hatch' is a fixture marked HIDDEN; only items can be hidden for now".to_string()]);
+    }
+
+    #[test]
+    fn validate_refuses_up_and_down_between_areas() {
+        let mut world = make_world();
+        world.get_area_mut(AreaRef { zone: coord(0, 0), area_id: 1 }).unwrap()
+            .exits.insert(Direction::Up, AreaRef { zone: coord(0, 0), area_id: 2 });
+        let errors = world.validate();
+        assert_eq!(errors, vec!["Area (0,0) id=1 exit up: up and down cannot be walked outdoors".to_string()]);
+    }
+
+    #[test]
+    fn validate_wants_a_building_exit_back_through_its_own_gateway() {
+        let mut world = make_world();
+        let area = AreaRef { zone: coord(0, 0), area_id: 1 };
+        world.object_registry.insert("gate".into(), gate_template("gate", 1, "north"));
+        world.get_area_mut(area).unwrap().objects.push(ObjectInstance::new("gate"));
+        let out = |dir| room(0, "", &[]).exits.into_iter().chain([(dir, ExitDestination::Fixture(FixtureRef {
+            zone: coord(0, 0), area_id: 1, fixture_id: "gate".into() }))]).collect();
+        world.add_room(Room { exits: out(Direction::South), ..room(1, "Hall", &[]) });
+        assert!(world.validate().is_empty(), "in going north, out going south: {:?}", world.validate());
+
+        world.add_room(Room { exits: out(Direction::East), ..room(1, "Hall", &[]) });
+        assert_eq!(world.validate(), vec!["Room 1 exit east: gateway 'gate' is entered going north, not west".to_string()]);
+
+        world.add_room(Room { exits: out(Direction::South), ..room(2, "Annex", &[]) });
+        world.add_room(room(1, "Hall", &[]));
+        assert_eq!(world.validate(), vec!["Room 2 exit south: gateway 'gate' leads into room 1, not back here".to_string()]);
+    }
+
+    #[test]
+    fn validate_names_loot_that_is_not_an_object() {
+        let mut world = make_world();
+        let mob: crate::world::mob_template::MonsterTemplate = serde_json::from_value(serde_json::json!({
+            "id": "grazer", "names": ["grazer"], "short": "a grazer", "description": "", "room_look": "",
+            "health_min": 5, "health_max": 5,
+            "combat": { "attack": 1, "defense": 1, "damage_min": 1, "damage_max": 2, "xp_value": 1 },
+            "loot_table": [{ "template_id": "horn", "chance": 50 }],
+        })).unwrap();
+        world.mob_registry.insert("grazer".into(), mob);
+        assert_eq!(world.validate(), vec!["creature 'grazer': loot 'horn' is not an object template".to_string()]);
+        assert_eq!(crate::world::mob_gen::missing_loot(&world.object_registry).len(), 9);
     }
 
     fn exit_errors(world: &World) -> Vec<String> {

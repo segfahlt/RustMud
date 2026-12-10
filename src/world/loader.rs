@@ -34,6 +34,7 @@ pub struct MobSpawnFile {
 /// Inline fixture definition. The loader auto-registers an ObjectTemplate for each
 /// fixture and spawns one ObjectInstance into the containing room or area.
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct FixtureFile {
     pub id:       String,
     pub names:    Vec<String>,
@@ -96,6 +97,7 @@ impl FixtureFile {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct AreaFile {
     pub id: u32,
     pub name: String,
@@ -111,6 +113,7 @@ pub struct AreaFile {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ZoneFile {
     pub q:            i32,
     pub r:            i32,
@@ -135,6 +138,7 @@ fn default_radius() -> u8 { 1 }
 // --- Building file format (data/buildings/*.json) ---
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct RoomFile {
     pub id:          u32,
     pub name:        String,
@@ -162,6 +166,7 @@ pub struct ObjectFile {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct BuildingFile {
     pub id:                  String,
     pub name:                String,
@@ -616,6 +621,14 @@ mod tests {
     }
 
     #[test]
+    fn a_misspelled_key_in_a_world_file_is_an_error() {
+        let z = r#"{ "q": 0, "r": 0, "name": "Z", "description": "D",
+            "areas": [ { "id": 1, "name": "A", "description": ".", "exit": { "north": 2 } } ] }"#;
+        let err = load_error("misspelled_key", &[("a.json", z)]);
+        assert!(err.contains("unknown field `exit`"), "{err}");
+    }
+
+    #[test]
     fn load_world_succeeds_and_passes_validation() {
         let world = load_world(Path::new("data")).expect("world should load from data/");
         assert!(world.get_room(1).is_some(),  "Cryo-Bay (room 1) should exist");
@@ -623,5 +636,6 @@ mod tests {
         assert!(world.get_room(10).is_some(), "South Gate — Interior (room 10) should exist");
         assert!(world.get_room(20).is_some(), "North Gate (room 20) should exist");
         assert!(world.validate().is_empty(), "loaded world should be valid");
+        assert_eq!(crate::world::mob_gen::missing_loot(&world.object_registry), Vec::<String>::new());
     }
 }

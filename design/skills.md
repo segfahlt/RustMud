@@ -409,7 +409,7 @@ does, or which later system brings its training.
 | Medicine | Treating wounds; using a medical kit, where the skill scales the healing | Check | **Yes**: medical kits already restore health on `use` |
 | Melee | Fighting with a melee weapon | Check | With combat |
 | Navigation | Crossing wild ground | Exertion | **Yes**: traffic stage and zone density exist |
-| Perception | Arriving where something is hidden; searching | Check | Needs hidden things (the `HIDDEN` object flag exists but nothing uses it) |
+| Perception | Arriving where something is hidden; searching | Check | **Yes** for searching: `search` finds `HIDDEN` objects; arriving waits |
 | Persuasion | Asking favours, better prices, convincing NPCs | Check | With NPC reactions and the economy |
 | Repair | Restoring an item's condition | Check | Items have condition; needs a `repair` command |
 | Research | Studying unknown things; uploading findings to `kb` | Check | With `kb` |
@@ -618,6 +618,12 @@ arrive; today the answer is an empty list, `src/gmcp.rs`).
   against its food-chain tier: grazer 10, scavenger 20, predator 35,
   coherence 50, apex 55. "Not yet studied" is left to the challenge rule and
   cooldown rather than a per-species record.
+- **Perception:** `search` where something is hidden from the player is a
+  check against `training.check.search` (20). Success finds every hidden
+  object there for that character; failure reads the same as a place with
+  nothing hidden, and a search there trains Perception the same way, so a
+  gain gives nothing away. One search per place per `search_cooldown_secs`
+  (60).
 - **Related skills:** every skill lists two or three (2026-12-09), one way:
   Medicine listing Botany means a botanist learns Medicine faster, not the
   reverse. Startup refuses unknown ids and a skill naming itself.

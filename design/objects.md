@@ -107,7 +107,7 @@ Flags modify how the object interacts with game systems. A template may set base
 | `PERSONAL` | A fixture container whose contents belong to each character separately (the cargo locker). Its open/closed state is per character too. |
 | `TWO_HANDED` | Occupies both `wielded` and `held` equipment slots |
 | `LIGHT_SOURCE` | Emits light (future: affects dark room visibility) |
-| `HIDDEN` | Does not appear in room look — requires examine/search to find |
+| `HIDDEN` | Not shown to a player, on the floor or in anyone else's gear, until that player finds it with `search` (a Perception check, difficulty `training.check.search` in `data/world/skills.json`). Finds are per character and not saved, and are forgotten when the item leaves the floor. Whoever drops one has found it; staff with `see_hidden` see everything. A search reads and trains the same whether or not anything is hidden, and a character may search the same place once per `search_cooldown_secs` (60). Items only: loading refuses HIDDEN on a fixture for now |
 | `BONDED` | Symbiont-integrated. NO_DROP + NO_GIVE. Grows with the character. |
 | `CORPORATE_ISSUE` | Standardized Corporate equipment. Shops may stock it when ships arrive. |
 | `SETTLER_MADE` | Locally crafted. Variable quality. |
@@ -230,7 +230,12 @@ Object instances need to survive reboots. Storage locations:
 | In a container in an Area or Room | Nested in the container instance in the relevant map above |
 | In a fixture container | `WorldSave.fixture_contents: HashMap<FixtureRef, Vec<ObjectInstance>>` |
 
-Objects in rooms decay: dropped items disappear after a configurable duration (except `QUEST` items, which persist until picked up). Decay timer is stored in the instance.
+Dropped items decay (built 2026-12-09): dropping stamps the game time in the instance's `dropped_at`, and the
+clock tick removes the item `dropped_item_game_days` (2) game days later; adding to a dropped stack keeps the
+stack's older stamp. Picking it up clears the stamp. Quest
+items, bonded or bound items, and anything holding other items do not decay; items placed by the world files carry
+no stamp and never decay, and a dropped stack never merges into one of theirs. Items dropped before this was built
+carry no stamp either and stay.
 
 ---
 

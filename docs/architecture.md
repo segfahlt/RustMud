@@ -153,6 +153,7 @@ src/
     group.rs          — groups: invite, accept, leave; last while members are online
     roles.rs          — the `role` command: make, change and give out roles
     set.rs            — `set <player> <attribute> <value>` for staff
+    search.rs         — HIDDEN objects: who has found what, and the `search` command
     study.rs          — study and Insight: active minutes earn it, study spends it
     teaching.rs       — teaching in a group: a teacher beside a student multiplies gains
     admin.rs          — builder/admin reports: ofind, mobgen, areainfo, eventlog

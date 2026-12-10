@@ -33,6 +33,7 @@ A new world starts at 06:00 on day 1.
 {
   "real_minutes_per_game_day": 120,
   "tick_seconds": 10,
+  "dropped_item_game_days": 2,
   "evolution": {
     "window_game_days": 7,
     "thresholds":     { "marked": 5, "path": 20, "footpath": 60, "trail": 150 },
@@ -45,7 +46,8 @@ A missing file (or a missing key) means the defaults above; a file that does not
 startup.
 
 **Tick.** The main game loop runs one tick every `tick_seconds`. A tick runs each scheduled job (area evolution
-first; mob wandering, breeding and item decay later) with the current game time. Jobs are idempotent with respect
+first; mob wandering and breeding later) with the current game time. Item decay runs each tick: an item a
+player dropped goes after `dropped_item_game_days` (see `design/objects.md`). Jobs are idempotent with respect
 to time: they compare stored timestamps against "now", so a late or skipped tick only delays a change, never
 loses or doubles one.
 

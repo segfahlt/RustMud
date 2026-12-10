@@ -33,6 +33,7 @@ mod stats;
 mod group;
 pub mod roles;
 pub mod set;
+mod search;
 mod study;
 pub mod teaching;
 pub mod training;
@@ -100,6 +101,11 @@ pub struct GameState {
     /// Recent skill gains by character id, kept across logins so logging out
     /// does not cut a cooldown short.
     pub recent: HashMap<String, training::Recent>,
+    /// Hidden objects each character has found, by character id then object
+    /// id. Not saved: after a restart they must be found again.
+    found: HashMap<String, std::collections::HashSet<String>>,
+    /// Each character's last search: where and when, for the search cooldown.
+    searched: HashMap<String, (PlayerLocation, std::time::Instant)>,
     /// Lines for a player that belong after their command's output, such as
     /// a skill gain from walking into a place; `execute` adds them.
     pub notes: HashMap<u32, Vec<String>>,
@@ -140,6 +146,8 @@ impl GameState {
             editing: HashMap::new(),
             held: HashMap::new(),
             recent: HashMap::new(),
+            found: HashMap::new(),
+            searched: HashMap::new(),
             notes: HashMap::new(),
             groups: group::Groups::default(),
             lessons: teaching::Lessons::default(),
@@ -258,6 +266,9 @@ impl GameState {
         self.clock.observe(unix_ms_now());
         crate::describe::prune(self, unix_ms_now());
         let now = self.clock.now();
+        for id in self.world.decay_dropped(now, crate::clock::game_days(self.time_cfg.dropped_item_game_days)) {
+            self.forget_found(&id);
+        }
         self.world.update_evolution(now, &self.time_cfg.evolution)
     }
 
@@ -769,6 +780,7 @@ fn run(cmd: Command, client_id: u32, state: &mut GameState) -> (String, bool) {
         Command::Skills(filter)  => (skills::cmd_skills(filter.as_deref(), client_id, state), true),
         Command::Skill { name, trend } => (skills::cmd_skill(&name, trend, client_id, state), true),
         Command::Study(args)     => (study::cmd_study(&args, client_id, state), true),
+        Command::Search          => (search::cmd_search(client_id, state), true),
         Command::Group(args)     => (group::cmd_group(&args, client_id, state), true),
         Command::Teach(args)     => (teaching::cmd_teach(&args, client_id, state), true),
         Command::Pref { name, value } =>

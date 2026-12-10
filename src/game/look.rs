@@ -16,7 +16,7 @@ pub fn describe_location(client_id: u32, state: &GameState) -> String {
                         .map(|(d, _)| d.to_string())
                         .collect();
                     dirs.sort();
-                    render_area(area, zone_name, &state.world.object_registry, &mob_lines, &dirs)
+                    render_area(area, zone_name, &state.world.object_registry, &mob_lines, &dirs, &state.unseen_here(client_id))
                 }
                 None => "(You are nowhere. This is a bug.)\n".to_string(),
             }
@@ -25,7 +25,7 @@ pub fn describe_location(client_id: u32, state: &GameState) -> String {
             let is_admin = state.can(client_id, crate::roles::Perm::SeeHidden);
             let mob_lines = state.mob_lines_at(player.core.location, client_id);
             match state.world.get_room(room_id) {
-                Some(room) => room.render(&state.world.object_registry, is_admin, &mob_lines),
+                Some(room) => room.render(&state.world.object_registry, is_admin, &mob_lines, &state.unseen_here(client_id)),
                 None       => "(You are in an unregistered room. This is a bug.)\n".to_string(),
             }
         }
@@ -56,7 +56,7 @@ pub(super) fn area_exits(world: &World, area_ref: AreaRef) -> Vec<(Direction, Pl
 }
 
 fn render_area(area: &Area, zone_name: &str, registry: &crate::world::ObjectRegistry, mob_lines: &[String],
-    dirs: &[String]) -> String
+    dirs: &[String], unseen: &std::collections::HashSet<String>) -> String
 {
     let exits = if dirs.is_empty() { "none".to_string() } else { dirs.join(", ") };
 
@@ -68,7 +68,7 @@ fn render_area(area: &Area, zone_name: &str, registry: &crate::world::ObjectRegi
     }
 
     let mut extras: Vec<&str> = Vec::new();
-    for obj in &area.objects {
+    for obj in area.objects.iter().filter(|o| !unseen.contains(&o.id)) {
         let line = obj.visible_line(registry);
         if !line.is_empty() {
             extras.push(line);
@@ -261,7 +261,11 @@ fn inspect(target: &str, client_id: u32, state: &GameState, depth: Depth)
         out
     };
 
-    let mut seen: Vec<(&ObjectInstance, Found)> = objects.iter().map(|o| (o, Found::Here)).collect();
+    let unseen = state.unseen_here(client_id);
+    let mut seen: Vec<(&ObjectInstance, Found)> = objects.iter()
+        .filter(|o| !unseen.contains(&o.id))
+        .map(|o| (o, Found::Here))
+        .collect();
     if let Some(p) = state.players.get(&client_id) {
         seen.extend(p.inventory.iter().map(|o| (o, Found::Carried)));
         seen.extend(EquipSlot::all().into_iter()
@@ -284,7 +288,9 @@ fn inspect(target: &str, client_id: u32, state: &GameState, depth: Depth)
             crate::color::escape_player_text);
         let mut out = format!("{}{desc}\n", found_header(&p.core.name, Found::Player));
         if depth == Depth::Close {
-            out.push_str(&equipment_seen(&p.equipment, registry));
+            let all = p.character_id == state.players.get(&client_id).map(|v| v.character_id.as_str()).unwrap_or_default()
+                || state.can(client_id, crate::roles::Perm::SeeHidden);
+            out.push_str(&equipment_seen(&p.equipment, registry, all));
         }
         return (out, None);
     }
@@ -294,7 +300,7 @@ fn inspect(target: &str, client_id: u32, state: &GameState, depth: Depth)
         if depth == Depth::Close
             && let Some(inst) = state.npcs.iter().find(|n| n.id == npc.id)
         {
-            out.push_str(&equipment_seen(&inst.equipment, registry));
+            out.push_str(&equipment_seen(&inst.equipment, registry, state.can(client_id, crate::roles::Perm::SeeHidden)));
         }
         return (out, None);
     }
@@ -308,7 +314,7 @@ fn inspect(target: &str, client_id: u32, state: &GameState, depth: Depth)
         if depth == Depth::Close {
             out.push_str(&format!("{{c}}It looks {}.{{/}}\n", health_word(m.core.health, m.core.max_health)));
             if !m.equipment.is_empty() {
-                out.push_str(&equipment_seen(&m.equipment, registry));
+                out.push_str(&equipment_seen(&m.equipment, registry, state.can(client_id, crate::roles::Perm::SeeHidden)));
             }
         }
         return (out, Some(t.food_chain_tier.clone()));
@@ -406,11 +412,14 @@ fn health_word(health: u32, max: u32) -> &'static str {
 }
 
 /// What can be seen someone wearing and holding: a player, an NPC or a creature.
-fn equipment_seen(equipment: &crate::mob::player::Equipment, registry: &crate::world::ObjectRegistry) -> String {
+/// Someone else's gear as an onlooker sees it: HIDDEN items stay concealed
+/// unless `all` (staff who see hidden things).
+fn equipment_seen(equipment: &crate::mob::player::Equipment, registry: &crate::world::ObjectRegistry, all: bool) -> String {
     let mut held = Vec::new();
     let mut worn = Vec::new();
     for slot in EquipSlot::all() {
-        if let Some(obj) = equipment.slot(slot) {
+        let concealed = |o: &ObjectInstance| !all && registry.get(&o.template_id).is_some_and(|t| t.is_hidden());
+        if let Some(obj) = equipment.slot(slot).as_ref().filter(|o| !concealed(o)) {
             let name = plain_name(obj.short(registry));
             match slot {
                 EquipSlot::MainHand | EquipSlot::OffHand => held.push(name),
@@ -460,7 +469,10 @@ pub(super) fn cmd_read(target: &str, client_id: u32, state: &GameState) -> Strin
 
     // Search inventory first, then the current location.
     let inventory = state.players.get(&client_id).map_or(&[][..], |p| p.inventory.as_slice());
-    let all: Vec<&ObjectInstance> = inventory.iter().chain(location_objects(loc, &state.world)).collect();
+    let unseen = state.unseen_here(client_id);
+    let all: Vec<&ObjectInstance> = inventory.iter()
+        .chain(location_objects(loc, &state.world).iter().filter(|o| !unseen.contains(&o.id)))
+        .collect();
     let tmpl = best_match(all.iter().copied(), target, registry)
         .and_then(|i| registry.get(&all[i].template_id).map(|t| (all[i], t)));
 

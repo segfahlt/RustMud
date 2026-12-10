@@ -158,6 +158,10 @@ pub struct CheckRules {
     pub per_modifier: i32,
     pub min:          i32,
     pub max:          i32,
+    /// Perception difficulty of `search` for a hidden object.
+    pub search:       f64,
+    /// Real seconds before a character may search the same place again.
+    pub search_cooldown_secs: u64,
 }
 
 /// When a use of a skill may raise it, and by how much the chance falls as
@@ -234,7 +238,7 @@ pub struct StudyRules {
 impl Default for Training {
     fn default() -> Self {
         Training {
-            check: CheckRules { base: 50, per_modifier: 5, min: 5, max: 95 },
+            check: CheckRules { base: 50, per_modifier: 5, min: 5, max: 95, search: 20.0, search_cooldown_secs: 60 },
             gain:  GainRules {
                 chance: 0.25, scale: 120.0, challenge_margin: 25.0, cooldown_secs: 30,
                 related_min: 40.0, related_bonus: 0.25, related_max: 2.0,

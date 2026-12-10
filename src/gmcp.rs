@@ -126,7 +126,7 @@ pub fn update(state: &GameState, client_id: u32, view: &mut View, out: &mut Out)
     view.inv = Some(inv);
 
     let players = state.players_at(loc, client_id);
-    let room = room_items(state, loc);
+    let room = room_items(state, client_id, loc);
     let info = state.room_info(loc);
     if view.place != Some(loc) {
         if let Some(info) = &info {
@@ -251,10 +251,11 @@ pub fn inventory(state: &GameState, player: &Player) -> Vec<Item> {
 }
 
 /// What a player can see in a place: objects that show in the room text, then creatures.
-pub fn room_items(state: &GameState, loc: PlayerLocation) -> Vec<Item> {
+pub fn room_items(state: &GameState, client_id: u32, loc: PlayerLocation) -> Vec<Item> {
     let registry = &state.world.object_registry;
+    let unseen = state.unseen_here(client_id);
     let mut items: Vec<Item> = location_objects(loc, &state.world).iter()
-        .filter(|o| !o.visible_line(registry).is_empty())
+        .filter(|o| !o.visible_line(registry).is_empty() && !unseen.contains(&o.id))
         .map(|o| {
             let takeable = registry.get(&o.template_id).is_some_and(|t| !t.category.is_fixture());
             let mut a = attrib(o, state, "");
@@ -288,7 +289,7 @@ pub fn request(state: &GameState, client_id: u32, message: &str, data: &str, vie
             view.inv = Some(inv);
         }
         "char.items.room" => {
-            let room = room_items(state, player.core.location);
+            let room = room_items(state, client_id, player.core.location);
             push(out, client_id, "Char.Items.List", list("room", &room));
             view.room = room;
         }

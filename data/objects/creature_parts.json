@@ -1,0 +1,108 @@
+{
+  "object_templates": [
+    {
+      "id": "raw_meat",
+      "names": ["meat", "raw meat", "cut of meat"],
+      "short": "a cut of raw meat",
+      "room_look": "A cut of raw meat lies here.",
+      "description": "A dense slab of dark, close-grained meat, cut from something native to The Eye. The flesh is the colour of old wine and smells faintly of copper and cut grass. Nobody has certified it as safe to eat raw.",
+      "category": "component",
+      "weight": "light",
+      "bulk": "small",
+      "material": "alien_organic",
+      "flags": ["STACKABLE"],
+      "value": 3
+    },
+    {
+      "id": "trihelix_bone",
+      "names": ["bone", "trihelix bone"],
+      "short": "a trihelix bone",
+      "room_look": "A pale, twisted bone lies here.",
+      "description": "A length of pale bone made of three strands wound around each other like a braided cable. The strands fuse at each end into a knobbed joint. It is lighter than it looks and rings faintly when tapped.",
+      "category": "component",
+      "weight": "light",
+      "bulk": "small",
+      "material": "alien_organic",
+      "flags": ["STACKABLE"],
+      "value": 4
+    },
+    {
+      "id": "hide_soft",
+      "names": ["hide", "soft hide", "pelt"],
+      "short": "a soft hide",
+      "room_look": "A folded soft hide lies here.",
+      "description": "A supple hide covered in short, velvety down that shifts from grey to violet as it moves. The underside is smooth and slightly tacky. It folds small and stays pliable once dried.",
+      "category": "component",
+      "weight": "light",
+      "bulk": "small",
+      "material": "alien_organic",
+      "flags": ["STACKABLE"],
+      "value": 6
+    },
+    {
+      "id": "chitin_plate",
+      "names": ["plate", "chitin", "chitin plate"],
+      "short": "a chitin plate",
+      "room_look": "A curved chitin plate lies here.",
+      "description": "A curved plate of chitin the size of a palm, glossy black on the outside and ridged on the inside where it once met muscle. The edges are hard enough to scratch steel.",
+      "category": "component",
+      "weight": "light",
+      "bulk": "small",
+      "material": "alien_organic",
+      "flags": ["STACKABLE"],
+      "value": 7
+    },
+    {
+      "id": "coherence_crystal",
+      "names": ["crystal", "coherence crystal"],
+      "short": "a coherence crystal",
+      "room_look": "A small crystal glints here.",
+      "description": "A clear, six-sided crystal no longer than a finger, grown rather than cut. A thread of light moves slowly along its length and settles at whichever end points toward the Eye.",
+      "category": "component",
+      "weight": "tiny",
+      "bulk": "tiny",
+      "material": "crystal",
+      "flags": ["STACKABLE"],
+      "value": 15
+    },
+    {
+      "id": "resonance_membrane",
+      "names": ["membrane", "resonance membrane"],
+      "short": "a resonance membrane",
+      "room_look": "A thin, translucent membrane lies here.",
+      "description": "A translucent sheet thinner than paper, stretched across a frame of fine cartilage. It hums at a pitch just above hearing when air moves across it, and the hum changes with the wind.",
+      "category": "component",
+      "weight": "tiny",
+      "bulk": "small",
+      "material": "alien_organic",
+      "flags": ["STACKABLE"],
+      "value": 12
+    },
+    {
+      "id": "toxic_extract",
+      "names": ["extract", "toxic extract", "vial"],
+      "short": "a vial of toxic extract",
+      "room_look": "A sealed vial of yellow fluid lies here.",
+      "description": "A sealed vial holding a thick, mustard-yellow fluid drawn from a creature's venom sac. A hazard stripe has been scratched into the glass. The fluid clings to the sides when the vial is tilted.",
+      "category": "component",
+      "weight": "tiny",
+      "bulk": "tiny",
+      "material": "alien_organic",
+      "flags": ["STACKABLE"],
+      "value": 10
+    },
+    {
+      "id": "coherence_gland",
+      "names": ["gland", "coherence gland"],
+      "short": "a coherence gland",
+      "room_look": "A small, faintly glowing gland lies here.",
+      "description": "A soft, walnut-sized gland with a faint inner glow that pulses slowly, out of step with anything nearby. The glow dims over days but does not go out. Researchers pay well for intact ones.",
+      "category": "component",
+      "weight": "tiny",
+      "bulk": "tiny",
+      "material": "alien_organic",
+      "flags": ["STACKABLE"],
+      "value": 20
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 {
   "cap": 700,
   "training": {
-    "check": {"base": 50, "per_modifier": 5, "min": 5, "max": 95},
+    "check": {"base": 50, "per_modifier": 5, "min": 5, "max": 95, "search": 20, "search_cooldown_secs": 60},
     "gain": {
       "chance": 0.25,
       "scale": 120,

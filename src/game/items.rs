@@ -66,6 +66,7 @@ pub(super) fn cmd_get(target: &str, client_id: u32, state: &mut GameState) -> St
         None    => return String::new(),
     };
 
+    let unseen = state.unseen_here(client_id);
     let result: Option<(usize, ObjectInstance, String, bool)> = match loc {
         PlayerLocation::Area { zone_q, zone_r, area_id } => {
             let area_ref = AreaRef { zone: HexCoord::new(zone_q, zone_r), area_id };
@@ -74,7 +75,7 @@ pub(super) fn cmd_get(target: &str, client_id: u32, state: &mut GameState) -> St
                 None    => return "(You are nowhere.)\n".to_string(),
             };
             let registry = &state.world.object_registry;
-            best_match(&area.objects, name, registry).and_then(|idx| {
+            super::search::best_visible(&area.objects, name, registry, &unseen).and_then(|idx| {
                 let obj = &area.objects[idx];
                 registry.get(&obj.template_id)
                     .map(|tmpl| (idx, obj.clone(), tmpl.short.clone(), tmpl.is_stackable()))
@@ -86,7 +87,7 @@ pub(super) fn cmd_get(target: &str, client_id: u32, state: &mut GameState) -> St
                 None    => return "(You are nowhere.)\n".to_string(),
             };
             let registry = &state.world.object_registry;
-            best_match(&room.objects, name, registry).and_then(|idx| {
+            super::search::best_visible(&room.objects, name, registry, &unseen).and_then(|idx| {
                 let obj = &room.objects[idx];
                 registry.get(&obj.template_id)
                     .map(|tmpl| (idx, obj.clone(), tmpl.short.clone(), tmpl.is_stackable()))
@@ -172,9 +173,16 @@ pub(super) fn cmd_get(target: &str, client_id: u32, state: &mut GameState) -> St
                 }
 
                 obj.quantity = taking;
+                obj.dropped_at = None;
+                if remaining == 0 {
+                    state.forget_found(&obj.id);
+                }
                 if remaining > 0 {
                     // Ids name one stack each; clients key their item lists on them.
                     obj.id = uuid::Uuid::new_v4().to_string();
+                }
+                if obj.bound_to.is_none() && state.world.object_registry.get(&obj.template_id).is_some_and(|t| t.is_bonded_flag()) {
+                    obj.bound_to = Some(char_id.clone());
                 }
                 let player = state.players.get_mut(&client_id).unwrap();
                 add_stacked(&mut player.inventory, obj, &state.world.object_registry);
@@ -198,6 +206,8 @@ pub(super) fn cmd_get(target: &str, client_id: u32, state: &mut GameState) -> St
                         }
                     }
                 }
+                obj.dropped_at = None;
+                state.forget_found(&obj.id);
                 // Bind on first pickup for Bonded items.
                 if obj.bound_to.is_none() {
                     if let Some(tmpl) = state.world.object_registry.get(&obj.template_id) {
@@ -255,22 +265,35 @@ pub(super) fn cmd_drop(target: &str, client_id: u32, state: &mut GameState) -> S
                 }
 
                 obj.quantity = dropping;
+                let now = state.clock.now();
+                obj.dropped_at = Some(now);
                 if remaining > 0 {
                     obj.id = uuid::Uuid::new_v4().to_string();
                 }
-                let target = merge_target(location_objects(loc, &state.world), &obj, &state.world.object_registry);
+                // Never into a stack this player has not found: that would reveal it.
+                let unseen = state.unseen_here(client_id);
+                let here = location_objects(loc, &state.world);
+                let target = merge_target(here, &obj, &state.world.object_registry)
+                    .filter(|&i| !unseen.contains(&here[i].id));
                 let floor = match loc {
                     PlayerLocation::Area { zone_q, zone_r, area_id } => state.world
                         .get_area_mut(AreaRef { zone: HexCoord::new(zone_q, zone_r), area_id })
                         .map(|a| &mut a.objects),
                     PlayerLocation::Room { room_id } => state.world.get_room_mut(room_id).map(|r| &mut r.objects),
                 };
+                let mut landed = obj.id.clone();
                 if let Some(floor) = floor {
                     match target {
-                        Some(i) => floor[i].quantity += dropping,
+                        // The stack keeps its older drop time, so adding to it
+                        // never puts off its decay.
+                        Some(i) => {
+                            floor[i].quantity += dropping;
+                            landed = floor[i].id.clone();
+                        }
                         None    => floor.push(obj),
                     }
                 }
+                state.mark_found(client_id, &landed);
                 if dropping == 1 {
                     format!("You drop {}.\n", short)
                 } else {
@@ -278,6 +301,8 @@ pub(super) fn cmd_drop(target: &str, client_id: u32, state: &mut GameState) -> S
                 }
             } else {
                 state.players.get_mut(&client_id).unwrap().inventory.remove(idx);
+                state.mark_found(client_id, &obj.id);
+                obj.dropped_at = Some(state.clock.now());
                 match loc {
                     PlayerLocation::Area { zone_q, zone_r, area_id } => {
                         let area_ref = AreaRef { zone: HexCoord::new(zone_q, zone_r), area_id };
@@ -310,14 +335,22 @@ fn undroppable_content(obj: &ObjectInstance, registry: &ObjectRegistry) -> Optio
 }
 
 /// The stack in `objects` that `obj` would join. Items with a player-written
-/// name or description, or bound to a different owner, never merge.
+/// name or description never merge, and the rest merge only with a stack that
+/// is the same in every other way, since a stack has one condition, state,
+/// owner and set of properties. A dropped item joins only dropped stacks, so a
+/// stack the world files placed never starts to decay.
 pub(super) fn merge_target(objects: &[ObjectInstance], obj: &ObjectInstance, registry: &ObjectRegistry) -> Option<usize> {
     let stacks = registry.get(&obj.template_id).is_some_and(|t| t.is_stackable());
-    let plain = |o: &ObjectInstance| o.custom_name.is_none() && o.custom_desc.is_none();
+    let plain = |o: &ObjectInstance| o.custom_name.is_none() && o.custom_desc.is_none() && o.contents.is_empty();
     if !stacks || !plain(obj) {
         return None;
     }
-    objects.iter().position(|o| o.template_id == obj.template_id && plain(o) && o.bound_to == obj.bound_to)
+    objects.iter().position(|o| o.template_id == obj.template_id && plain(o)
+        && o.bound_to == obj.bound_to
+        && o.condition == obj.condition
+        && o.state == obj.state
+        && o.properties == obj.properties
+        && o.dropped_at.is_some() == obj.dropped_at.is_some())
 }
 
 pub(super) fn add_stacked(objects: &mut Vec<ObjectInstance>, obj: ObjectInstance, registry: &ObjectRegistry) {
@@ -340,7 +373,7 @@ pub(super) fn cmd_inventory(client_id: u32, state: &GameState) -> String {
     for obj in &player.inventory {
         let name = obj.short(registry);
         let tmpl = registry.get(&obj.template_id);
-        let tag = if tmpl.map(|t| matches!(t.category, ObjectCategory::Quest)).unwrap_or(false) {
+        let tag = if tmpl.is_some_and(|t| t.is_quest()) {
             " {Y}[quest]{/}"
         } else if obj.bound_to.is_some() {
             " {C}[bound]{/}"
@@ -361,6 +394,88 @@ mod tests {
     use super::*;
     use crate::game::test_support::*;
     use crate::world::{AreaRef, HexCoord};
+
+    #[test]
+    fn dropped_items_decay_but_world_placed_ones_do_not() {
+        let mut state = make_state_with_stackables();
+        let start = AreaRef { zone: HexCoord::new(0, 0), area_id: 1 };
+        state.players.get_mut(&CLIENT).unwrap().inventory.push(ObjectInstance::new_stack("scrap", 2));
+        execute(Command::Drop("2 scrap".into()), CLIENT, &mut state);
+        let floor = &state.world.get_area(start).unwrap().objects;
+        let scrap: Vec<_> = floor.iter().filter(|o| o.template_id == "scrap").collect();
+        assert_eq!(scrap.len(), 2, "the dropped stack stays apart from the five placed by the world");
+        let dropped = scrap.iter().find_map(|o| o.dropped_at).expect("drop time set");
+
+        let day = crate::clock::game_days(1);
+        assert!(state.world.decay_dropped(dropped + day, 2 * day).is_empty(), "not yet");
+        assert_eq!(state.world.decay_dropped(dropped + 2 * day, 2 * day).len(), 1);
+        let left: Vec<u32> = state.world.get_area(start).unwrap().objects.iter()
+            .filter(|o| o.template_id == "scrap").map(|o| o.quantity).collect();
+        assert_eq!(left, vec![5], "the world's own scrap remains");
+
+        execute(Command::Get("scrap".into()), CLIENT, &mut state);
+        assert!(state.players[&CLIENT].inventory.iter().all(|o| o.dropped_at.is_none()));
+    }
+
+    #[test]
+    fn quest_bonded_and_filled_items_do_not_decay() {
+        let mut state = make_state_with_stackables();
+        let start = AreaRef { zone: HexCoord::new(0, 0), area_id: 1 };
+        let dated = |mut o: ObjectInstance| { o.dropped_at = Some(0); o };
+        let mut bag = ObjectInstance::new("scrap");
+        bag.contents.push(ObjectInstance::new("scrap"));
+        let mut owned = ObjectInstance::new("scrap");
+        owned.bound_to = Some("someone".into());
+        let floor = &mut state.world.get_area_mut(start).unwrap().objects;
+        floor.clear();
+        floor.extend([dated(bag), dated(owned), dated(ObjectInstance::new("scrap"))]);
+        assert_eq!(state.world.decay_dropped(crate::clock::game_days(10), crate::clock::game_days(2)).len(), 1);
+        assert_eq!(state.world.get_area(start).unwrap().objects.len(), 2);
+        state.world.object_registry.get_mut("scrap").unwrap().flags.push(crate::world::object::ObjectFlag::Quest);
+        state.world.get_area_mut(start).unwrap().objects.clear();
+        state.world.get_area_mut(start).unwrap().objects.push(dated(ObjectInstance::new("scrap")));
+        assert!(state.world.decay_dropped(crate::clock::game_days(10), crate::clock::game_days(2)).is_empty());
+    }
+
+    #[test]
+    fn stacks_merge_only_when_alike() {
+        let mut state = make_state_with_stackables();
+        let start = AreaRef { zone: HexCoord::new(0, 0), area_id: 1 };
+        let mut worn = ObjectInstance::new("scrap");
+        worn.condition = crate::world::object::Condition::Damaged;
+        let mut marked = ObjectInstance::new("scrap");
+        marked.properties.insert("field".into(), "botany".into());
+        state.players.get_mut(&CLIENT).unwrap().inventory = vec![worn, marked];
+        execute(Command::Get("scrap".into()), CLIENT, &mut state);
+        let inv = &state.players[&CLIENT].inventory;
+        assert_eq!(inv.len(), 3, "a damaged stack and a marked one stay apart from fresh scrap");
+        assert_eq!(inv.iter().map(|o| o.quantity).sum::<u32>(), 7);
+        assert!(state.world.get_area(start).unwrap().objects.iter().all(|o| o.template_id != "scrap"));
+    }
+
+    #[test]
+    fn a_stackable_bonded_item_is_bound_when_picked_up() {
+        let mut state = make_state_with_stackables();
+        state.world.object_registry.get_mut("scrap").unwrap().flags.push(crate::world::object::ObjectFlag::Bonded);
+        execute(Command::Get("2 scrap".into()), CLIENT, &mut state);
+        let owner = state.players[&CLIENT].character_id.clone();
+        assert_eq!(state.players[&CLIENT].inventory[0].bound_to.as_deref(), Some(owner.as_str()));
+        let start = AreaRef { zone: HexCoord::new(0, 0), area_id: 1 };
+        let floor = &state.world.get_area(start).unwrap().objects;
+        assert!(floor.iter().any(|o| o.template_id == "scrap" && o.bound_to.is_none()), "what stays on the floor is unbound");
+    }
+
+    #[test]
+    fn the_quest_flag_counts_like_the_quest_category() {
+        let mut state = make_state_with_stackables();
+        state.world.object_registry.get_mut("scrap").unwrap().flags.push(crate::world::object::ObjectFlag::Quest);
+        assert!(state.world.object_registry["scrap"].is_no_drop());
+        execute(Command::Get("scrap".into()), CLIENT, &mut state);
+        let (out, _) = execute(Command::Inventory, CLIENT, &mut state);
+        assert!(out.contains("[quest]"), "{out}");
+        let (out, _) = execute(Command::Drop("scrap".into()), CLIENT, &mut state);
+        assert!(!out.starts_with("You drop"), "{out}");
+    }
     
     
     

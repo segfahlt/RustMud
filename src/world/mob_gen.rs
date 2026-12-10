@@ -24,6 +24,19 @@ const DROP_CRYSTAL:      &str = "coherence_crystal";
 const DROP_MEMBRANE:     &str = "resonance_membrane";
 const DROP_TOXIC:        &str = "toxic_extract";
 const DROP_COH_GLAND:    &str = "coherence_gland";
+/// Every object a generated creature can drop.
+pub const LOOT_IDS: [&str; 9] = [DROP_MEAT, DROP_BONE, DROP_HIDE_SOFT, DROP_FIBER, DROP_CHITIN,
+                                 DROP_CRYSTAL, DROP_MEMBRANE, DROP_TOXIC, DROP_COH_GLAND];
+
+/// Loot that generated creatures can drop but the world has no template for.
+/// Checked at startup against the real data, not in `World::validate`, which
+/// also checks small worlds that generate nothing.
+pub fn missing_loot(registry: &crate::world::ObjectRegistry) -> Vec<String> {
+    LOOT_IDS.iter()
+        .filter(|id| !registry.contains_key(**id))
+        .map(|id| format!("generated creatures drop '{id}', which is not an object template"))
+        .collect()
+}
 
 // ---------------------------------------------------------------------------
 // Feature enums
