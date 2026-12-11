@@ -360,7 +360,7 @@ Coherence fixtures (`coherence_driven: true`) can exist in either tier. In Areas
 
 ## Open Questions
 
-- **Last-area tracking (implemented):** `last_area: Option<PlayerLocation>` is stored on `CharacterSave` (`src/persist.rs`) and updated when entering a Room cluster from an Area.
+- **Last-area tracking (removed 2026-12-09):** leaving a building always goes out through the gateway fixture its exit names, so the remembered area was never read. Older saves still carry a `last_area` key, which loading ignores.
 - **Zone radius_steps**: Should this vary by biome (dense forest = smaller zones, open plains = larger) or be uniform?
 - **Room demolition**: Can player-built Rooms be demolished? What happens to the entrance fixture on the Area when they are?
 - **Building ownership transfer**: How does a player-built structure transfer to another player or to the settlement?

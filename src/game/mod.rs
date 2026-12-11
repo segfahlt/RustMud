@@ -9,7 +9,7 @@ use crate::clock::{describe_time, format_game_time, unix_ms_now, GameClock, Time
 use crate::faction::Faction;
 use crate::pager;
 use crate::events::Route;
-use crate::world::object::{best_match, Bulk, EquipSlot, Material, ObjectCategory, ObjectFlag, ObjectTemplate, Weight};
+use crate::world::object::{best_match, Volume, EquipSlot, Material, ObjectCategory, ObjectFlag, ObjectTemplate, Weight};
 use crate::world::AreaRef;
 use crate::mob::{MobCore, MonsterInstance, Player};
 use crate::world::MonsterTemplate;
@@ -583,7 +583,6 @@ impl GameState {
             max_health: p.core.max_health,
             inventory:  p.inventory.clone(),
             equipment:  p.equipment.clone(),
-            last_area:  p.last_area,
             preferred_page_length: p.preferred_page_length,
             preferred_page_width:  p.preferred_page_width,
             locker:     p.locker.clone(),
@@ -592,7 +591,7 @@ impl GameState {
             description_tries: p.description_tries,
             npc_history: p.npc_history.clone(),
             stats:      Some(p.stats.clone()),
-            skills:     Some(p.skills.clone()),
+            skills:     Some(p.skills.with(&p.unknown_skills)),
             study:      p.study,
             taught:     p.taught.clone(),
         })
@@ -613,7 +612,6 @@ impl GameState {
         let Some(p) = self.players.get_mut(&client_id) else { return };
         p.inventory = cs.inventory.clone();
         p.equipment = cs.equipment.clone();
-        p.last_area = cs.last_area;
         p.preferred_page_length = cs.preferred_page_length;
         p.preferred_page_width  = cs.preferred_page_width;
         p.locker    = cs.locker.clone();
@@ -629,7 +627,6 @@ impl GameState {
         let mut snap = self.snapshot_character(client_id)?;
         snap.location  = home;
         snap.health    = snap.max_health;
-        snap.last_area = None;
         if let (Some(stats), Some(p)) = (snap.stats.as_mut(), self.players.get(&client_id)) {
             stats.stamina = p.max_stamina(&self.stats_cfg);
         }
@@ -728,8 +725,18 @@ pub fn server_command_perm(cmd: &Command) -> Option<crate::roles::Perm> {
 
 /// Returns (output_text, keep_playing).
 pub fn execute(cmd: Command, client_id: u32, state: &mut GameState) -> (String, bool) {
-    state.note_activity(client_id, unix_ms_now() / 60_000);
+    let minute = unix_ms_now() / 60_000;
+    let act = cmd.acts().then(|| (format!("{cmd:?}"), matches!(cmd, Command::Go(_) | Command::Enter(_))));
+    let before = state.players.get(&client_id).map(|p| p.core.location);
     let (mut out, prompt) = run(cmd, client_id, state);
+    if let Some((key, moving)) = act {
+        let moved = state.players.get(&client_id).map(|p| p.core.location) != before;
+        match (moving, moved) {
+            (true, true)  => state.note_activity(client_id, minute, study::Activity::Moved),
+            (true, false) => {}
+            (false, _)    => state.note_activity(client_id, minute, study::Activity::Did(key)),
+        }
+    }
     if let Some(lines) = state.notes.remove(&client_id) {
         out.extend(lines);
     }
@@ -1322,7 +1329,6 @@ mod tests {
         let snap = state.snapshot_character_at_home(CLIENT, home).unwrap();
         assert_eq!(snap.location, home);
         assert_eq!(snap.health, snap.max_health);
-        assert!(snap.last_area.is_none());
         assert_eq!(snap.equipment.main_hand.as_ref().unwrap().template_id, "knife");
         assert!(snap.inventory.iter().any(|o| o.template_id == "baton"));
     }

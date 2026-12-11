@@ -258,6 +258,8 @@ pub struct StatsConfig {
     pub attunement_stages: Vec<Stage>,
     /// By profession id from `data/world/creation.json`.
     pub professions:  HashMap<String, ProfessionStats>,
+    #[serde(default)]
+    pub carrying:     crate::carrying::Carrying,
 }
 
 impl Default for StatsConfig {
@@ -281,6 +283,7 @@ impl Default for StatsConfig {
             attunement_stages: [("unattuned", 0.0), ("early", 10.0), ("developed", 40.0), ("high", 75.0)]
                 .into_iter().map(|(n, m)| Stage { name: n.to_string(), min: m }).collect(),
             professions: HashMap::new(),
+            carrying: crate::carrying::Carrying::default(),
         }
     }
 }
@@ -369,6 +372,20 @@ impl StatsConfig {
                 Some(c) => errors.push(format!("profession '{id}' suggested stats cost {c}, not {}", pb.budget)),
                 None    => errors.push(format!("profession '{id}' suggested stats are outside {}..{}", pb.base, pb.max)),
             }
+        }
+        let c = &self.carrying;
+        let (w, v) = (&c.weight, &c.volume);
+        if !(w.tiny <= w.light && w.light <= w.medium && w.medium <= w.heavy) {
+            errors.push("carrying weights must rise from tiny to heavy".to_string());
+        }
+        if !(v.tiny <= v.small && v.small <= v.medium && v.medium <= v.large && v.large <= v.huge) {
+            errors.push("carrying volumes must rise from tiny to huge".to_string());
+        }
+        if c.base == 0 {
+            errors.push("carrying base must be above 0".to_string());
+        }
+        if !(c.hauling_from > 0.0 && c.hauling_from <= 1.0) {
+            errors.push(format!("carrying hauling_from {} must be above 0 and at most 1", c.hauling_from));
         }
         errors
     }
@@ -577,6 +594,21 @@ mod tests {
         let ids: Vec<&str> = creation.professions.iter().map(|p| p.id.as_str()).collect();
         let cfg = StatsConfig::load(Path::new("data/world/stats.json")).unwrap();
         assert_eq!(cfg.validate(&ids), Vec::<String>::new());
+    }
+
+    #[test]
+    fn carrying_numbers_out_of_order_are_refused() {
+        let mut cfg = StatsConfig::load(Path::new("data/world/stats.json")).unwrap();
+        cfg.professions.clear();
+        cfg.carrying.weight.light = 200;
+        cfg.carrying.volume.huge = 0;
+        cfg.carrying.hauling_from = 1.5;
+        let errors = cfg.validate(&[]);
+        assert!(errors.iter().any(|e| e.contains("weights must rise")), "{errors:?}");
+        assert!(errors.iter().any(|e| e.contains("volumes must rise")), "{errors:?}");
+        assert!(errors.iter().any(|e| e.contains("hauling_from")), "{errors:?}");
+        cfg.carrying.hauling_from = 0.0;
+        assert!(cfg.validate(&[]).iter().any(|e| e.contains("hauling_from")), "0 would train empty-handed walks");
     }
 
     #[test]

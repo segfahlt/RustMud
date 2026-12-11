@@ -11,7 +11,7 @@ use super::area::Area;
 use super::hex::{AreaRef, EvolutionStage, ExitDestination, HexCoord};
 use super::mob_template::MonsterTemplate;
 use super::object::{
-    Bulk, FixturePermanence, Material, ObjectInstance, ObjectTemplate, Weight,
+    Volume, FixturePermanence, Material, ObjectInstance, ObjectTemplate, Weight,
 };
 use super::room::{Direction, Room};
 use super::{World, WorldMap, Zone};
@@ -77,7 +77,7 @@ impl FixtureFile {
             read:        self.read,
             category:    self.category,
             weight:      Weight::default(),
-            bulk:        Bulk::default(),
+            volume:      Volume::default(),
             material:    Material::default(),
             flags:       vec![],
             value:       0,

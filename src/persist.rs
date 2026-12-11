@@ -83,9 +83,6 @@ pub struct CharacterSave {
     pub inventory:  Vec<ObjectInstance>,
     #[serde(default)]
     pub equipment:  Equipment,
-    /// Last Area visited — used to return players when exiting a Room cluster.
-    #[serde(default)]
-    pub last_area:  Option<PlayerLocation>,
     #[serde(default)]
     pub preferred_page_length: Option<u16>,
     #[serde(default)]
@@ -140,7 +137,15 @@ pub struct WorldSave {
     /// None until the world has first been saved; the clock then starts at dawn of day 1.
     #[serde(default)]
     pub clock: Option<GameClock>,
+    /// Fingerprint of what was last written, and when, so an unchanged world
+    /// is not written again. Not saved.
+    #[serde(skip)]
+    pub written: Option<(u64, std::time::Instant)>,
 }
+
+/// An unchanged world is still written this often, so the clock's `seen_ms`
+/// on disk stays recent enough to catch the host clock stepping back.
+const REWRITE_UNCHANGED: std::time::Duration = std::time::Duration::from_secs(600);
 
 // --- Password hashing (argon2id) ---
 
@@ -178,14 +183,38 @@ pub fn load_account(accounts_dir: &Path, id: &str) -> io::Result<Option<AccountF
 /// taken in the meantime. The file is written in full under a temp name and
 /// then hard-linked into place, which is atomic and never replaces an existing file.
 pub fn create_account(accounts_dir: &Path, account: &AccountFile) -> io::Result<()> {
+    create_account_with(accounts_dir, account, |from, to| fs::hard_link(from, to))
+}
+
+/// `create_account` with the linking step given, so a file system without
+/// hard links can be tested. There it writes the file straight into place
+/// with `create_new`, which still never replaces an existing account but is
+/// not atomic: a crash mid-write could leave a partial file (a failed write
+/// removes it).
+fn create_account_with(accounts_dir: &Path, account: &AccountFile,
+                       link: impl Fn(&Path, &Path) -> io::Result<()>) -> io::Result<()> {
     fs::create_dir_all(accounts_dir)?;
     let path = accounts_dir.join(format!("{}.json", account.username));
     let tmp = accounts_dir.join(format!("{}.json.new-{}", account.username, std::process::id()));
+    let text = serde_json::to_string_pretty(account)?;
     let result = (|| {
         let mut f = fs::File::create(&tmp)?;
-        f.write_all(serde_json::to_string_pretty(account)?.as_bytes())?;
+        f.write_all(text.as_bytes())?;
         f.sync_all()?;
-        fs::hard_link(&tmp, &path)
+        match link(&tmp, &path) {
+            Err(e) if e.kind() != io::ErrorKind::AlreadyExists => {
+                eprintln!("Hard link failed ({e}); writing {} directly", path.display());
+                let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
+                // The file is ours, just made: a failed write must not leave the
+                // name taken by an unreadable account.
+                let written = f.write_all(text.as_bytes()).and_then(|_| f.sync_all());
+                if written.is_err() {
+                    let _ = fs::remove_file(&path);
+                }
+                written
+            }
+            other => other,
+        }
     })();
     let _ = fs::remove_file(&tmp);
     result?;
@@ -249,6 +278,28 @@ pub fn load_world_save(path: &Path) -> io::Result<WorldSave> {
 
 pub fn write_world_save(save: &WorldSave, path: &Path) -> io::Result<()> {
     write_atomic(path, &serde_json::to_string_pretty(save)?)
+}
+
+/// `write_world_save`, skipped when nothing changed since the last write
+/// through this `save`. The clock's `seen_ms` moves every tick but is only a
+/// guard against the host clock stepping back, so it alone is no change: the
+/// saved anchor still gives the right game time. Returns whether it wrote.
+pub fn write_world_save_if_changed(save: &mut WorldSave, path: &Path) -> io::Result<bool> {
+    use std::hash::{Hash, Hasher};
+    let mut value = serde_json::to_value(&*save)?;
+    if let Some(clock) = value.get_mut("clock").and_then(|c| c.as_object_mut()) {
+        clock.remove("seen_ms");
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    value.to_string().hash(&mut hasher);
+    let fingerprint = hasher.finish();
+    let fresh = save.written.is_some_and(|(f, at)| f == fingerprint && at.elapsed() < REWRITE_UNCHANGED);
+    if fresh && path.exists() {
+        return Ok(false);
+    }
+    write_world_save(save, path)?;
+    save.written = Some((fingerprint, std::time::Instant::now()));
+    Ok(true)
 }
 
 /// Copies the save to `<path>.bak`. Called once at startup, after the save has
@@ -623,6 +674,26 @@ mod tests {
     }
 
     #[test]
+    fn an_unchanged_world_is_not_written_again() {
+        let dir = scratch_dir("unchanged");
+        let path = dir.join("save").join("state.json");
+        let mut save = WorldSave { clock: Some(GameClock::start(1_000, 120)), ..Default::default() };
+        assert!(write_world_save_if_changed(&mut save, &path).unwrap(), "the first save writes");
+        save.clock.as_mut().unwrap().observe(5_000);
+        assert!(!write_world_save_if_changed(&mut save, &path).unwrap(), "only the clock guard moved");
+        save.room_objects.insert(3, vec![make_obj("scrap")]);
+        assert!(write_world_save_if_changed(&mut save, &path).unwrap(), "a real change writes");
+        fs::remove_file(&path).unwrap();
+        assert!(write_world_save_if_changed(&mut save, &path).unwrap(), "a missing file is written again");
+        let (f, _) = save.written.unwrap();
+        save.written = Some((f, std::time::Instant::now() - REWRITE_UNCHANGED));
+        assert!(write_world_save_if_changed(&mut save, &path).unwrap(), "unchanged, but the clock guard is getting old");
+        save.written = None;
+        assert!(write_world_save_if_changed(&mut save, &path).unwrap(), "a final save always writes");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn write_world_save_round_trips_and_leaves_no_temp_file() {
         let dir = scratch_dir("roundtrip");
         let path = dir.join("save").join("state.json");
@@ -696,6 +767,14 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[test]
+    fn a_save_from_before_last_area_was_removed_still_loads() {
+        let mut v = serde_json::to_value(sample_player(1)).unwrap();
+        v["last_area"] = serde_json::json!({"Area": {"zone_q": 0, "zone_r": 0, "area_id": 1}});
+        let cs: CharacterSave = serde_json::from_value(v).expect("the old key is ignored");
+        assert_eq!(cs.health, sample_player(1).health);
+    }
+
     fn sample_player(room_id: u32) -> CharacterSave {
         CharacterSave {
             location:   PlayerLocation::room(room_id),
@@ -703,7 +782,6 @@ mod tests {
             max_health: 100,
             inventory:  vec![make_obj("knife")],
             equipment:  Equipment::default(),
-            last_area:  None,
             preferred_page_length: Some(30),
             preferred_page_width:  None,
             locker:     vec![make_obj("rope")],
@@ -1172,6 +1250,20 @@ mod tests {
         let err = create_account(&dir, &sample_account("bob", "attacker")).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(load_account(&dir, "bob").unwrap().unwrap().password_hash, "real");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn create_account_works_without_hard_links_and_still_never_overwrites() {
+        let dir = scratch_dir("acct_nolink");
+        let no_links = |_: &Path, _: &Path| Err(io::Error::from(io::ErrorKind::Unsupported));
+        create_account_with(&dir, &sample_account("bob", "real"), no_links).unwrap();
+        assert_eq!(load_account(&dir, "bob").unwrap().unwrap().password_hash, "real");
+        let err = create_account_with(&dir, &sample_account("bob", "attacker"), no_links).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(load_account(&dir, "bob").unwrap().unwrap().password_hash, "real");
+        let left: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left, ["bob.json"], "no temp file left behind");
         fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -93,7 +93,7 @@ All writes are atomic: write a temp file, fsync, rename over the target, fsync t
 |------|---------|---------|
 | `data/accounts/<username>.json` | Account: username, password_hash (argon2id), character list | on sign-up / new character / delete |
 | `data/characters/<id>.json` | Character: id, account_id, display name, home_location, roles (older files' permissions are converted on load), faction, profession, appearance | on creation |
-| `data/state/players/<id>.json` | Player state: location, health, inventory, equipment, last_area, page prefs, locker, description, description_facts (creation facts waiting for a first description), description_tries (first descriptions asked for from them), npc_history, stats, skills, study (Insight banked and active minutes toward the next), taught (points teachers added to each skill today) | on quit, disconnect, autosave, shutdown |
+| `data/state/players/<id>.json` | Player state: location, health, inventory, equipment, page prefs, locker, description, description_facts (creation facts waiting for a first description), description_tries (first descriptions asked for from them), npc_history, stats, skills, study (Insight banked and active minutes toward the next), taught (points teachers added to each skill today) | on quit, disconnect, autosave, shutdown |
 | `data/world/roles.json` | Roles and their permissions, committed like the other world files; the owner role is built in and not stored here. The starting roles (admin, dev, builder) are used when it is missing | on every `role` change |
 | `data/state/players/<id>.json.bak` | The previous good version of the player file | whenever the player file changes |
 | `data/save/state.json` | World state: floor objects in areas and rooms, generated mob templates, area evolution, game clock | autosave, shutdown, reboot |
@@ -169,6 +169,7 @@ src/
   npcs.rs             — NPC dialogue (`talk`/`ask`) and per-character NPC history
   creation.rs         — character creation flow, professions, personal lockers
   stats.rs            — the six stats, point-buy sheet, vitals formulas, Eye stats
+  carrying.rs         — weight and volume: load, carry limit, what fits in a container
   skills.rs           — the skill list, ranks, values in tenths, directions, name matching, training rules
   appearance.rs       — character appearance sheets and formatting
   describe.rs         — `describe` command and AI description proposals

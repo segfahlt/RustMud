@@ -66,8 +66,14 @@ impl CharacterSkills {
         self.0.is_empty()
     }
 
+    /// A skill at 0 that is set to rise is the same as one never touched, so
+    /// it leaves no entry, as with `set_trend`.
     pub fn set_value(&mut self, id: &str, value: Tenths) {
         let trend = self.trend(id);
+        if value == Tenths(0) && trend == Trend::Raise {
+            self.0.remove(id);
+            return;
+        }
         self.0.insert(id.to_string(), SkillEntry { value: value.min(Tenths::MAX), trend });
     }
 
@@ -76,13 +82,22 @@ impl CharacterSkills {
         self.0.contains_key(id)
     }
 
-    /// Drops skills `known` rejects, returning their ids.
-    pub fn retain_known(&mut self, known: impl Fn(&str) -> bool) -> Vec<String> {
-        let gone: Vec<String> = self.0.keys().filter(|id| !known(id)).cloned().collect();
-        for id in &gone {
-            self.0.remove(id);
-        }
-        gone
+    /// Takes out the skills `known` rejects and returns them.
+    pub fn split_unknown(&mut self, known: impl Fn(&str) -> bool) -> CharacterSkills {
+        let (kept, unknown) = std::mem::take(&mut self.0).into_iter().partition(|(id, _)| known(id));
+        self.0 = kept;
+        CharacterSkills(unknown)
+    }
+
+    /// These skills with `other`'s added; on a shared id, these win.
+    pub fn with(&self, other: &CharacterSkills) -> CharacterSkills {
+        let mut all = other.0.clone();
+        all.extend(self.0.clone());
+        CharacterSkills(all)
+    }
+
+    pub fn ids(&self) -> impl Iterator<Item = &String> {
+        self.0.keys()
     }
 
     pub fn value(&self, id: &str) -> Tenths {

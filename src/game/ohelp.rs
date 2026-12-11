@@ -101,14 +101,19 @@ fn ohelp_detail(t: &ObjectTemplate) -> String {
     let flags_str = if flags.is_empty() { "none".to_string() } else { flags.join(", ") };
     let names_str = t.names.join(", ");
 
+    let holds = if t.is_container() {
+        format!("  Holds:     {} volume points, nothing bigger than {}\n", t.capacity, obj_volume_label(&t.volume))
+    } else {
+        String::new()
+    };
     format!(
-        "{{Y}}{id}{{/}}  [{{c}}{cat}{{/}}]\n\n  Names:     {names}\n  Short:     {short}\n  Weight:    {wt:<10}  Bulk: {bulk:<10}  Material: {mat}\n  Value:     {val}\n  Flags:     {flags}\n\n  {desc}\n",
+        "{{Y}}{id}{{/}}  [{{c}}{cat}{{/}}]\n\n  Names:     {names}\n  Short:     {short}\n  Weight:    {wt:<10}  Volume: {volume:<10}  Material: {mat}\n{holds}  Value:     {val}\n  Flags:     {flags}\n\n  {desc}\n",
         id   = t.id,
         cat  = obj_category_label(&t.category),
         names = names_str,
         short = t.short,
         wt   = obj_weight_label(&t.weight),
-        bulk = obj_bulk_label(&t.bulk),
+        volume = obj_volume_label(&t.volume),
         mat  = obj_material_label(&t.material),
         val  = t.value,
         flags = flags_str,
@@ -147,13 +152,13 @@ fn obj_weight_label(w: &Weight) -> &'static str {
     }
 }
 
-fn obj_bulk_label(b: &Bulk) -> &'static str {
+fn obj_volume_label(b: &Volume) -> &'static str {
     match b {
-        Bulk::Tiny   => "tiny",
-        Bulk::Small  => "small",
-        Bulk::Medium => "medium",
-        Bulk::Large  => "large",
-        Bulk::Huge   => "huge",
+        Volume::Tiny   => "tiny",
+        Volume::Small  => "small",
+        Volume::Medium => "medium",
+        Volume::Large  => "large",
+        Volume::Huge   => "huge",
     }
 }
 
@@ -193,5 +198,19 @@ fn obj_flag_label(f: &ObjectFlag) -> &'static str {
         ObjectFlag::Quest         => "QUEST",
         ObjectFlag::Personal      => "PERSONAL",
         ObjectFlag::Closeable     => "CLOSEABLE",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::test_support::*;
+
+    #[test]
+    fn a_container_shows_its_room() {
+        let state = make_state_with_container();
+        let out = ohelp_search("bag", &state);
+        assert!(out.contains("  Holds:     50 volume points, nothing bigger than small\n"), "{out}");
+        assert!(!ohelp_search("pebble", &state).contains("Holds:"));
     }
 }

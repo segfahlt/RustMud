@@ -8,6 +8,7 @@ use registry::{Category, Registry};
 
 // --- OHelpQuery ---
 
+#[derive(Debug)]
 pub enum OHelpQuery {
     Overview,
     List,
@@ -28,6 +29,21 @@ pub enum DescribeArg {
     Cancel,
 }
 
+impl Command {
+    /// Whether the command does something in the world, so a minute of it
+    /// earns Insight. Looking, lists, settings and staff commands do not.
+    pub fn acts(&self) -> bool {
+        matches!(self,
+            Command::Examine(_) | Command::Go(_) | Command::Enter(_) | Command::Get(_) | Command::Drop(_)
+            | Command::Read(_) | Command::Eat(_) | Command::Drink(_) | Command::UseItem(_)
+            | Command::PutIn { .. } | Command::GetFrom { .. } | Command::Open(_) | Command::Close(_)
+            | Command::Wield(_) | Command::Equip(_) | Command::Remove(_) | Command::Study(_)
+            | Command::Search | Command::Group(_) | Command::Teach(_) | Command::Say(_) | Command::Yell(_)
+            | Command::Whisper { .. } | Command::Tell { .. } | Command::Talk(_) | Command::Ask(_)
+            | Command::Gossip(_) | Command::Ooc(_) | Command::FactionChat(_))
+    }
+}
+
 /// Longest list of facts `describe` takes.
 pub const MAX_FACTS_CHARS: usize = 300;
 
@@ -35,6 +51,7 @@ pub const MAX_FACTS_CHARS: usize = 300;
 // The parsed result of a player's input.
 // Variants carry typed arguments — no raw strings past the parser.
 
+#[derive(Debug)]
 pub enum Command {
     Look(Option<Direction>),    // look | look <dir>
     Examine(String),            // examine <thing>: a careful look

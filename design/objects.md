@@ -6,7 +6,7 @@ Status: **Implemented (core)** — see `src/world/object.rs` and `src/game/{item
 > - **Unified with fixtures:** Fixed-in-place fixtures are `ObjectTemplate`/`ObjectInstance` with fixture `ObjectCategory` variants (`structural`, `crafting_station`, `environmental`, `toggle`, `commerce`, `coherence`).
 > - **Template paths:** Global templates live in `data/objects/*.json` (`accessories.json`, `clothing.json`, `weapons.json`); zone- and building-local templates live inline under `object_templates` in `data/zones/*.json` and `data/buildings/*.json`.
 > - **12 equipment slots (`EquipSlot`):** `main_hand`, `off_hand`, `head`, `neck`, `torso` (alias `body`), `back`, `waist`, `hands`, `ring` (two ring fingers; `ring_right` in saves), `legs`, `feet` (no `face` or `wrist`).
-> - **Physical properties:** `Weight` (`tiny`, `light`, `medium`, `heavy`), separate `Bulk` (`tiny`, `small`, `medium`, `large`, `huge`), and `Material`.
+> - **Physical properties:** `Weight` (`tiny`, `light`, `medium`, `heavy`), separate `Volume` (`tiny`, `small`, `medium`, `large`, `huge`; the old key `bulk` is still read), and `Material`. Both are enforced: see "Weight / Encumbrance".
 > - **Instance fields (`ObjectInstance`):** `id`, `template_id`, `state`, `quantity`, `contents`, `custom_name`, `custom_desc`, `bound_to`, `properties`. Personal locker contents persist in `CharacterSave.locker`, not `WorldSave`.
 > - **Flags (`ObjectFlag`):** Includes `PERSONAL`, `CLOSEABLE`, `ALIEN_MADE`, `SALVAGED`, `PERISHABLE`, `RESTRICTED` (category covers `consumable`/`container`; weapons are wieldable by category).
 
@@ -115,6 +115,14 @@ Flags modify how the object interacts with game systems. A template may set base
 ---
 
 ## Weight / Encumbrance
+
+> **As built (2026-12-09):** `src/carrying.rs`; every number is in `carrying` in `data/world/stats.json`.
+> - **Weight** per class, in tenths of a kg: tiny 0.1, light 1, medium 3, heavy 10. An item's weight is its class times its quantity, plus everything inside it.
+> - **Load** is what the player carries and wears; the locker does not count. **Limit** = 20 kg + 3 kg × STR + 0.2 kg × each point of Hauling (50 kg at STR 10). `inventory` shows both.
+> - **Over the limit:** `get` from the floor and taking from the locker refuse what would go over it; of a stack, as many as fit are taken. Moving things between carried and worn containers changes nothing. There is no slowing down yet.
+> - **Volume:** each class takes room in volume points: tiny 1, small 10, medium 40, large 120, huge 400. A container's `capacity` is its room in those points, and it takes nothing bigger than its own `volume` class. A container inside takes its own room, full or not. `put` refuses what is too big or has no room; of a stack, as many as fit go in. Shipped rooms: belt pouch 30, hip holster 10, back scabbard 40, tool belt 80, reed creel 120, tool case 120, canvas satchel 160, canvas backpack 200, field pack 360, cargo locker 2000.
+> - **Hauling** trains on every outdoor arrival on foot with a load of at least half the limit, against a task of 100 × load / limit.
+> - `examine` on a carried container says how full it is; `ohelp` shows a container's room. The original draft follows.
 
 Weight uses a category system rather than exact numbers. Encumbrance thresholds are determined by the character's physical conditioning stat (to be defined in `player-stats.md`).
 

@@ -99,7 +99,13 @@ Study is instant; earning it takes the time (decided 2026-12-09, so nobody
 sits alone in a room for twenty minutes on a quiet server):
 
 - **Insight** is earned by playing: one for every 4 active minutes (a
-  minute in which the player typed a command). Idle time earns nothing. A
+  minute in which the player did something: moving, handling items,
+  talking, searching, studying; `Command::acts`). Looking, lists, settings
+  and staff commands count for nothing, nor does a command identical to the
+  last one that counted, so a client trigger repeating one command earns
+  nothing (decided 2026-12-10). A move counts whenever the player actually
+  changes place, repeated or not, and one that goes nowhere counts for
+  nothing. Idle time earns nothing. A
   character holds at most 100, shown on `score`, saved with the character.
 - **`study <archive|chip> <skill> [insight]`** spends it at once. A data chip
   teaches its own skills at the specialist rate, 1 Insight per 0.1; the
@@ -145,10 +151,14 @@ and go about the work together, and the student learns faster by doing.
   and the rest arrive, their skills become teachable with no extra work.
 - **How far:** the faster gains stop at **30 below the teacher's value**
   (a 60 teacher to 30, a 100 teacher to 70), and after **1.0 point per
-  student per skill per real day**, saved with the character. Ordinary
+  student per skill per real day** (days start at midnight UTC), saved with
+  the character. Ordinary
   practice goes on after either.
-- **Ends** when either leaves the group or logs out, the teacher types
-  `teach stop`, or the day's 1.0 is used.
+- **Ends** when either leaves the group or logs out, or either types
+  `teach stop` (which also withdraws an offer not yet accepted); a student
+  who accepts another teacher in the same skill ends the first lesson, and
+  that teacher is told. The lesson also ends when the day's 1.0 is used;
+  practice goes on at the ordinary rate.
 - **What the teacher gets:** whatever they charge, set by the players.
   Teaching does not raise the teacher's own skill.
 
@@ -404,7 +414,7 @@ does, or which later system brings its training.
 | Field Sense | Moving through dense coherence; sensing a change in the field | Exertion | With Attunement (zone density exists) |
 | Firearms | Shooting | Check | With combat |
 | Foraging | Searching an area for useful plants; passing them | Check, exertion | With foraging and plant objects |
-| Hauling | Moving with a heavy load | Exertion | **Yes**, once carrying capacity exists (object weights exist) |
+| Hauling | Moving with a heavy load | Exertion | **Built 2026-12-09** |
 | Lockpicking | Picking locks | Check | Needs locks (containers close, but nothing locks yet) |
 | Medicine | Treating wounds; using a medical kit, where the skill scales the healing | Check | **Yes**: medical kits already restore health on `use` |
 | Melee | Fighting with a melee weapon | Check | With combat |
@@ -465,7 +475,7 @@ does, or which later system brings its training.
 
 Four skills could be trained by what exists today: Conditioning and
 Navigation (moving outdoors), Medicine (medical kits) and Xenobiology
-(examining creatures). Hauling follows once carrying capacity exists.
+(examining creatures). Hauling followed with carrying capacity (2026-12-09).
 
 ---
 
@@ -554,14 +564,19 @@ arrive; today the answer is an empty list, `src/gmcp.rs`).
 ## Data and saving
 
 - `data/world/skills.json`: every skill (id, name, era, group, stats, related
-  skills, untrained use, crafting), the ranks, gain chance, cooldown, study
-  ceiling, the teaching gap (30), session length (20 minutes), points per
-  session (1.0) and sessions per day (1), the cap and the profession starting
-  skills. The game refuses to start
-  if a profession names an unknown skill.
-- `CharacterSave` gains `skills: { id: { value, direction } }` with
-  `#[serde(default)]`. Existing characters get their profession's starting
-  skills on next login.
+  skills, untrained use, crafting, Attunement stage), the ranks, the cap, the
+  profession starting skills, and under `training` every number: the check
+  (`check`, including `search` and `search_cooldown_secs`), practice gains
+  (`gain`), exertion (`exertion`), study and Insight (`study`), and teaching
+  (`teaching`: `multiplier` 3, `below_teacher` 30, `daily_points` 1.0). The
+  game refuses to start if a profession, treatment or data chip names an
+  unknown skill.
+- `CharacterSave` holds `skills: { id: { value, trend } }`, `study` (Insight
+  banked and active minutes) and `taught` (points teachers added to each
+  skill today), all `#[serde(default)]`. A save from before skills gets the
+  profession's starting skills at login. Saved skills that `skills.json` no
+  longer defines are kept out of play but written back on every save, so a
+  renamed or restored skill keeps its value.
 
 ---
 
@@ -573,7 +588,7 @@ arrive; today the answer is an empty list, `src/gmcp.rs`).
    exists: Conditioning and Navigation when moving outdoors, Medicine with
    medical kits, Xenobiology when examining creatures; Hauling once carrying
    capacity exists. See "What trains each skill". **Built 2026-12-09**, as
-   described in "As built" below; Hauling waits for carrying capacity.
+   described in "As built" below, Hauling included.
 3. Study through `kb` and data chips, with the study ceiling, and teaching
    between players and from NPCs.
 4. Each later system brings its skills: combat (weapons, Tactics), crafting
@@ -606,8 +621,10 @@ arrive; today the answer is an empty list, `src/gmcp.rs`).
   against that plus 0.3 × the zone's coherence density. Leaving a building
   counts because the shipped world has no exits between outdoor areas yet:
   each wild zone is one edge area reached through a Firstfall gate. The
-  biome and load parts of the table above wait for biome harshness and
-  carrying capacity.
+  biome part of the table above waits for biome harshness.
+- **Hauling:** the same arrivals train Hauling when the load is at least
+  half the carrying limit (`hauling_from` in `carrying`,
+  `data/world/stats.json`), against a task of 100 × load / limit.
 - **Medicine:** an item with a `treatment` (`{"skill": "medicine",
   "difficulty": 10}`) used on a wound is a check: success heals the full
   `health_restore`, failure half. Used at full health it is neither tested

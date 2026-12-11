@@ -195,6 +195,11 @@ fn fill(line: &str, stats: &StatsConfig, skills: &SkillsConfig) -> String {
         ("start_composure", stats.start.composure.to_string()),
         ("stages", stages.join(", ")),
         ("skill_cap", skills.cap.to_string()),
+        ("carry_base", crate::carrying::kg(stats.carrying.base)),
+        ("carry_per_str", crate::carrying::kg(stats.carrying.per_str)),
+        ("carry_per_hauling", crate::carrying::kg(stats.carrying.per_hauling)),
+        ("carry_at_ten", crate::carrying::kg(stats.carrying.base + 10 * stats.carrying.per_str)),
+        ("hauling_from", format!("{:.0}", stats.carrying.hauling_from * 100.0)),
     ].iter().fold(line.to_string(), |text, (key, value)| text.replace(&format!("{{{key}}}"), value))
 }
 

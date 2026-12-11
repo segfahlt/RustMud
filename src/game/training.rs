@@ -23,9 +23,20 @@ pub struct Recent {
     last_gain:   HashMap<String, Instant>,
     told_cap:    bool,
     last_minute: Option<u64>,
+    /// The last command that counted toward Insight; the same again does not.
+    last_act:    Option<String>,
 }
 
 impl Recent {
+    /// Whether `key` differs from the last command that counted, remembering it.
+    pub fn new_act(&mut self, key: String) -> bool {
+        self.last_act.replace(key.clone()) != Some(key)
+    }
+
+    pub fn forget_act(&mut self) {
+        self.last_act = None;
+    }
+
     /// Whether `minute` (real minutes since the epoch) is one not seen yet.
     pub fn new_minute(&mut self, minute: u64) -> bool {
         self.last_minute.replace(minute) != Some(minute)
@@ -275,6 +286,14 @@ impl Listener for Exercise {
         let Some(&ground) = e.stages.get(stage_key(area.evolution.stage)) else { return };
         act.practise(id, CONDITIONING, ground);
         act.practise(id, NAVIGATION, ground + e.navigation_coherence * f64::from(z.coherence));
+        // A heavy load trains Hauling: at half the limit a task of 50, at the limit 100.
+        let carry = &state.stats_cfg.carrying;
+        if let Some(p) = state.players.get(&id) {
+            let share = f64::from(carry.load(p, &state.world.object_registry)) / f64::from(carry.limit(p).max(1));
+            if share >= carry.hauling_from {
+                act.practise(id, crate::carrying::HAULING, 100.0 * share);
+            }
+        }
     }
 }
 
@@ -520,6 +539,26 @@ mod tests {
             let before = value(&s, CONDITIONING);
             execute(Command::Go(Direction::South), CLIENT, &mut s);
             assert_eq!(value(&s, CONDITIONING), before, "within the cooldown");
+        }
+
+        #[test]
+        fn walking_with_a_heavy_load_trains_hauling() {
+            let mut s = state(50);
+            set_stage(&mut s, EvolutionStage::Pristine);
+            execute(Command::Go(Direction::North), CLIENT, &mut s);
+            assert_eq!(value(&s, crate::carrying::HAULING), Tenths(0), "an empty-handed walk");
+            execute(Command::Go(Direction::South), CLIENT, &mut s);
+            s.recent.clear();
+            let limit = s.stats_cfg.carrying.limit(&s.players[&CLIENT]);
+            let mut rock = s.world.object_registry["gate"].clone();
+            (rock.id, rock.category, rock.flags) = ("rock".into(), crate::world::object::ObjectCategory::Component,
+                                                    vec![crate::world::object::ObjectFlag::Stackable]);
+            s.world.object_registry.insert("rock".into(), rock);
+            let each = s.stats_cfg.carrying.class_weight(s.world.object_registry["rock"].weight);
+            s.players.get_mut(&CLIENT).unwrap().inventory
+                .push(crate::world::ObjectInstance::new_stack("rock", limit * 6 / 10 / each));
+            execute(Command::Go(Direction::North), CLIENT, &mut s);
+            assert_eq!(value(&s, crate::carrying::HAULING), Tenths(1), "over half the limit");
         }
 
         #[test]

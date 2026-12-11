@@ -219,6 +219,11 @@ mod tests {
         let told: String = s.take_outbox().into_iter().filter(|(id, _)| *id == ASH).map(|(_, t)| t).collect();
         assert!(told.contains("Tester has set your Medicine to 60.0."), "{told}");
         assert_eq!(set(&mut s, "ash bows & thrown 12.5"), "Ash's Bows & Thrown: 0.0 -> 12.5.\n");
+        assert_eq!(set(&mut s, "ash medicine 0"), "Ash's Medicine: 60.0 -> 0.0.\n");
+        assert!(!s.players[&ASH].skills.has("medicine"), "a skill set back to 0 leaves no entry");
+        execute(Command::Skill { name: "medicine".into(), trend: crate::stats::Trend::Lock }, ASH, &mut s);
+        set(&mut s, "ash medicine 0");
+        assert!(s.players[&ASH].skills.has("medicine"), "a locked skill keeps its entry");
     }
 
     #[test]

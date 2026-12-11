@@ -201,7 +201,7 @@ mod tests {
     fn a_worn_backpack_holds_things() {
         let mut state = make_state_with_equip_items();
         give_gear(&mut state, &[("pack", "back", false), ("belt", "waist", false)]);
-        state.world.object_registry.get_mut("pack").unwrap().capacity = 5;
+        state.world.object_registry.get_mut("pack").unwrap().capacity = 50;
         assert_eq!(execute(Command::Equip("pack".into()), CLIENT, &mut state).0, "You wear a pack on your back.\n");
         assert_eq!(execute(Command::Equip("belt".into()), CLIENT, &mut state).0, "You wear a belt on your waist.\n");
         let put = Command::PutIn { item: "gloves".into(), container: "pack".into() };

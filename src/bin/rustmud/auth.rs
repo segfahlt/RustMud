@@ -36,7 +36,13 @@ pub(super) struct AuthPool {
     pub(super) guard:       Arc<Mutex<LoginGuard>>,
     /// Client address as reported by the gateway, for per-address throttling.
     pub(super) ips:         Arc<Mutex<HashMap<u32, IpAddr>>>,
+    /// Lines typed while a check ran, replayed when it finishes.
+    held:        Arc<Mutex<HashMap<u32, Vec<String>>>>,
 }
+
+/// Enough for a quick choice typed ahead (a character number, a menu
+/// answer); more is someone pasting, and is dropped.
+const MAX_HELD_LINES: usize = 5;
 
 impl AuthPool {
     pub(super) fn new(tx: tokio::sync::mpsc::Sender<AuthDone>) -> Self {
@@ -48,7 +54,22 @@ impl AuthPool {
             live:        Arc::default(),
             guard:       Arc::default(),
             ips:         Arc::default(),
+            held:        Arc::default(),
         }
+    }
+
+    /// Keeps a line typed while this client's check runs.
+    pub(super) fn hold(&self, client_id: u32, line: String) {
+        let mut held = self.held.lock().unwrap();
+        let lines = held.entry(client_id).or_default();
+        if lines.len() < MAX_HELD_LINES {
+            lines.push(line);
+        }
+    }
+
+    /// The lines held for this client, in the order typed.
+    pub(super) fn take_held(&self, client_id: u32) -> Vec<String> {
+        self.held.lock().unwrap().remove(&client_id).unwrap_or_default()
     }
 
     pub(super) fn begin(&self) -> u64 {
@@ -94,8 +115,11 @@ impl AuthPool {
         self.guard.lock().unwrap().cancel(ticket, Instant::now());
     }
 
+    /// Also drops held lines: a new gateway numbers its clients from 1 again,
+    /// and a reused id must not inherit someone else's typing.
     pub(super) fn cancel_all(&self) {
         self.live.lock().unwrap().clear();
+        self.held.lock().unwrap().clear();
         self.guard.lock().unwrap().cancel_all();
     }
 
@@ -109,6 +133,7 @@ impl AuthPool {
     /// kicked, taken over), so addresses are pruned against live sessions.
     pub(super) fn forget_gone(&self, sessions: &HashMap<u32, SessionState>) {
         self.ips.lock().unwrap().retain(|id, _| sessions.contains_key(id));
+        self.held.lock().unwrap().retain(|id, _| sessions.contains_key(id));
     }
 }
 
@@ -123,14 +148,29 @@ mod tests {
     }
 
     #[test]
+    fn lines_typed_during_a_check_are_held_in_order_up_to_a_limit() {
+        let p = pool();
+        for n in 0..8 {
+            p.hold(7, n.to_string());
+        }
+        assert_eq!(p.take_held(7), ["0", "1", "2", "3", "4"]);
+        assert!(p.take_held(7).is_empty(), "taken once");
+        p.hold(7, "1".into());
+        p.forget_gone(&HashMap::new());
+        assert!(p.take_held(7).is_empty(), "a client that left has nothing held");
+    }
+
+    #[test]
     fn cancelled_ticket_is_no_longer_live() {
         let p = pool();
         let (a, b) = (p.begin(), p.begin());
         assert!(p.is_live(a) && p.is_live(b));
         p.cancel(a);
         assert!(!p.is_live(a) && p.is_live(b));
+        p.hold(3, "1".into());
         p.cancel_all();
         assert!(!p.is_live(b));
+        assert!(p.take_held(3).is_empty(), "a gateway restart drops held lines");
     }
 
     #[test]

@@ -6,9 +6,31 @@ use crate::skills::{Found, SkillDef, StudyRules, Tenths};
 use crate::stats::Trend;
 use crate::world::object::StudyUse;
 
+/// What a command did, for Insight.
+#[derive(Debug)]
+pub enum Activity {
+    /// The player changed place: always real, however often it repeats.
+    Moved,
+    /// Anything else that acts, keyed by the command; the same again does not count.
+    Did(String),
+}
+
 impl GameState {
-    /// A command in a new real minute counts that minute as active.
-    pub fn note_activity(&mut self, client_id: u32, minute: u64) {
+    /// An activity makes its real minute an active one. A trigger repeating
+    /// `look` earns nothing, nor one repeating any other single command.
+    pub fn note_activity(&mut self, client_id: u32, minute: u64, act: Activity) {
+        let Some(p) = self.players.get(&client_id) else { return };
+        let recent = self.recent.entry(p.character_id.clone()).or_default();
+        let counts = match act {
+            Activity::Moved    => { recent.forget_act(); true }
+            Activity::Did(key) => recent.new_act(key),
+        };
+        if counts {
+            self.count_minute(client_id, minute);
+        }
+    }
+
+    fn count_minute(&mut self, client_id: u32, minute: u64) {
         let rules = &self.skills_cfg.training.study;
         let Some(p) = self.players.get_mut(&client_id) else { return };
         if self.recent.entry(p.character_id.clone()).or_default().new_minute(minute) {
@@ -219,16 +241,46 @@ mod tests {
     fn active_minutes_earn_insight_and_a_full_bank_stops() {
         let mut s = state(0);
         for minute in [1, 1, 2, 3, 3, 3] {
-            s.note_activity(CLIENT, minute);
+            s.count_minute(CLIENT, minute);
         }
         assert_eq!(s.players[&CLIENT].study, crate::skills::StudyBank { insight: 0, minutes: 3 }, "a minute counts once");
-        s.note_activity(CLIENT, 9);
+        s.count_minute(CLIENT, 9);
         assert_eq!(insight(&s), 1);
         s.players.get_mut(&CLIENT).unwrap().study.insight = 100;
         for minute in 10..20 {
-            s.note_activity(CLIENT, minute);
+            s.count_minute(CLIENT, minute);
         }
         assert_eq!(s.players[&CLIENT].study, crate::skills::StudyBank { insight: 100, minutes: 0 }, "nothing builds while full");
+    }
+
+    #[test]
+    fn repeats_count_once_but_moving_always_counts() {
+        let mut s = state(0);
+        let minutes = |s: &GameState| s.players[&CLIENT].study.minutes;
+        let said = || Activity::Did("Say(\"hello\")".into());
+        s.note_activity(CLIENT, 3, said());
+        s.note_activity(CLIENT, 4, said());
+        assert_eq!(minutes(&s), 1, "the same thing again counts once");
+        s.note_activity(CLIENT, 5, Activity::Moved);
+        s.note_activity(CLIENT, 6, Activity::Moved);
+        assert_eq!(minutes(&s), 3, "walking on and on is real play");
+        s.note_activity(CLIENT, 7, said());
+        assert_eq!((insight(&s), minutes(&s)), (1, 0), "after a move the same words count again");
+    }
+
+    #[test]
+    fn execute_counts_what_acts_and_a_move_only_if_the_player_moved() {
+        let minutes = |s: &GameState| s.players[&CLIENT].study.minutes;
+        let mut s = state(0);
+        execute(Command::Look(None), CLIENT, &mut s);
+        execute(Command::Score, CLIENT, &mut s);
+        execute(Command::Go(crate::world::Direction::Up), CLIENT, &mut s);
+        assert_eq!(minutes(&s), 0, "looking, lists and walking into nothing count for nothing");
+        execute(Command::Go(crate::world::Direction::North), CLIENT, &mut s);
+        assert_eq!(minutes(&s), 1);
+        let mut s = state(0);
+        execute(Command::Search, CLIENT, &mut s);
+        assert_eq!(minutes(&s), 1);
     }
 
     #[test]
@@ -328,11 +380,11 @@ mod tests {
     fn a_relog_in_the_same_minute_does_not_count_it_twice() {
         let mut s = state(0);
         let minute = unix_ms_now() / 60_000;
-        s.note_activity(CLIENT, minute);
+        s.count_minute(CLIENT, minute);
         s.remove_player(CLIENT);
         s.add_player(CLIENT, "tester", "Tester", start_loc());
         s.players.get_mut(&CLIENT).unwrap().study = crate::skills::StudyBank { insight: 0, minutes: 1 };
-        s.note_activity(CLIENT, minute);
+        s.count_minute(CLIENT, minute);
         assert_eq!(s.players[&CLIENT].study.minutes, 1);
     }
 

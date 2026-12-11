@@ -8,7 +8,7 @@
       "description": "A dense slab of dark, close-grained meat, cut from something native to The Eye. The flesh is the colour of old wine and smells faintly of copper and cut grass. Nobody has certified it as safe to eat raw.",
       "category": "component",
       "weight": "light",
-      "bulk": "small",
+      "volume": "small",
       "material": "alien_organic",
       "flags": ["STACKABLE"],
       "value": 3
@@ -21,7 +21,7 @@
       "description": "A length of pale bone made of three strands wound around each other like a braided cable. The strands fuse at each end into a knobbed joint. It is lighter than it looks and rings faintly when tapped.",
       "category": "component",
       "weight": "light",
-      "bulk": "small",
+      "volume": "small",
       "material": "alien_organic",
       "flags": ["STACKABLE"],
       "value": 4
@@ -34,7 +34,7 @@
       "description": "A supple hide covered in short, velvety down that shifts from grey to violet as it moves. The underside is smooth and slightly tacky. It folds small and stays pliable once dried.",
       "category": "component",
       "weight": "light",
-      "bulk": "small",
+      "volume": "small",
       "material": "alien_organic",
       "flags": ["STACKABLE"],
       "value": 6
@@ -47,7 +47,7 @@
       "description": "A curved plate of chitin the size of a palm, glossy black on the outside and ridged on the inside where it once met muscle. The edges are hard enough to scratch steel.",
       "category": "component",
       "weight": "light",
-      "bulk": "small",
+      "volume": "small",
       "material": "alien_organic",
       "flags": ["STACKABLE"],
       "value": 7
@@ -60,7 +60,7 @@
       "description": "A clear, six-sided crystal no longer than a finger, grown rather than cut. A thread of light moves slowly along its length and settles at whichever end points toward the Eye.",
       "category": "component",
       "weight": "tiny",
-      "bulk": "tiny",
+      "volume": "tiny",
       "material": "crystal",
       "flags": ["STACKABLE"],
       "value": 15
@@ -73,7 +73,7 @@
       "description": "A translucent sheet thinner than paper, stretched across a frame of fine cartilage. It hums at a pitch just above hearing when air moves across it, and the hum changes with the wind.",
       "category": "component",
       "weight": "tiny",
-      "bulk": "small",
+      "volume": "small",
       "material": "alien_organic",
       "flags": ["STACKABLE"],
       "value": 12
@@ -86,7 +86,7 @@
       "description": "A sealed vial holding a thick, mustard-yellow fluid drawn from a creature's venom sac. A hazard stripe has been scratched into the glass. The fluid clings to the sides when the vial is tilted.",
       "category": "component",
       "weight": "tiny",
-      "bulk": "tiny",
+      "volume": "tiny",
       "material": "alien_organic",
       "flags": ["STACKABLE"],
       "value": 10
@@ -99,7 +99,7 @@
       "description": "A soft, walnut-sized gland with a faint inner glow that pulses slowly, out of step with anything nearby. The glow dims over days but does not go out. Researchers pay well for intact ones.",
       "category": "component",
       "weight": "tiny",
-      "bulk": "tiny",
+      "volume": "tiny",
       "material": "alien_organic",
       "flags": ["STACKABLE"],
       "value": 20

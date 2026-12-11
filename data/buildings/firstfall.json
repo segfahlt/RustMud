@@ -11,7 +11,7 @@
       "room_look": "A handwritten note rests on the last chair.",
       "description": "Neat handwriting on a torn corner of something larger. 'The slides are wrong. Find Elder Rourke in the settler section of town. Listen to everything.' No signature. The ink is smeared at one corner, by water or something else.",
       "category": "data",
-      "weight": "tiny", "bulk": "tiny", "material": "paper",
+      "weight": "tiny", "volume": "tiny", "material": "paper",
       "flags": ["EARTH_ORIGIN"],
       "value": 0
     },
@@ -22,7 +22,7 @@
       "room_look": "A photograph lies face-down on an empty bunk.",
       "description": "A printed photograph, kept face-down. When you turn it over: three people and a coastline that has no chance of being this one. The colors are oversaturated the way Earth cameras always were. Nobody is looking at the camera. On the back, in a hand different from the note in the briefing room: 'Thessaly Bay, 2173. We'll go back.'",
       "category": "data",
-      "weight": "tiny", "bulk": "tiny", "material": "paper",
+      "weight": "tiny", "volume": "tiny", "material": "paper",
       "flags": ["EARTH_ORIGIN"],
       "value": 5
     },
@@ -34,7 +34,7 @@
       "description": "A physical book, made of paper, ink and binding glue. Someone brought this from Earth. It weighs almost nothing and costs a staggering amount in cargo allowance to justify. The spine is cracked at three places. The last fifty pages are unread. The bookmark is a boarding pass from a transit hub that no longer exists.",
       "read": "You open it to the bookmarked page. The prose is from another century, about a murder in a city that was demolished long before the colony ships launched. You read a paragraph, then another. The voice is calm and specific, the world it describes completely gone. Halfway down the page someone has written in pencil, small and cramped: 'Chapter 11.' Nothing else. You don't know if it's a recommendation or a warning.",
       "category": "data",
-      "weight": "tiny", "bulk": "small", "material": "paper",
+      "weight": "tiny", "volume": "small", "material": "paper",
       "flags": ["EARTH_ORIGIN"],
       "value": 20
     },
@@ -45,7 +45,7 @@
       "room_look": "A sealed bottle of Earth whiskey sits on the rail.",
       "description": "Unopened. The seal is still intact. Aged twelve years on a world four light-years from here. The label is water-stained but the contents are not. Someone brought this and has not opened it. The fact that it is sitting here unguarded says something about whoever left it, or about what they decided.",
       "category": "trade_good",
-      "weight": "light", "bulk": "small", "material": "composite",
+      "weight": "light", "volume": "small", "material": "composite",
       "flags": ["EARTH_ORIGIN"],
       "value": 300
     },
@@ -56,7 +56,7 @@
       "room_look": "A compressed ration bar sits on the processing counter.",
       "description": "Colonial Logistics issue. Calorie-dense, flavor-absent. The wrapper reads '2200 kcal — do not consume if seal is broken' in three languages, two of which were spoken on a planet four light-years from here. The seal is broken.",
       "category": "consumable",
-      "weight": "tiny", "bulk": "tiny", "material": "composite",
+      "weight": "tiny", "volume": "tiny", "material": "composite",
       "health_restore": 20,
       "consume_message": "You eat the ration bar. It tastes like sawdust and corporate policy. Your body doesn't care.",
       "flags": ["CORPORATE_ISSUE"],
@@ -69,7 +69,7 @@
       "room_look": "A dented water canteen rests on the shelf.",
       "description": "Aluminum, dented at the shoulder, scratched initials on the base. Someone carried this for a long time. It is about half full, and the faint chemical smell says the water was purified. The cap is still tight.",
       "category": "consumable",
-      "weight": "light", "bulk": "small", "material": "metal",
+      "weight": "light", "volume": "small", "material": "metal",
       "health_restore": 10,
       "consume_message": "You drink from the canteen. The water is flat and slightly chemical. You feel better anyway.",
       "flags": ["SETTLER_MADE"],
@@ -82,7 +82,7 @@
       "room_look": "A medical stimpak rests in the first-aid kit on the wall.",
       "description": "Auto-injector, single use. Corporate Medical stamp on the cartridge. Coagulant, stimulant, synthetic adrenaline analogue. The charge indicator reads full. You have heard stories about what these feel like. You have not heard stories about what it feels like when they do not work.",
       "category": "consumable",
-      "weight": "tiny", "bulk": "tiny", "material": "composite",
+      "weight": "tiny", "volume": "tiny", "material": "composite",
       "health_restore": 50,
       "treatment": {"skill": "medicine", "difficulty": 10},
       "consume_message": "The injector fires into your neck. Warmth spreads through your shoulder and down your arm. Your heart rate spikes, then steadies. Whatever was wrong feels less wrong.",
@@ -96,7 +96,7 @@
       "room_look": "A hunting knife rests on the equipment rack.",
       "description": "A full-tang fixed blade, Colonial Logistics stamp on the ricasso. The edge is still factory-sharp. Half the people who came through the Perihelion declared one of these. The other half brought them undeclared.",
       "category": "weapon",
-      "weight": "light", "bulk": "small", "material": "metal",
+      "weight": "light", "volume": "small", "material": "metal",
       "flags": ["EARTH_ORIGIN", "CORPORATE_ISSUE"],
       "value": 35
     },
@@ -107,7 +107,7 @@
       "room_look": "A stun baton hangs on the wall beside the guard post.",
       "description": "Corporate Security standard issue. Compact, polymer-cased, charge indicator on the grip. Three settings: warn, subdue, and one setting with no label. The charge reads full. Whoever left it here either didn't need it or won't be coming back for it.",
       "category": "weapon",
-      "weight": "medium", "bulk": "small", "material": "composite",
+      "weight": "medium", "volume": "small", "material": "composite",
       "flags": ["CORPORATE_ISSUE", "RESTRICTED"],
       "value": 80
     },
@@ -118,7 +118,7 @@
       "room_look": "A corporate body vest hangs on a peg near the equipment rack.",
       "description": "Standard Corporate Security body armor, with ceramic trauma plates over a composite weave base. Rated for low-velocity ballistics and minor blade contact. The plates are intact. The straps have been adjusted for someone of a very different build.",
       "category": "armor",
-      "weight": "medium", "bulk": "medium", "material": "composite",
+      "weight": "medium", "volume": "medium", "material": "composite",
       "flags": ["CORPORATE_ISSUE"],
       "equip_slot": "torso",
       "value": 120
@@ -130,7 +130,7 @@
       "room_look": "A pair of work gloves sits on the processing counter.",
       "description": "Heavy-duty synthetic gloves, settler-made from local fiber. The stitching is hand-done, tight and even. They smell of the forge, all char and mineral oil. Someone put real time into these, which means they were made here, not shipped from Earth, which means they were made to last.",
       "category": "armor",
-      "weight": "tiny", "bulk": "tiny", "material": "fabric",
+      "weight": "tiny", "volume": "tiny", "material": "fabric",
       "flags": ["SETTLER_MADE"],
       "equip_slot": "hands",
       "value": 15
@@ -142,7 +142,7 @@
       "room_look": "A piece of scrap metal lies here.",
       "description": "Salvaged alloy, bent and corroded at one edge but still sound enough to be useful. Colonists find a use for everything.",
       "category": "component",
-      "weight": "medium", "bulk": "small", "material": "metal",
+      "weight": "medium", "volume": "small", "material": "metal",
       "flags": ["SALVAGED", "STACKABLE"],
       "value": 2
     },
@@ -153,7 +153,7 @@
       "room_look": "A bundle of alien fiber rests here.",
       "description": "Woven filaments, not quite plant and not quite mineral. They come from a species no one has named yet. Colonists have found a dozen uses for them. The Corporate catalog classifies them as 'unregistered biomaterial' and recommends against handling. No one follows this recommendation.",
       "category": "component",
-      "weight": "tiny", "bulk": "tiny", "material": "composite",
+      "weight": "tiny", "volume": "tiny", "material": "composite",
       "flags": ["ALIEN_MADE", "STACKABLE"],
       "value": 8
     },
@@ -164,7 +164,7 @@
       "room_look": "A credit chip rests here.",
       "description": "Standard Colonial Credit Authority chip, denomination unmarked, since the balance is stored in the token itself. Corporate systems accept them. Settler barter tends to prefer something you can hold without needing a reader.",
       "category": "currency",
-      "weight": "tiny", "bulk": "tiny", "material": "composite",
+      "weight": "tiny", "volume": "tiny", "material": "composite",
       "flags": ["STACKABLE"],
       "value": 1
     },
@@ -175,9 +175,9 @@
       "room_look": "A canvas satchel rests here.",
       "description": "Heavy-duty canvas, hand-stitched, settler-made. Three external pockets, one interior main compartment, shoulder strap worn but intact. Somebody carried this for a long time. The buckle clasp is still solid.",
       "category": "container",
-      "weight": "light", "bulk": "medium", "material": "fabric",
+      "weight": "light", "volume": "medium", "material": "fabric",
       "flags": ["SETTLER_MADE"],
-      "capacity": 10,
+      "capacity": 160,
       "value": 25
     },
     {
@@ -187,9 +187,9 @@
       "room_look": "A hard-sided tool case rests on the workbench.",
       "description": "Composite shell, foam-lined interior, latches intact. The Corporate Logistics stamp on the lid has been half-scraped off. Whatever tools it came with are gone. The case itself is sound and still good for keeping things from getting damaged.",
       "category": "container",
-      "weight": "medium", "bulk": "medium", "material": "composite",
+      "weight": "medium", "volume": "medium", "material": "composite",
       "flags": ["CORPORATE_ISSUE", "SALVAGED"],
-      "capacity": 6,
+      "capacity": 120,
       "value": 40
     },
     {
@@ -199,7 +199,7 @@
       "room_look": "A fragment of the Perihelion's hull rests here, strangely warm.",
       "description": "A piece of the Perihelion's forward hull plating, warped and partially fused with something that shouldn't be there: an alien lattice grown into the metal from the inside. It shouldn't be warm. It is. Someone will want to know about this.",
       "category": "quest",
-      "weight": "light", "bulk": "small", "material": "metal",
+      "weight": "light", "volume": "small", "material": "metal",
       "flags": ["NO_DROP"],
       "value": 0
     },
@@ -210,7 +210,7 @@
       "room_look": "A Corporate access pass rests here.",
       "description": "Biometrically encoded polymer card, Corporate Security issue. The holographic seal is intact. According to the fine print that nobody reads, the biometric lock activates at the first touch and the card belongs to whoever touched it. Or they belong to it. The phrasing is intentional.",
       "category": "bonded",
-      "weight": "tiny", "bulk": "tiny", "material": "composite",
+      "weight": "tiny", "volume": "tiny", "material": "composite",
       "flags": ["BONDED", "CORPORATE_ISSUE", "NO_DROP"],
       "value": 200
     }

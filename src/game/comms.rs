@@ -230,28 +230,6 @@ mod tests {
     }
 
     #[test]
-    fn arrive_listeners_see_the_area_a_building_returns_to() {
-        use crate::events::{Actions, Event, EventKind, Listener};
-        use std::cell::RefCell;
-        use std::rc::Rc;
-        struct Spy(Rc<RefCell<Vec<Option<PlayerLocation>>>>);
-        impl Listener for Spy {
-            fn name(&self) -> &'static str { "spy" }
-            fn kinds(&self) -> &'static [EventKind] { &[EventKind::Arrive] }
-            fn after(&self, _: &Event, state: &GameState, _: &mut Actions) {
-                self.0.borrow_mut().push(state.players[&CLIENT].last_area);
-            }
-        }
-        let mut state = make_state();
-        let seen = Rc::new(RefCell::new(Vec::new()));
-        state.events.register(Box::new(Spy(seen.clone())));
-        execute(Command::Go(Direction::North), CLIENT, &mut state);
-        execute(Command::Enter(Direction::North), CLIENT, &mut state);
-        let area2 = PlayerLocation::area(HexCoord::new(0, 0), 2);
-        assert_eq!(*seen.borrow(), vec![None, Some(area2)]);
-    }
-
-    #[test]
     fn a_refused_step_tells_the_mapper_it_was_not_taken() {
         use crate::events::{Event, EventKind, Listener, Verdict};
         struct Wall;
@@ -273,10 +251,8 @@ mod tests {
     fn teleporting_to_where_you_stand_is_not_seen() {
         let mut state = make_state();
         state.add_player(1, "tester2", "Tester2", start_loc());
-        state.players.get_mut(&CLIENT).unwrap().last_area = Some(start_loc());
         teleport(start_loc(), CLIENT, &mut state);
         assert!(state.take_outbox().is_empty());
-        assert_eq!(state.players[&CLIENT].last_area, None);
     }
 
     #[test]

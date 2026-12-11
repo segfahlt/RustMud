@@ -16,17 +16,12 @@ fn wrong_way(dir: Direction, client_id: u32, state: &mut GameState) -> String {
 }
 
 /// Moves a player through the event path: `Leave` may be refused, then the
-/// move happens and `Leave` and `Arrive` are reported. `last_area`, when
-/// given, replaces the area a building exit returns to, before any listener
-/// runs. Err holds the refusal to show.
-fn relocate(client_id: u32, to: PlayerLocation, route: Route, last_area: Option<Option<PlayerLocation>>,
-            state: &mut GameState) -> Result<(), String> {
+/// move happens and `Leave` and `Arrive` are reported. Err holds the refusal
+/// to show.
+fn relocate(client_id: u32, to: PlayerLocation, route: Route, state: &mut GameState) -> Result<(), String> {
     use crate::events::{Event, EventKind};
     let Some(from) = state.players.get(&client_id).map(|p| p.core.location) else { return Err(String::new()) };
     if from == to {
-        if let (Some(last), Some(p)) = (last_area, state.players.get_mut(&client_id)) {
-            p.last_area = last;
-        }
         return Ok(());
     }
     let leave = Event::player(EventKind::Leave, client_id, from).by(route);
@@ -36,9 +31,6 @@ fn relocate(client_id: u32, to: PlayerLocation, route: Route, last_area: Option<
     }
     if let Some(p) = state.players.get_mut(&client_id) {
         p.core.location = to;
-        if let Some(last) = last_area {
-            p.last_area = last;
-        }
     }
     let came = match route {
         Route::Exit(d) => Route::Exit(d.opposite()),
@@ -74,7 +66,7 @@ pub(super) fn go_direction(dir: Direction, client_id: u32, state: &mut GameState
                 .and_then(|area| area.exits.get(&dir).copied());
             if let Some(new_ref) = area_exit {
                 let to = PlayerLocation::area(new_ref.zone, new_ref.area_id);
-                if let Err(refused) = relocate(client_id, to, Route::Exit(dir), None, state) {
+                if let Err(refused) = relocate(client_id, to, Route::Exit(dir), state) {
                     return refused_step(dir, refused, client_id, state);
                 }
                 state.arrive_in_area(new_ref);
@@ -84,7 +76,7 @@ pub(super) fn go_direction(dir: Direction, client_id: u32, state: &mut GameState
             // No area exit — auto-enter a gateway fixture that accepts this direction.
             let gateway_room = state.world.find_gateway(area_ref, dir);
             if let Some(room_id) = gateway_room {
-                if let Err(refused) = relocate(client_id, PlayerLocation::room(room_id), Route::Inside, Some(Some(loc)), state) {
+                if let Err(refused) = relocate(client_id, PlayerLocation::room(room_id), Route::Inside, state) {
                     return refused_step(dir, refused, client_id, state);
                 }
                 return describe_location(client_id, state);
@@ -98,7 +90,7 @@ pub(super) fn go_direction(dir: Direction, client_id: u32, state: &mut GameState
                 .and_then(|room| room.exits.get(&dir).cloned());
             match dest {
                 Some(ExitDestination::Room { room_id: new_id }) => {
-                    if let Err(refused) = relocate(client_id, PlayerLocation::room(new_id), Route::Exit(dir), None, state) {
+                    if let Err(refused) = relocate(client_id, PlayerLocation::room(new_id), Route::Exit(dir), state) {
                         return refused_step(dir, refused, client_id, state);
                     }
                     describe_location(client_id, state)
@@ -108,7 +100,7 @@ pub(super) fn go_direction(dir: Direction, client_id: u32, state: &mut GameState
                     // player steps out, even if they came in through a different gate.
                     let area_ref = AreaRef { zone: fixture_ref.zone, area_id: fixture_ref.area_id };
                     let to = PlayerLocation::area(area_ref.zone, area_ref.area_id);
-                    if let Err(refused) = relocate(client_id, to, Route::Outside, Some(None), state) {
+                    if let Err(refused) = relocate(client_id, to, Route::Outside, state) {
                         return refused_step(dir, refused, client_id, state);
                     }
                     state.arrive_in_area(area_ref);
@@ -140,7 +132,7 @@ pub(super) fn enter_fixture(dir: Direction, client_id: u32, state: &mut GameStat
 
     match gateway_room {
         Some(room_id) => {
-            if let Err(refused) = relocate(client_id, PlayerLocation::room(room_id), Route::Inside, Some(Some(loc)), state) {
+            if let Err(refused) = relocate(client_id, PlayerLocation::room(room_id), Route::Inside, state) {
                 return refused_step(dir, refused, client_id, state);
             }
             describe_location(client_id, state)
@@ -179,9 +171,7 @@ pub fn teleport(loc: PlayerLocation, client_id: u32, state: &mut GameState) -> S
                 format!("No area at ({},{}) id={}.\n", zone_q, zone_r, area_id),
         };
     }
-    // A building exit falls back to its own area; a remembered area from
-    // before the teleport would send the player somewhere unrelated.
-    let _ = relocate(client_id, loc, Route::Unseen, Some(None), state);
+    let _ = relocate(client_id, loc, Route::Unseen, state);
     describe_location(client_id, state)
 }
 
@@ -204,9 +194,7 @@ mod tests {
         assert_eq!(state.players[&CLIENT].core.location, PlayerLocation::room(ROOM_ID), "{out}");
         assert_eq!(goto_player("nobody", CLIENT, &mut state), "'Nobody' is not online.\n");
         assert_eq!(goto_player("tester", CLIENT, &mut state), "That's you.\n");
-        state.players.get_mut(&CLIENT).unwrap().last_area = Some(start_loc());
         assert_eq!(goto_player("ash", CLIENT, &mut state), "You are already where Ash is.\n");
-        assert!(state.players[&CLIENT].last_area.is_some(), "nothing moved, nothing forgotten");
     }
 
     #[test]
@@ -297,21 +285,9 @@ mod tests {
     // --- gateways and visits ---
 
     #[test]
-    fn teleport_forgets_the_area_a_building_was_entered_from() {
+    fn after_a_teleport_inside_the_way_out_leads_to_the_gate() {
         let mut state = make_state();
-        state.players.get_mut(&CLIENT).unwrap().last_area = Some(start_loc());
         teleport(PlayerLocation::room(ROOM_ID), CLIENT, &mut state);
-        assert_eq!(state.players[&CLIENT].last_area, None);
-        execute(Command::Go(Direction::South), CLIENT, &mut state);
-        assert_eq!(state.players[&CLIENT].core.location, PlayerLocation::area(HexCoord::new(0, 0), 2));
-    }
-
-    #[test]
-    fn leaving_a_building_ignores_a_remembered_area_that_no_longer_exists() {
-        let mut state = make_state();
-        state.players.get_mut(&CLIENT).unwrap().last_area =
-            Some(PlayerLocation::area(HexCoord::new(7, 7), 9));
-        state.players.get_mut(&CLIENT).unwrap().core.location = PlayerLocation::room(ROOM_ID);
         execute(Command::Go(Direction::South), CLIENT, &mut state);
         assert_eq!(state.players[&CLIENT].core.location, PlayerLocation::area(HexCoord::new(0, 0), 2));
     }
@@ -319,11 +295,9 @@ mod tests {
     #[test]
     fn leaving_by_a_different_gate_steps_out_at_that_gate() {
         let mut state = make_state();
-        state.players.get_mut(&CLIENT).unwrap().last_area = Some(start_loc());
         state.players.get_mut(&CLIENT).unwrap().core.location = PlayerLocation::room(ROOM_ID);
         execute(Command::Go(Direction::South), CLIENT, &mut state);
         assert_eq!(state.players[&CLIENT].core.location, PlayerLocation::area(HexCoord::new(0, 0), 2));
-        assert_eq!(state.players[&CLIENT].last_area, None);
     }
 
     #[test]
@@ -368,26 +342,16 @@ mod tests {
         assert_eq!(state.world.get_area(area2).unwrap().evolution.visit_count, 2);
     }
 
-    // --- last_area tracking ---
+    // --- in and out of buildings ---
 
     #[test]
-    fn last_area_set_on_auto_enter() {
-        let mut state = make_state();
-        execute(Command::Go(Direction::North), CLIENT, &mut state);
-        let area2_loc = PlayerLocation::area(HexCoord::new(0, 0), 2);
-        execute(Command::Go(Direction::North), CLIENT, &mut state); // no north exit → auto-enter
-        assert_eq!(state.players[&CLIENT].last_area, Some(area2_loc));
-    }
-
-    #[test]
-    fn exit_room_via_fixture_returns_to_last_area() {
+    fn exit_room_via_fixture_returns_to_the_gate_area() {
         let mut state = make_state();
         execute(Command::Go(Direction::North), CLIENT, &mut state);
         let area2_loc = PlayerLocation::area(HexCoord::new(0, 0), 2);
         execute(Command::Go(Direction::North), CLIENT, &mut state); // no north exit → enter room
         execute(Command::Go(Direction::South), CLIENT, &mut state); // exit via fixture
         assert_eq!(state.players[&CLIENT].core.location, area2_loc);
-        assert_eq!(state.players[&CLIENT].last_area, None); // consumed
     }
 
     // --- teleport ---

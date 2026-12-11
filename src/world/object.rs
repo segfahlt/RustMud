@@ -167,7 +167,7 @@ pub enum ObjectFlag {
 // Weight  (encumbrance — how much it burdens the carrier)
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Weight {
     Tiny,    // coin, small tool, folded note
@@ -181,12 +181,13 @@ impl Default for Weight {
 }
 
 // ---------------------------------------------------------------------------
-// Bulk  (physical size — how much space it takes in a container or hand)
+// Volume  (size class — what it fits in, and how much room it takes)
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+/// Ordered smallest first: an item fits only in a container at least its size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum Bulk {
+pub enum Volume {
     Tiny,    // fits in a pocket: coins, pills, data chips
     Small,   // fits in a bag: knife, book, comm unit
     Medium,  // takes a slot: medkit, short sword, lantern
@@ -194,8 +195,8 @@ pub enum Bulk {
     Huge,    // barely portable: generator, crate of supplies
 }
 
-impl Default for Bulk {
-    fn default() -> Self { Bulk::Small }
+impl Default for Volume {
+    fn default() -> Self { Volume::Small }
 }
 
 // ---------------------------------------------------------------------------
@@ -310,9 +311,10 @@ pub struct ObjectTemplate {
     pub category:    ObjectCategory,
     #[serde(default)]
     pub weight:      Weight,
-    /// Physical volume — how much space it occupies in a container or hand.
-    #[serde(default)]
-    pub bulk:        Bulk,
+    /// Size class: what it fits in, and how much room it takes there.
+    /// Older files call it `bulk`.
+    #[serde(default, alias = "bulk")]
+    pub volume:      Volume,
     /// What the object is made of — drives salvage, repair, and coherence interactions.
     #[serde(default)]
     pub material:    Material,
@@ -368,7 +370,9 @@ pub struct ObjectTemplate {
 
     // --- Container fields ---
 
-    /// Maximum number of items this container can hold. 0 means it is not a container.
+    /// Room inside, in volume points (`carrying.volume` in `data/world/stats.json`);
+    /// an item fits only if it is no bigger than the container itself. 0 means
+    /// it is not a container.
     #[serde(default)]
     pub capacity: u32,
 }

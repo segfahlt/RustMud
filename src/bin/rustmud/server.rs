@@ -143,12 +143,12 @@ pub(super) async fn run(mut state: GameState, mut save: WorldSave, ai: AiRunner)
         let stream = tokio::select! {
             s = connect_with_retry() => s,
             _ = &mut ctrl_c => {
-                do_save(&state, &sessions, &mut save, false);
+                final_save(&state, &sessions, &mut save, false);
                 eprintln!("State saved. Shutting down.");
                 break 'outer;
             }
             _ = sigterm.recv() => {
-                do_save(&state, &sessions, &mut save, false);
+                final_save(&state, &sessions, &mut save, false);
                 eprintln!("SIGTERM received. State saved. Shutting down.");
                 break 'outer;
             }
@@ -163,13 +163,13 @@ pub(super) async fn run(mut state: GameState, mut save: WorldSave, ai: AiRunner)
                 biased;
 
                 _ = &mut ctrl_c => {
-                    do_save(&state, &sessions, &mut save, false);
+                    final_save(&state, &sessions, &mut save, false);
                     eprintln!("State saved. Shutting down.");
                     break 'outer;
                 }
 
                 _ = sigterm.recv() => {
-                    do_save(&state, &sessions, &mut save, false);
+                    final_save(&state, &sessions, &mut save, false);
                     eprintln!("SIGTERM received. State saved. Shutting down.");
                     break 'outer;
                 }
@@ -189,12 +189,12 @@ pub(super) async fn run(mut state: GameState, mut save: WorldSave, ai: AiRunner)
                 Some(signal) = signal_rx.recv() => {
                     match signal {
                         Signal::Reboot => {
-                            do_save(&state, &sessions, &mut save, false);
+                            final_save(&state, &sessions, &mut save, false);
                             eprintln!("Rebooting game...");
                             std::process::exit(0);
                         }
                         Signal::RebootRefresh => {
-                            do_save(&state, &sessions, &mut save, true);
+                            final_save(&state, &sessions, &mut save, true);
                             send(&mut writer, GatewayMsg::DisconnectAll {
                                 message: "Game is rebooting. Reconnect to continue.".to_string(),
                             }).await;
@@ -202,7 +202,7 @@ pub(super) async fn run(mut state: GameState, mut save: WorldSave, ai: AiRunner)
                             std::process::exit(0);
                         }
                         Signal::Shutdown => {
-                            do_save(&state, &sessions, &mut save, false);
+                            final_save(&state, &sessions, &mut save, false);
                             send(&mut writer, GatewayMsg::Shutdown).await;
                             eprintln!("Shutting down.");
                             std::process::exit(0);
@@ -211,7 +211,18 @@ pub(super) async fn run(mut state: GameState, mut save: WorldSave, ai: AiRunner)
                 }
 
                 Some(done) = auth_rx.recv() => {
+                    let client_id = done.client_id;
                     on_auth_done(done, &mut state, &mut sessions, &mut writer, &auth_tx).await;
+                    // Typed-ahead lines go on only past the password prompts: never
+                    // into a password prompt, where they would count as a guess. A
+                    // line may itself lead back to one, so check before each.
+                    for line in auth_tx.take_held(client_id) {
+                        if !sessions.get(&client_id).is_some_and(|s| !s.asks_for_credentials()) {
+                            break;
+                        }
+                        handle_msg(GameMsg::Input { client_id, line }, &mut state, &mut sessions, &mut writer,
+                                   &signal_tx, &auth_tx).await;
+                    }
                     auth_tx.forget_gone(&sessions);
                     send_outbox(&mut state, &mut writer).await;
                     send_gmcp(&mut state, &mut writer).await;

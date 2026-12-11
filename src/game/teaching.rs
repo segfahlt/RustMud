@@ -38,30 +38,42 @@ impl Lessons {
         self.sessions.is_empty() && self.offers.is_empty()
     }
 
-    fn offer(&mut self, session: Session) {
-        self.offers.insert(session.student, session);
+    /// Records an offer; returns the one it replaces.
+    fn offer(&mut self, session: Session) -> Option<Session> {
+        self.offers.insert(session.student, session)
+    }
+
+    fn has_offer_involving(&self, client_id: u32) -> bool {
+        self.offers.iter().any(|(to, x)| *to == client_id || x.teacher == client_id)
     }
 
     fn take_offer(&mut self, student: u32) -> Option<Session> {
         self.offers.remove(&student)
     }
 
-    fn start(&mut self, session: Session) {
+    /// Starts a lesson; returns the lesson in the same skill it replaces.
+    fn start(&mut self, session: Session) -> Option<Session> {
+        let old = self.find(session.student, &session.skill).cloned();
         self.end(session.student, &session.skill);
         self.sessions.push(session);
+        old
     }
 
     fn end(&mut self, student: u32, skill: &str) {
         self.sessions.retain(|x| !(x.student == student && x.skill == skill));
     }
 
-    /// Ends every lesson and offer that needs this player; returns the lessons.
-    fn end_all(&mut self, client_id: u32) -> Vec<Session> {
-        self.offers.retain(|to, x| *to != client_id && x.teacher != client_id);
+    /// Ends every lesson and offer that needs this player; returns the
+    /// lessons and the offers.
+    fn end_all(&mut self, client_id: u32) -> (Vec<Session>, Vec<Session>) {
+        let (offers, kept): (HashMap<u32, Session>, HashMap<u32, Session>) = std::mem::take(&mut self.offers)
+            .into_iter()
+            .partition(|(to, x)| *to == client_id || x.teacher == client_id);
+        self.offers = kept;
         let (ended, kept) = std::mem::take(&mut self.sessions).into_iter()
             .partition(|x| x.teacher == client_id || x.student == client_id);
         self.sessions = kept;
-        ended
+        (ended, offers.into_values().collect())
     }
 
     /// Moves a player's lessons and offers to a new connection.
@@ -139,15 +151,24 @@ impl GameState {
         }
     }
 
-    /// Ends every session that needs this player, telling the other side.
+    /// Ends every session and offer that needs this player, telling the other side.
     pub(super) fn end_sessions(&mut self, client_id: u32, why: &str) {
-        let ended = self.lessons.end_all(client_id);
+        let (ended, offers) = self.lessons.end_all(client_id);
         let who = name(self, client_id);
         for x in ended {
             let other = if x.teacher == client_id { x.student } else { x.teacher };
-            let skill = self.skills_cfg.skill(&x.skill).map_or(x.skill.clone(), |d| d.name.clone());
+            let skill = self.skill_name(&x.skill);
             self.push_outbox(other, format!("{{c}}The {skill} lessons with {who} are over: {why}.{{/}}\n"));
         }
+        for x in offers {
+            let other = if x.teacher == client_id { x.student } else { x.teacher };
+            let skill = self.skill_name(&x.skill);
+            self.push_outbox(other, format!("{{c}}The offer of {skill} lessons with {who} is off: {why}.{{/}}\n"));
+        }
+    }
+
+    fn skill_name(&self, id: &str) -> String {
+        self.skills_cfg.skill(id).map_or(id.to_string(), |d| d.name.clone())
     }
 
 }
@@ -158,7 +179,7 @@ pub(super) fn cmd_teach(args: &str, client_id: u32, state: &mut GameState) -> St
         [] => teach_list(client_id, state),
         ["accept"] => teach_accept(client_id, state),
         ["stop"] => {
-            if state.lessons.involving(client_id).next().is_none() {
+            if state.lessons.involving(client_id).next().is_none() && !state.lessons.has_offer_involving(client_id) {
                 return "You are not teaching or being taught.\n".to_string();
             }
             state.end_sessions(client_id, "they stopped");
@@ -217,8 +238,12 @@ fn teach_offer(target: &str, skill: &str, client_id: u32, state: &mut GameState)
     }
     let (skill_id, skill_name) = (def.id.clone(), def.name.clone());
     let session = Session { teacher: client_id, student, skill: skill_id };
-    state.lessons.offer(session);
     let who = name(state, client_id);
+    if let Some(old) = state.lessons.offer(session).filter(|old| old.teacher != client_id) {
+        let skill = state.skill_name(&old.skill);
+        state.push_outbox(old.teacher, format!(
+            "{{c}}Your offer to teach {} {skill} is replaced by {who}'s.{{/}}\n", name(state, student)));
+    }
     state.push_outbox(student, format!("{{c}}{who} offers to teach you {skill_name}. Type 'teach accept'.{{/}}\n"));
     format!("You offer to teach {} {skill_name}.\n", name(state, student))
 }
@@ -234,7 +259,11 @@ fn teach_accept(client_id: u32, state: &mut GameState) -> String {
     let who = name(state, client_id);
     state.push_outbox(offer.teacher, format!("{{c}}{who} accepts your teaching in {skill}. Work at it together.{{/}}\n"));
     let teacher = name(state, offer.teacher);
-    state.lessons.start(offer);
+    let new_teacher = offer.teacher;
+    if let Some(old) = state.lessons.start(offer).filter(|old| old.teacher != new_teacher) {
+        state.push_outbox(old.teacher, format!(
+            "{{c}}The {skill} lessons with {who} are over: they are learning from {teacher} now.{{/}}\n"));
+    }
     format!("{{c}}{teacher} is teaching you {skill}. While you work at it together, you learn faster.{{/}}\n")
 }
 
@@ -295,6 +324,38 @@ mod tests {
         assert_eq!(teach(&mut s, CLIENT, "stop"), "You stop the lessons.\n");
         assert!(told(&mut s, ASH).contains("The Navigation lessons with Tester are over: they stopped."));
         assert_eq!(s.teacher_for(ASH, "navigation"), None);
+    }
+
+    #[test]
+    fn stop_withdraws_an_offer_not_yet_accepted() {
+        let mut s = state();
+        teach(&mut s, CLIENT, "ash navigation");
+        s.take_outbox();
+        assert_eq!(teach(&mut s, CLIENT, "stop"), "You stop the lessons.\n");
+        assert!(told(&mut s, ASH).contains("The offer of Navigation lessons with Tester is off: they stopped."));
+        assert_eq!(teach(&mut s, ASH, "accept"), "Nobody has offered to teach you.\n");
+    }
+
+    #[test]
+    fn a_replaced_teacher_is_told() {
+        const BO: u32 = 2;
+        let mut s = state();
+        s.add_player(BO, "bo", "Bo", start_loc());
+        s.players.get_mut(&BO).unwrap().skills.set_value("navigation", Tenths(700));
+        execute(Command::Group("invite bo".into()), CLIENT, &mut s);
+        execute(Command::Group("accept".into()), BO, &mut s);
+        teach(&mut s, CLIENT, "ash navigation");
+        s.take_outbox();
+        teach(&mut s, BO, "ash navigation");
+        assert!(told(&mut s, CLIENT).contains("Your offer to teach Ash Navigation is replaced by Bo's."));
+
+        teach(&mut s, CLIENT, "ash navigation");
+        teach(&mut s, ASH, "accept");
+        teach(&mut s, BO, "ash navigation");
+        s.take_outbox();
+        teach(&mut s, ASH, "accept");
+        assert!(told(&mut s, CLIENT).contains("The Navigation lessons with Ash are over: they are learning from Bo now."));
+        assert_eq!(s.teacher_for(ASH, "navigation"), Some(BO));
     }
 
     #[test]

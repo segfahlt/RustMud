@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::faction::Faction;
-use crate::world::{ObjectInstance, ObjectRegistry, PlayerLocation};
+use crate::world::{ObjectInstance, ObjectRegistry};
 use crate::world::object::EquipSlot;
 use super::core::MobCore;
 use super::Mobile;
@@ -209,8 +209,6 @@ pub struct Player {
     pub character_id: String,
     pub inventory:    Vec<ObjectInstance>,
     pub equipment:    Equipment,
-    /// The outdoor Area the player last entered a building from.
-    pub last_area:    Option<PlayerLocation>,
     /// Role names from the character file (`design/roles.md`).
     pub roles:        std::collections::BTreeSet<String>,
     /// Cached from the character file — determines who hears faction channel chat.
@@ -238,6 +236,9 @@ pub struct Player {
     pub npc_history:  std::collections::HashMap<String, crate::npcs::NpcHistory>,
     pub stats:        crate::stats::CharacterStats,
     pub skills:       crate::skills::CharacterSkills,
+    /// Saved skills that `skills.json` no longer defines: out of play, but
+    /// written back on every save so a renamed or restored skill keeps them.
+    pub unknown_skills: crate::skills::CharacterSkills,
     pub study:        crate::skills::StudyBank,
     pub taught:       crate::game::teaching::Taught,
     /// A `pointbuy` sheet in progress. Not saved: an unfinished sheet starts over.
@@ -251,7 +252,6 @@ impl Player {
             character_id: player_id.into(),
             inventory:    vec![],
             equipment:    Equipment::default(),
-            last_area:    None,
             roles:        std::collections::BTreeSet::new(),
             faction:      Faction::default(),
             preferred_page_length: None,
@@ -266,6 +266,7 @@ impl Player {
             npc_history:  std::collections::HashMap::new(),
             stats:        crate::stats::CharacterStats::default(),
             skills:       crate::skills::CharacterSkills::default(),
+            unknown_skills: crate::skills::CharacterSkills::default(),
             study:        crate::skills::StudyBank::default(),
             taught:       crate::game::teaching::Taught::default(),
             point_buy:    None,

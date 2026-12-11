@@ -721,8 +721,9 @@ impl Registry {
                         You must be well ahead of them in the skill. While you are in the\n\
                         same place, each time they use the skill for real they are far more\n\
                         likely to improve. Teaching helps only so far below your own value,\n\
-                        and only so much each day; help training gives the numbers. It ends\n\
-                        when either of you leaves the group or types teach stop.\n\
+                        and only so much each day (days start at midnight UTC); help training\n\
+                        gives the numbers. It ends when either of you leaves the group or types\n\
+                        teach stop, which also withdraws an offer not yet accepted.\n\
                         Examples: teach ash navigation, teach accept, teach stop\n\
                         See also: group, help training.",
                 parse: parse_teach,
@@ -773,9 +774,10 @@ impl Registry {
                 usage: "pointbuy [<stat> <score>|suggested|reset|done|back]",
                 description: "Choose the stats of a character made before stats existed.",
                 details: "Only for characters made before stats existed, and only once. Every\n\
-                        stat starts at 8 and can be bought up to 15; your profession adds its\n\
-                        bonus on top. suggested fills in a spread for your profession; done\n\
-                        sets the stats once every point is spent; back decides later.\n\
+                        stat starts at the same base and can be bought up to a limit (help\n\
+                        stats gives the numbers); your profession adds its bonus on top.\n\
+                        suggested fills in a spread for your profession; done sets the stats\n\
+                        once every point is spent; back decides later.\n\
                         Example: pointbuy con 14\n\
                         See also: score.",
                 parse: |rest| {

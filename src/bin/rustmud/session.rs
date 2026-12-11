@@ -4,8 +4,8 @@ use super::*;
 pub(super) enum SessionState {
     NeedUsername,
     NeedPassword        { username: String, failures: u8 },
-    /// A password hash or check is running off the game loop; input is ignored
-    /// until the `AuthDone` carrying this ticket arrives.
+    /// A password hash or check is running off the game loop; input is held
+    /// and replayed when the `AuthDone` carrying this ticket arrives.
     Authenticating { ticket: u64 },
     NeedNewPassword     { username: String },
     NeedPasswordConfirm { username: String, hash: String },
@@ -17,6 +17,15 @@ pub(super) enum SessionState {
     NeedCharName        { account_id: String, draft: Option<Box<Draft>> },
     Creating            { account_id: String, draft: Box<Draft> },
     Playing             { account_id: String, character_id: String },
+}
+
+impl SessionState {
+    /// Waiting for a username or password, or for a check of one.
+    pub(super) fn asks_for_credentials(&self) -> bool {
+        matches!(self, SessionState::NeedUsername | SessionState::NeedPassword { .. }
+            | SessionState::Authenticating { .. } | SessionState::NeedNewPassword { .. }
+            | SessionState::NeedPasswordConfirm { .. })
+    }
 }
 
 pub(super) async fn dispatch(
@@ -42,8 +51,10 @@ pub(super) async fn dispatch(
             on_username(client_id, input, writer).await,
         SessionState::NeedPassword { username, failures } =>
             on_password(client_id, input, username, failures, writer, auth_tx).await,
-        SessionState::Authenticating { ticket } =>
-            Some(SessionState::Authenticating { ticket }),
+        SessionState::Authenticating { ticket } => {
+            auth_tx.hold(client_id, input);
+            Some(SessionState::Authenticating { ticket })
+        }
         SessionState::NeedNewPassword { username } =>
             on_new_password(client_id, input, username, writer, auth_tx).await,
         SessionState::NeedPasswordConfirm { username, hash } =>
@@ -77,6 +88,20 @@ mod tests {
     use super::*;
     
     use rustmud::creation::Step;
+
+    #[test]
+    fn typed_ahead_lines_never_go_to_a_credentials_prompt() {
+        for state in [
+            SessionState::NeedUsername,
+            SessionState::NeedPassword { username: "a".into(), failures: 1 },
+            SessionState::Authenticating { ticket: 1 },
+            SessionState::NeedNewPassword { username: "a".into() },
+            SessionState::NeedPasswordConfirm { username: "a".into(), hash: "h".into() },
+        ] {
+            assert!(state.asks_for_credentials());
+        }
+        assert!(!SessionState::CharacterSelect { account_id: "a".into() }.asks_for_credentials());
+    }
 
     #[test]
     fn quit_leaves_from_any_login_prompt() {

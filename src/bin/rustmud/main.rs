@@ -19,7 +19,7 @@ use rustmud::persist::{
     backup_path, backup_world_save, character_belongs_to, character_name_taken, delete_character, remove_bound_from_saves, create_account, hash_password, load_account,
     load_character, load_player_with_fallback, load_world_save,
     migrate_character_saves, quarantine_player_save, retire_player_files, PlayerLoad, verify_password, write_account, write_character, write_player_save,
-    write_world_save, AccountFile, CharacterFile, CharacterRef, WorldSave, PLAYERS_DIR,
+    write_world_save_if_changed, AccountFile, CharacterFile, CharacterRef, WorldSave, PLAYERS_DIR,
 };
 use rustmud::proto::{GameMsg, GatewayMsg};
 use rustmud::world::loader::{flush_room_id_sequence, load_world};

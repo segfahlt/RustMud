@@ -1,4 +1,12 @@
 {
+  "carrying": {
+    "weight": {"tiny": 1, "light": 10, "medium": 30, "heavy": 100},
+    "volume": {"tiny": 1, "small": 10, "medium": 40, "large": 120, "huge": 400},
+    "base": 200,
+    "per_str": 30,
+    "per_hauling": 2,
+    "hauling_from": 0.5
+  },
   "point_buy": {
     "budget": 27,
     "base": 8,

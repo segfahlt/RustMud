@@ -8,7 +8,7 @@
       "description": "Two stamped steel tags on a bead chain, carrying a name, a blood type and a Colonial Logistics transit number. The edges are worn smooth.",
       "category": "trade_good",
       "weight": "tiny",
-      "bulk": "tiny",
+      "volume": "tiny",
       "material": "metal",
       "flags": ["CORPORATE_ISSUE"],
       "value": 2,
@@ -22,7 +22,7 @@
       "description": "A scarf of rust-red wool long enough to wrap twice around the neck. One end has been chewed by something small.",
       "category": "armor",
       "weight": "light",
-      "bulk": "small",
+      "volume": "small",
       "material": "fabric",
       "flags": ["SETTLER_MADE"],
       "value": 8,
@@ -36,7 +36,7 @@
       "description": "A sliver of dark glass from the crater rim, wrapped in copper wire and hung on a waxed cord. Held to the light, it shows a faint violet sheen that drifts across the surface when nothing else moves.",
       "category": "trade_good",
       "weight": "tiny",
-      "bulk": "tiny",
+      "volume": "tiny",
       "material": "crystal",
       "flags": ["SETTLER_MADE"],
       "value": 25,
@@ -50,7 +50,7 @@
       "description": "A whistle cut from a spiral bay shell, its single note pitched high enough to carry across open water. The inside of the shell is a pearly green.",
       "category": "tool",
       "weight": "tiny",
-      "bulk": "tiny",
+      "volume": "tiny",
       "material": "alien_organic",
       "flags": ["SETTLER_MADE"],
       "value": 6,
@@ -64,7 +64,7 @@
       "description": "A simple gold ring, thin from years of wear. The inside is engraved with two sets of initials and a date on a calendar nobody here uses.",
       "category": "trade_good",
       "weight": "tiny",
-      "bulk": "tiny",
+      "volume": "tiny",
       "material": "metal",
       "flags": ["EARTH_ORIGIN"],
       "value": 90,
@@ -78,7 +78,7 @@
       "description": "A machine washer filed round and polished until it shines. Engineering Bay apprentices make them from offcuts and give them away.",
       "category": "trade_good",
       "weight": "tiny",
-      "bulk": "tiny",
+      "volume": "tiny",
       "material": "metal",
       "flags": ["SETTLER_MADE"],
       "value": 3,
@@ -92,7 +92,7 @@
       "description": "A ring ground from a single piece of dark crater glass. It is cool to the touch and stays cool, and a thread of violet light seems to circle inside it.",
       "category": "trade_good",
       "weight": "tiny",
-      "bulk": "tiny",
+      "volume": "tiny",
       "material": "crystal",
       "flags": ["SETTLER_MADE"],
       "value": 40,
@@ -106,7 +106,7 @@
       "description": "A brushed titanium ring engraved with the Corporate logo and a single star for one year planetside. There is room on the band for a great many more stars.",
       "category": "trade_good",
       "weight": "tiny",
-      "bulk": "tiny",
+      "volume": "tiny",
       "material": "metal",
       "flags": ["CORPORATE_ISSUE"],
       "value": 30,
@@ -120,7 +120,7 @@
       "description": "A broad belt of dark leather with a plain steel buckle. Extra holes have been punched in it with something not quite round.",
       "category": "armor",
       "weight": "light",
-      "bulk": "small",
+      "volume": "small",
       "material": "organic",
       "flags": ["EARTH_ORIGIN"],
       "value": 10,
@@ -134,12 +134,12 @@
       "description": "A canvas pouch on a webbing belt, closed with a brass snap. Room for a few small things.",
       "category": "container",
       "weight": "light",
-      "bulk": "small",
+      "volume": "small",
       "material": "fabric",
       "flags": ["EARTH_ORIGIN"],
       "value": 8,
       "equip_slot": "waist",
-      "capacity": 3
+      "capacity": 30
     },
     {
       "id": "hip_holster",
@@ -149,12 +149,12 @@
       "description": "A moulded polymer holster on a duty belt, with a thumb-break strap over the top. It fits one pistol.",
       "category": "container",
       "weight": "light",
-      "bulk": "small",
+      "volume": "small",
       "material": "composite",
       "flags": ["CORPORATE_ISSUE"],
       "value": 15,
       "equip_slot": "waist",
-      "capacity": 1
+      "capacity": 10
     },
     {
       "id": "tool_belt",
@@ -164,12 +164,12 @@
       "description": "A heavy leather belt hung with loops and pockets for tools. The leather is black with grease where hands go most often.",
       "category": "container",
       "weight": "medium",
-      "bulk": "medium",
+      "volume": "medium",
       "material": "organic",
       "flags": ["SETTLER_MADE"],
       "value": 18,
       "equip_slot": "waist",
-      "capacity": 4
+      "capacity": 80
     },
     {
       "id": "reedcloth_sash",
@@ -179,7 +179,7 @@
       "description": "A long sash woven from split reedgrass and dyed a deep blue with something from the bay. The dye has not faded at all.",
       "category": "armor",
       "weight": "tiny",
-      "bulk": "small",
+      "volume": "small",
       "material": "alien_organic",
       "flags": ["SETTLER_MADE"],
       "value": 12,
@@ -193,12 +193,12 @@
       "description": "A frameless backpack of brown canvas with leather straps and a drawstring top. An Earth university crest has been mostly picked off the flap.",
       "category": "container",
       "weight": "light",
-      "bulk": "medium",
+      "volume": "medium",
       "material": "fabric",
       "flags": ["EARTH_ORIGIN"],
       "value": 25,
       "equip_slot": "back",
-      "capacity": 8
+      "capacity": 200
     },
     {
       "id": "field_pack",
@@ -208,12 +208,12 @@
       "description": "A grey composite-framed pack with a rolltop seal and a hip belt. The Corporate logo on the lid glows faintly in the dark.",
       "category": "container",
       "weight": "medium",
-      "bulk": "large",
+      "volume": "large",
       "material": "composite",
       "flags": ["CORPORATE_ISSUE", "CLOSEABLE"],
       "value": 60,
       "equip_slot": "back",
-      "capacity": 10
+      "capacity": 360
     },
     {
       "id": "reed_creel",
@@ -223,12 +223,12 @@
       "description": "A fishing basket of woven reedgrass with a hinged lid and a shoulder strap. It smells strongly of the bay. Something has scratched a tally of marks on the lid.",
       "category": "container",
       "weight": "light",
-      "bulk": "medium",
+      "volume": "medium",
       "material": "alien_organic",
       "flags": ["SETTLER_MADE"],
       "value": 15,
       "equip_slot": "back",
-      "capacity": 5
+      "capacity": 120
     },
     {
       "id": "back_scabbard",
@@ -238,12 +238,12 @@
       "description": "A long leather scabbard on a diagonal strap, sized for a machete or a short blade. The throat is reinforced with a strip of scrap aluminium.",
       "category": "container",
       "weight": "light",
-      "bulk": "medium",
+      "volume": "medium",
       "material": "organic",
       "flags": ["SETTLER_MADE"],
       "value": 12,
       "equip_slot": "back",
-      "capacity": 1
+      "capacity": 40
     }
   ]
 }

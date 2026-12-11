@@ -13,8 +13,9 @@ impl GameState {
         p.taught = saved.map(|cs| cs.taught.clone()).unwrap_or_default();
         match saved.and_then(|cs| cs.skills.clone()) {
             Some(mut skills) => {
-                for id in skills.retain_known(|id| cfg.skill(id).is_some()) {
-                    eprintln!("Dropped unknown skill '{id}' from {}'s saved skills", p.character_id);
+                p.unknown_skills = skills.split_unknown(|id| cfg.skill(id).is_some());
+                for id in p.unknown_skills.ids() {
+                    eprintln!("Kept unknown skill '{id}' aside in {}'s save", p.character_id);
                 }
                 p.skills = skills;
                 false
@@ -202,7 +203,7 @@ mod tests {
     }
 
     #[test]
-    fn unknown_saved_skills_are_dropped_at_login() {
+    fn unknown_saved_skills_are_out_of_play_but_kept_in_the_save() {
         let mut s = state();
         s.players.get_mut(&CLIENT).unwrap().skills.set_value("juggling", Tenths(300));
         let cs = s.snapshot_character(CLIENT).unwrap();
@@ -210,7 +211,11 @@ mod tests {
         fresh.restore_skills(CLIENT, Some(&cs));
         let p = &fresh.players[&CLIENT];
         assert!(!p.skills.has("juggling"));
-        assert_eq!(p.skills.total(), 500);
+        assert_eq!(p.skills.total(), 500, "an unknown skill counts toward nothing");
+
+        let saved = fresh.snapshot_character(CLIENT).unwrap().skills.unwrap();
+        assert_eq!(saved.value("juggling"), Tenths(300), "a later save still has it");
+        assert_eq!(saved.value("melee"), Tenths(200));
     }
 
     #[test]

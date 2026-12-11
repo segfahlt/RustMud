@@ -135,9 +135,20 @@ pub(super) fn cmd_get(target: &str, client_id: u32, state: &mut GameState) -> St
             }
         }
         Some((idx, mut obj, short, stackable)) => {
+            let (room, each) = {
+                let carry = &state.stats_cfg.carrying;
+                let Some(p) = state.players.get(&client_id) else { return String::new() };
+                let registry = &state.world.object_registry;
+                let one = ObjectInstance { quantity: 1, ..obj.clone() };
+                (carry.limit(p).saturating_sub(carry.load(p, registry)), carry.weight_of(&one, registry))
+            };
+            if each > room {
+                return too_heavy(&short, client_id, state);
+            }
             if stackable {
                 let available = obj.quantity;
-                let taking = if qty_req == 0 { available } else { qty_req.min(available) };
+                let wanted = if qty_req == 0 { available } else { qty_req.min(available) };
+                let taking = room.checked_div(each).map_or(wanted, |n| wanted.min(n));
                 let remaining = available - taking;
 
                 if remaining > 0 {
@@ -186,11 +197,15 @@ pub(super) fn cmd_get(target: &str, client_id: u32, state: &mut GameState) -> St
                 }
                 let player = state.players.get_mut(&client_id).unwrap();
                 add_stacked(&mut player.inventory, obj, &state.world.object_registry);
-                if taking == 1 {
+                let mut out = if taking == 1 {
                     format!("You pick up {}.\n", short)
                 } else {
                     format!("You pick up {} x{}.\n", short, taking)
+                };
+                if taking < wanted {
+                    out.push_str("That is as many as you can carry.\n");
                 }
+                out
             } else {
                 // Non-stackable: remove whole object, push to inventory.
                 match loc {
@@ -223,6 +238,14 @@ pub(super) fn cmd_get(target: &str, client_id: u32, state: &mut GameState) -> St
             }
         }
     }
+}
+
+/// The refusal for something that would take the player over their limit.
+pub(super) fn too_heavy(short: &str, client_id: u32, state: &GameState) -> String {
+    let Some(p) = state.players.get(&client_id) else { return String::new() };
+    let carry = &state.stats_cfg.carrying;
+    format!("You can't carry {short} as well. You carry {} of the {} you can manage.\n",
+        crate::carrying::kg(carry.load(p, &state.world.object_registry)), crate::carrying::kg(carry.limit(p)))
 }
 
 pub(super) fn cmd_drop(target: &str, client_id: u32, state: &mut GameState) -> String {
@@ -365,10 +388,14 @@ pub(super) fn cmd_inventory(client_id: u32, state: &GameState) -> String {
         Some(p) => p,
         None    => return String::new(),
     };
-    if player.inventory.is_empty() {
-        return "You are carrying nothing.\n".to_string();
-    }
     let registry = &state.world.object_registry;
+    let carry = &state.stats_cfg.carrying;
+    // Worn things count too, so the line shows even with empty hands.
+    let load = format!("{{c}}Load:{{/}} {} of the {} you can carry.\n",
+        crate::carrying::kg(carry.load(player, registry)), crate::carrying::kg(carry.limit(player)));
+    if player.inventory.is_empty() {
+        return format!("You are carrying nothing.\n{load}");
+    }
     let mut out = "You are carrying:\n".to_string();
     for obj in &player.inventory {
         let name = obj.short(registry);
@@ -386,6 +413,7 @@ pub(super) fn cmd_inventory(client_id: u32, state: &GameState) -> String {
             out.push_str(&format!("  {} ({}){}\n", name, obj.condition.colored_label(), tag));
         }
     }
+    out.push_str(&load);
     out
 }
 
@@ -435,6 +463,19 @@ mod tests {
         state.world.get_area_mut(start).unwrap().objects.clear();
         state.world.get_area_mut(start).unwrap().objects.push(dated(ObjectInstance::new("scrap")));
         assert!(state.world.decay_dropped(crate::clock::game_days(10), crate::clock::game_days(2)).is_empty());
+    }
+
+    #[test]
+    fn pickups_stop_at_the_carry_limit_and_inventory_shows_the_load() {
+        let mut state = make_state_with_stackables();
+        state.players.get_mut(&CLIENT).unwrap().stats.abilities.str = 0;
+        state.stats_cfg.carrying.base = 25;
+        let (out, _) = execute(Command::Get("scrap".into()), CLIENT, &mut state);
+        assert_eq!(out, "You pick up scrap metal x2.\nThat is as many as you can carry.\n", "1 kg each, 2.5 kg allowed");
+        let (out, _) = execute(Command::Get("scrap".into()), CLIENT, &mut state);
+        assert_eq!(out, "You can't carry scrap metal as well. You carry 2.0 kg of the 2.5 kg you can manage.\n");
+        let (out, _) = execute(Command::Inventory, CLIENT, &mut state);
+        assert!(out.ends_with("{c}Load:{/} 2.0 kg of the 2.5 kg you can carry.\n"), "{out}");
     }
 
     #[test]

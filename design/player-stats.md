@@ -136,9 +136,9 @@ gives 134.
 
 - **Defense:** 10 + DEX modifier + armour.
 - **Initiative:** DEX modifier + Tactics bonus.
-- **Carrying capacity:** from STR and the Hauling skill, measured against the
-  object weight categories that already exist (`tiny`, `light`, `medium`,
-  `heavy`). Units are decided with encumbrance.
+- **Carrying capacity:** built 2026-12-09: 20 kg + 3 kg × STR + 0.2 kg per
+  point of Hauling, against weights per class (`carrying` in
+  `data/world/stats.json`; `design/objects.md`, "Weight / Encumbrance").
 
 ---
 

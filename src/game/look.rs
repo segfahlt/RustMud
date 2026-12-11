@@ -331,7 +331,7 @@ fn close_details(obj: &ObjectInstance, place: Found, client_id: u32, state: &Gam
     if tmpl.state_lines.is_some() {
         return String::new();
     }
-    let size = format!("{} and {}, in {} condition", bulk_word(&tmpl.bulk), weight_word(&tmpl.weight), obj.condition.label());
+    let size = format!("{} and {}, in {} condition", volume_word(&tmpl.volume), weight_word(&tmpl.weight), obj.condition.label());
     let mut out = match tmpl.material {
         crate::world::object::Material::Unknown => format!("{{c}}{}.{{/}}\n", capitalize(&size)),
         ref m => format!("{{c}}Made of {}; {size}.{{/}}\n", material_word(m)),
@@ -344,6 +344,15 @@ fn close_details(obj: &ObjectInstance, place: Found, client_id: u32, state: &Gam
         if obj.contents.is_empty() {
             out.push_str("It is empty.\n");
         } else {
+            let carry = &state.stats_cfg.carrying;
+            let used = obj.contents.iter().fold(0u64, |v, o| v + u64::from(carry.volume_of(o, registry)));
+            let full = used * 100 / u64::from(tmpl.capacity.max(1));
+            out.push_str(&format!("It is {}.\n", match full {
+                100.. => "full",
+                75..  => "nearly full",
+                25..  => "partly full",
+                _     => "mostly empty",
+            }));
             out.push_str("Inside:\n");
             for inner in &obj.contents {
                 let name = plain_name(inner.short(registry));
@@ -380,8 +389,8 @@ fn material_word(m: &crate::world::object::Material) -> &'static str {
     }
 }
 
-fn bulk_word(b: &crate::world::object::Bulk) -> &'static str {
-    use crate::world::object::Bulk::*;
+fn volume_word(b: &crate::world::object::Volume) -> &'static str {
+    use crate::world::object::Volume::*;
     match b {
         Tiny   => "pocket-sized",
         Small  => "small",

@@ -1,4 +1,5 @@
 use super::*;
+use crate::carrying::Misfit;
 
 /// Where a container named by a player is: something they carry, or a personal
 /// locker in the room whose contents are theirs alone.
@@ -141,6 +142,7 @@ pub(super) fn cmd_put_in(item: &str, container: &str, client_id: u32, state: &mu
         Err(e)    => return e.message(container),
     };
     let registry = &state.world.object_registry;
+    let carry = &state.stats_cfg.carrying;
     let Some(player) = state.players.get_mut(&client_id) else { return String::new() };
     let con_idx = match at { ContainerAt::Carried(i) => Some(i), _ => None };
 
@@ -158,20 +160,36 @@ pub(super) fn cmd_put_in(item: &str, container: &str, client_id: u32, state: &mu
         return format!("{} is closed.\n", capitalize(&label));
     }
     let held = contents(player, at);
-    if held.len() >= con_tmpl.capacity as usize && merge_target(held, &player.inventory[item_idx], registry).is_none() {
-        return format!("{} is full.\n", capitalize(&label));
+    let item = &player.inventory[item_idx];
+    let fitting = carry.how_many_fit(&con_tmpl, held, item, registry);
+    if fitting == 0 {
+        return match carry.fits(&con_tmpl, held, item, registry) {
+            Err(Misfit::TooBig) => format!("{} is too big for {}.\n", capitalize(item.short(registry)), label),
+            _                   => format!("There is no room for {} in {}.\n", item.short(registry), label),
+        };
     }
-
-    let item_obj = player.inventory.remove(item_idx);
+    let (item_obj, partly) = if fitting < item.quantity {
+        player.inventory[item_idx].quantity -= fitting;
+        let part = ObjectInstance { id: uuid::Uuid::new_v4().to_string(), quantity: fitting,
+                                    ..player.inventory[item_idx].clone() };
+        (part, true)
+    } else {
+        (player.inventory.remove(item_idx), false)
+    };
     let item_short = item_obj.short(registry).to_string();
+    let put_qty = item_obj.quantity;
     // Removing the item shifts a carried container that came after it.
     let at = match at {
-        ContainerAt::Carried(c) if item_idx < c => ContainerAt::Carried(c - 1),
-        other                                   => other,
+        ContainerAt::Carried(c) if item_idx < c && !partly => ContainerAt::Carried(c - 1),
+        other                                              => other,
     };
     add_stacked(contents_mut(player, at), item_obj, registry);
 
-    format!("You put {} in {}.\n", item_short, label)
+    if partly {
+        format!("You put {item_short} x{put_qty} in {label}; there is no room for the rest.\n")
+    } else {
+        format!("You put {} in {}.\n", item_short, label)
+    }
 }
 
 /// Which contents a `get ... from` takes.
@@ -221,25 +239,21 @@ pub(super) fn take_from(take: Take, container: &str, client_id: u32, state: &mut
         return format!("{} is closed.\n", capitalize(&label));
     }
 
-    let count = contents(player, at).len();
-    let taken: Vec<ObjectInstance> = match take {
+    let held = contents(player, at);
+    let count = held.len();
+    // Places in the container, in order, of what is taken.
+    let picked: Vec<usize> = match take {
         Take::All | Take::Nth(_) if count == 0 => return format!("{} is empty.\n", capitalize(&label)),
-        Take::All => std::mem::take(contents_mut(player, at)),
+        Take::All => (0..count).collect(),
         Take::Nth(n) if n == 0 || n > count =>
             return format!("{} holds items 1 to {}.\n", capitalize(&label), count),
-        Take::Nth(n) => vec![contents_mut(player, at).remove(n - 1)],
-        Take::First(name) => {
-            let idx = best_match(contents(player, at), name, registry);
-            match idx {
-                Some(i) => vec![contents_mut(player, at).remove(i)],
-                None    => return format!("There's no '{}' in {}.\n", name, label),
-            }
-        }
+        Take::Nth(n) => vec![n - 1],
+        Take::First(name) => match best_match(held, name, registry) {
+            Some(i) => vec![i],
+            None    => return format!("There's no '{}' in {}.\n", name, label),
+        },
         Take::Every(text) => {
-            let (matched, kept): (Vec<_>, Vec<_>) = std::mem::take(contents_mut(player, at))
-                .into_iter()
-                .partition(|obj| name_contains(obj, registry, text));
-            *contents_mut(player, at) = kept;
+            let matched: Vec<usize> = (0..count).filter(|&i| name_contains(&held[i], registry, text)).collect();
             if matched.is_empty() {
                 return format!("Nothing in {} is called '{}'.\n", label, text);
             }
@@ -247,8 +261,38 @@ pub(super) fn take_from(take: Take, container: &str, client_id: u32, state: &mut
         }
     };
 
+    // Out of the locker is the only way here to carry more: from a carried or
+    // worn container the weight is on the player already. What is refused, or
+    // the rest of a stack, stays where it was, so the numbers in `look in` hold.
+    let carry = &state.stats_cfg.carrying;
+    let from_locker = matches!(at, ContainerAt::Locker);
     let mut out = String::new();
-    for mut obj in taken {
+    let mut gone = 0;
+    for i in picked {
+        let i = i - gone;
+        let mut partly = false;
+        let mut obj = if from_locker {
+            let held = contents(player, at)[i].clone();
+            let room = carry.limit(player).saturating_sub(carry.load(player, registry));
+            let each = carry.weight_of(&ObjectInstance { quantity: 1, ..held.clone() }, registry);
+            let fits = if held.quantity > 1 { room.checked_div(each).unwrap_or(held.quantity) } else { 0 };
+            if carry.weight_of(&held, registry) <= room {
+                gone += 1;
+                contents_mut(player, at).remove(i)
+            } else if fits > 0 {
+                contents_mut(player, at)[i].quantity -= fits;
+                partly = true;
+                ObjectInstance { id: uuid::Uuid::new_v4().to_string(), quantity: fits, ..held }
+            } else {
+                out.push_str(&format!("You can't carry {} as well. You carry {} of the {} you can manage.\n",
+                    held.short(registry), crate::carrying::kg(carry.load(player, registry)),
+                    crate::carrying::kg(carry.limit(player))));
+                continue;
+            }
+        } else {
+            gone += 1;
+            contents_mut(player, at).remove(i)
+        };
         if obj.bound_to.is_none() && registry.get(&obj.template_id).is_some_and(|t| t.is_bonded_flag()) {
             obj.bound_to = Some(player.character_id.clone());
         }
@@ -256,6 +300,9 @@ pub(super) fn take_from(take: Take, container: &str, client_id: u32, state: &mut
             out.push_str(&format!("You take {} x{} from {}.\n", obj.short(registry), obj.quantity, label));
         } else {
             out.push_str(&format!("You take {} from {}.\n", obj.short(registry), label));
+        }
+        if partly {
+            out.push_str("That is as many as you can carry.\n");
         }
         add_stacked(&mut player.inventory, obj, registry);
     }
@@ -534,10 +581,19 @@ mod tests {
         assert!(out.contains("swings open"), "the carried pebble is named 'lockpicks'; got: {out}");
     }
 
+    /// Stackable pebbles that weigh and take next to nothing.
+    fn tiny_pebbles(state: &mut GameState) {
+        let pebble = state.world.object_registry.get_mut("pebble").unwrap();
+        pebble.flags = vec![ObjectFlag::Stackable];
+        pebble.weight = crate::world::object::Weight::Tiny;
+        pebble.volume = crate::world::object::Volume::Tiny;
+    }
+
     #[test]
     fn stacks_taken_from_the_locker_merge_with_carried_ones() {
         let mut state = make_state_with_locker();
-        state.world.object_registry.get_mut("pebble").unwrap().flags = vec![ObjectFlag::Stackable];
+        tiny_pebbles(&mut state);
+        state.world.object_registry.get_mut("locker").unwrap().capacity = 200;
         let p = state.players.get_mut(&CLIENT).unwrap();
         p.inventory.retain(|o| o.template_id != "pebble");
         p.inventory.push(ObjectInstance::new_stack("pebble", 20));
@@ -647,20 +703,66 @@ mod tests {
     }
 
     #[test]
-    fn a_full_locker_still_takes_more_of_a_stack_it_holds() {
+    fn a_stack_goes_in_as_far_as_there_is_room() {
         let mut state = make_state_with_locker();
-        state.world.object_registry.get_mut("pebble").unwrap().flags = vec![ObjectFlag::Stackable];
+        tiny_pebbles(&mut state);
         let p = state.players.get_mut(&CLIENT).unwrap();
+        p.inventory.retain(|o| o.template_id != "pebble");
+        p.inventory.push(ObjectInstance::new_stack("pebble", 8));
         p.locker = vec![ObjectInstance::new("bag"), ObjectInstance::new_stack("pebble", 5)];
         let (out, _) = execute(Command::PutIn { item: "pebble".into(), container: "locker".into() }, CLIENT, &mut state);
-        assert_eq!(out, "You put a pebble in your locker.\n");
-        assert_eq!(state.players[&CLIENT].locker[1].quantity, 6);
+        assert_eq!(out, "You put a pebble x5 in your locker; there is no room for the rest.\n");
+        assert_eq!(state.players[&CLIENT].locker[1].quantity, 10, "the bag's 10 and 10 pebbles fill the 20");
+        assert!(state.players[&CLIENT].inventory.iter().any(|o| o.template_id == "pebble" && o.quantity == 3));
+        let (out, _) = execute(Command::PutIn { item: "pebble".into(), container: "locker".into() }, CLIENT, &mut state);
+        assert_eq!(out, "There is no room for a pebble in your locker.\n");
+    }
+
+    #[test]
+    fn something_bigger_than_the_container_does_not_go_in() {
+        let mut state = make_state_with_container();
+        state.world.object_registry.get_mut("pebble").unwrap().volume = crate::world::object::Volume::Large;
+        let (out, _) = execute(Command::PutIn { item: "pebble".into(), container: "bag".into() }, CLIENT, &mut state);
+        assert_eq!(out, "A pebble is too big for a canvas bag.\n");
+    }
+
+    #[test]
+    fn the_locker_gives_nothing_that_would_go_over_the_carry_limit() {
+        let mut state = make_state_with_locker();
+        state.world.object_registry.get_mut("bag").unwrap().weight = crate::world::object::Weight::Heavy;
+        state.players.get_mut(&CLIENT).unwrap().stats.abilities.str = 0;
+        let p = state.players.get_mut(&CLIENT).unwrap();
+        p.locker = vec![ObjectInstance::new("bag"), ObjectInstance::new("bag"), ObjectInstance::new("pebble")];
+        let (out, _) = execute(Command::GetFrom { item: "all".into(), container: "locker".into() }, CLIENT, &mut state);
+        assert!(out.starts_with("You can't carry a canvas bag as well. You carry 11.0 kg of the 20.0 kg"), "{out}");
+        assert!(out.contains("You take a pebble from your locker."), "{out}");
+        let ids: Vec<&str> = state.players[&CLIENT].locker.iter().map(|o| o.template_id.as_str()).collect();
+        assert_eq!(ids, ["bag", "bag"], "both bags stay");
+    }
+
+    #[test]
+    fn the_locker_gives_as_much_of_a_stack_as_can_be_carried_and_keeps_its_order() {
+        let mut state = make_state_with_locker();
+        state.world.object_registry.get_mut("pebble").unwrap().flags = vec![ObjectFlag::Stackable];
+        state.players.get_mut(&CLIENT).unwrap().stats.abilities.str = 0;
+        state.stats_cfg.carrying.base = 45;
+        let p = state.players.get_mut(&CLIENT).unwrap();
+        p.inventory.clear();
+        p.locker = vec![ObjectInstance::new_stack("pebble", 10), ObjectInstance::new("bag")];
+        let (out, _) = execute(Command::Get("1 locker".into()), CLIENT, &mut state);
+        assert_eq!(out, "You take a pebble x4 from your locker.\nThat is as many as you can carry.\n", "1 kg each, 4.5 kg allowed");
+        let p = &state.players[&CLIENT];
+        assert_eq!((p.locker[0].template_id.as_str(), p.locker[0].quantity), ("pebble", 6), "the rest stays first");
+        assert_ne!(p.locker[0].id, p.inventory[0].id, "two stacks, two ids");
+        let (out, _) = execute(Command::Get("1 locker".into()), CLIENT, &mut state);
+        assert!(out.starts_with("You can't carry a pebble as well."), "{out}");
+        assert_eq!(state.players[&CLIENT].locker[0].quantity, 6);
     }
 
     #[test]
     fn stacks_with_different_owners_stay_apart() {
         let mut state = make_state_with_locker();
-        state.world.object_registry.get_mut("pebble").unwrap().flags = vec![ObjectFlag::Stackable];
+        tiny_pebbles(&mut state);
         let mut mine = ObjectInstance::new_stack("pebble", 2);
         mine.bound_to = Some("tester".into());
         let p = state.players.get_mut(&CLIENT).unwrap();
@@ -740,7 +842,7 @@ mod tests {
         let p = state.players.get_mut(&CLIENT).unwrap();
         p.locker = vec![ObjectInstance::new("bag"), ObjectInstance::new("bag")];
         let (out, _) = execute(Command::PutIn { item: "pebble".into(), container: "locker".into() }, CLIENT, &mut state);
-        assert!(out.contains("Your locker is full"), "got: {out}");
+        assert_eq!(out, "There is no room for a pebble in your locker.\n");
     }
 
     #[test]
@@ -844,6 +946,9 @@ mod tests {
         let (out, _) = execute(Command::Examine("bag".into()), CLIENT, &mut state);
         assert!(out.contains("A sturdy canvas bag.\n{c}Small and light, in good condition.{/}\n"), "{out}");
         assert!(out.contains("Inside:\n") || out.contains("It is empty."), "a carried bag shows its contents: {out}");
+        execute(Command::PutIn { item: "pebble".into(), container: "bag".into() }, CLIENT, &mut state);
+        let (out, _) = execute(Command::Examine("bag".into()), CLIENT, &mut state);
+        assert!(out.contains("It is mostly empty.\nInside:\n  a pebble\n"), "one small pebble in room for five: {out}");
         execute(Command::Drop("bag".into()), CLIENT, &mut state);
         let (out, _) = execute(Command::Examine("bag".into()), CLIENT, &mut state);
         assert!(out.starts_with("{C}A canvas bag [here]{/}") && !out.contains("Inside") && !out.contains("pick up"),
@@ -949,7 +1054,7 @@ mod tests {
             description: "A letter.".to_string(), read: None,
             look:        None,
             category: ObjectCategory::Data,
-            weight: Default::default(), bulk: Default::default(), material: Default::default(),
+            weight: Default::default(), volume: Default::default(), material: Default::default(),
             flags: vec![], value: 0,
             equip_slot: None, health_restore: 0, consume_message: None, treatment: None, study: None, capacity: 0,
             state_lines: None, permanence: None, minimum_stage: None,
@@ -1015,7 +1120,7 @@ mod tests {
     #[test]
     fn container_full_rejects_further_items() {
         let mut state = make_state_with_container();
-        // fill the bag (capacity 5) with 5 pebbles
+        // fill the bag (room for 50) with 5 small pebbles
         for _ in 0..5 {
             state.players.get_mut(&CLIENT).unwrap().inventory.push(ObjectInstance::new("pebble"));
         }
@@ -1025,7 +1130,7 @@ mod tests {
         // One more pebble remains in inventory; try to put it in
         state.players.get_mut(&CLIENT).unwrap().inventory.push(ObjectInstance::new("pebble"));
         let (out, _) = execute(Command::PutIn { item: "pebble".to_string(), container: "bag".to_string() }, CLIENT, &mut state);
-        assert!(out.contains("full"), "got: {out}");
+        assert!(out.contains("no room"), "got: {out}");
     }
 
     // --- containers, quantities and stacks ---
@@ -1052,7 +1157,7 @@ mod tests {
     #[test]
     fn container_holding_nodrop_item_cannot_be_dropped() {
         let mut state = make_state_with_gated_items();
-        state.world.object_registry.insert("sack".to_string(), plain_template("sack", 5));
+        state.world.object_registry.insert("sack".to_string(), plain_template("sack", 50));
         state.players.get_mut(&CLIENT).unwrap().inventory.push(ObjectInstance::new("sack"));
         let (out, _) = execute(Command::PutIn { item: "key".into(), container: "sack".into() }, CLIENT, &mut state);
         assert!(out.contains("You put"), "got: {out}");

@@ -7,7 +7,7 @@
         "Your six stats are Strength, Dexterity, Constitution, Intelligence, Wisdom and Charisma. At creation each starts at {buy_base}; you spend {buy_budget} points to buy them up to {buy_max}, and your profession adds +2 to one and +1 to another.",
         "There are no levels. Stats rise through use of the skills they govern, low stats more easily than high ones. No stat goes above {stat_max}, and the six together (the stat total on the score screen) go no higher than {total_max}.",
         "Each stat shows a direction: ▲ may rise, ▼ gives up points to rising stats once the total is at its cap, ● stays as it is. Set it with 'stat <name> raise', 'lower' or 'lock'.",
-        "In the game now: stats rise as the skills they govern improve (see 'help training'), and skill checks use them, so far only Medicine's. Constitution sets your hit points and stamina. Not in the game yet: combat and carrying."
+        "In the game now: stats rise as the skills they govern improve (see 'help training'), and skill checks use them, so far only Medicine's. Constitution sets your hit points and stamina, and Strength how much you can carry ('help carrying'). Not in the game yet: combat."
       ],
       "see_also": ["modifier", "stat", "score", "pointbuy"]
     },
@@ -17,9 +17,9 @@
       "ability": "str",
       "text": [
         "Strength (STR) is physical power: hitting hard in close combat, carrying and hauling, digging and mining, and forcing things that resist.",
-        "Not in the game yet: what it governs comes with combat, carrying limits and skill checks."
+        "In the game now: each point raises how much you can carry ('help carrying'). Not in the game yet: what else it governs comes with combat and skill checks."
       ],
-      "see_also": ["stats", "modifier"]
+      "see_also": ["stats", "modifier", "carrying"]
     },
     {
       "name": "Dexterity",
@@ -88,8 +88,8 @@
         "Only real challenges count. A task more than {challenge_margin} points below your skill teaches nothing, so ground you know well stops teaching you. A skill rises at most once every {gain_cooldown} seconds.",
         "When a skill rises, one of the stats that govern it may rise by 1, a low stat much more readily than a high one.",
         "Your skills together hold at most {skill_cap} points. At the cap, a skill rises only by taking 0.1 from a skill you have set to lower ('skill <name> lower').",
-        "In the game now: walking out into the wild and between outdoor areas trains Conditioning and Navigation, most on untrodden ground, and Navigation more where the coherence field is dense. Using a medical kit or similar on a wound tests and trains Medicine. Examining a creature closely trains Xenobiology, more for creatures higher in the food chain. Study turns Insight into skill at once, up to {study_ceiling} (see 'help study'). Not in the game yet: the other skills' training, and teachers among the NPCs and places of the world.",
-        "Teaching: a player more than {teach_gap} points ahead in a skill can teach someone in their group ('help teach'). While they are in the same place, each real use of the skill is {teach_multiplier} times as likely to raise it, up to {teach_gap} points below the teacher and at most {teach_daily} points a day from teaching."
+        "In the game now: walking out into the wild and between outdoor areas trains Conditioning and Navigation, most on untrodden ground, and Navigation more where the coherence field is dense. Using a medical kit or similar on a wound tests and trains Medicine. Walking out with a heavy load trains Hauling ('help carrying'). Examining a creature closely trains Xenobiology, more for creatures higher in the food chain. Study turns Insight into skill at once, up to {study_ceiling} (see 'help study'). Not in the game yet: the other skills' training, and teachers among the NPCs and places of the world.",
+        "Teaching: a player more than {teach_gap} points ahead in a skill can teach someone in their group ('help teach'). While they are in the same place, each real use of the skill is {teach_multiplier} times as likely to raise it, up to {teach_gap} points below the teacher and at most {teach_daily} points a day from teaching (days start at midnight UTC)."
       ],
       "see_also": ["skills", "skill", "stats", "teach", "group"]
     },
@@ -97,7 +97,7 @@
       "name": "Insight",
       "keywords": [],
       "text": [
-        "Insight is what you have learned by being out in the world, ready to put into a skill. You earn one for every {insight_minutes} minutes in which you do something; idle time earns nothing. You can hold at most {insight_cap}, and nothing builds up while you are full.",
+        "Insight is what you have learned by being out in the world, ready to put into a skill. You earn one for every {insight_minutes} minutes in which you do something: move, handle things, talk, search or study. Looking, lists and settings count for nothing, and nor does doing the same thing again, except walking on to somewhere new. You can hold at most {insight_cap}, and nothing builds up while you are full.",
         "Spend it with 'study': at a PERI archive terminal on any skill except the body and field skills, {general_cost} Insight for each 0.1, or from a data chip on its own skills, {specialist_cost} for each 0.1. A datapad reads chips anywhere; a terminal reads them too. Study takes a skill no further than {study_ceiling}.",
         "Terminals stand in the Perihelion's corridor and in Firstfall's Records Room. Every new arrival's locker holds a datapad; anyone can read chips at a terminal. Printed sources, such as the colonist survival guide, need no reader."
       ],
@@ -161,6 +161,16 @@
         "Not in the game yet: Composure does not change yet."
       ],
       "see_also": ["exposure", "attunement", "wisdom"]
+    },
+    {
+      "name": "Carrying",
+      "keywords": ["weight", "load", "volume", "encumbrance", "capacity"],
+      "text": [
+        "Everything you carry or wear has a weight, and together it is your load; 'inventory' shows it against the most you can carry. That limit is {carry_base}, plus {carry_per_str} for each point of Strength and {carry_per_hauling} for each point of Hauling: {carry_at_ten} at Strength 10 with no Hauling. What would take you over it stays where it is; of a pile, you take as many as you can. Your locker does not count.",
+        "Things also have a size: tiny, small, medium, large or huge. A container holds nothing bigger than itself, so a rifle goes in a field pack or a locker but never in a belt pouch, and each container has only so much room. 'examine' a container you carry to see how full it is. A pile goes in as far as there is room; the rest stays with you.",
+        "Walking out into the wild with a load of {hauling_from}% of your limit or more trains Hauling, and the heavier the load, the more it counts."
+      ],
+      "see_also": ["inventory", "put", "get", "stats", "training"]
     }
   ]
 }
