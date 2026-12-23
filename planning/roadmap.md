@@ -149,6 +149,7 @@ Using language models to make the world feel alive and variable. All AI work liv
 - [ ] Lore oracle: a `lore` or `think` command answered in character from a curated lore document
 - [ ] Combat narration: varied prose for attacks and deaths instead of fixed templates
 - [ ] Moderation of player-written text (vendor stand names and the like) before it is saved
+- [ ] In-MUD `bot` command / AI harness: pass prompts from inside the game to a model that can help do work in the MUD (initially for admins/builders, potentially extensible later). Needs multi-turn messages + tool calling in `src/ai.rs` (bypassing `clean_reply`'s description rules), a bounded tool-call loop with cancel (`bot stop`), and execution strictly under the invoking player's permissions. Revisit with concrete requirements before designing (audience/permissions, read-only vs. write/OLC tools, step/token caps, interaction with `tools/mudplay/`). (idea, 2026-12-22)
 
 **Settled:**
 

@@ -146,11 +146,45 @@ fn spoken_words(text: &str) -> Vec<String> {
 
 /// The topic id remembered when a player asks an NPC about themselves.
 pub const SELF_TOPIC: &str = "self";
+/// The topic id remembered when a player asks an NPC what they can teach.
+pub const TEACH_TOPIC: &str = "teach";
 
 /// Every NPC answers questions about themselves with their story.
 fn asks_about_self(said: &[String]) -> bool {
     const ASKS: [&str; 7] = ["self", "yourself", "you", "your story", "your history", "your past", "who are you"];
     ASKS.contains(&said.join(" ").as_str())
+}
+
+/// NPCs with a `teaches` block answer questions about teaching.
+fn asks_about_teaching(said: &[String]) -> bool {
+    const ASKS: [&str; 9] = [
+        "teach", "teaching", "train", "training", "lessons", "learn",
+        "teach me", "what can you teach", "what do you teach",
+    ];
+    ASKS.contains(&said.join(" ").as_str())
+}
+
+fn teaching_reply(npc: &NpcTemplate, state: &GameState) -> Option<String> {
+    let teaches = npc.teaches.as_ref()?;
+    let gap = u32::from(state.skills_cfg.training.teaching.below_teacher);
+    let items: Vec<String> = teaches.skills.iter()
+        .map(|(id, &val)| {
+            let name = state.skills_cfg.skill(id).map_or(id.as_str(), |d| d.name.as_str());
+            let cap = val.saturating_sub(gap);
+            format!("{name} up to {cap}")
+        })
+        .collect();
+    if items.is_empty() {
+        return None;
+    }
+    let list = match items.as_slice() {
+        [only] => only.clone(),
+        [head @ .., last] => format!("{}, and {last}", head.join(", ")),
+        [] => return None,
+    };
+    let gate = teaches.needs.as_ref().and_then(|n| n.attunement.as_deref())
+        .map_or(String::new(), |s| format!(" You'll need {s} Attunement first."));
+    Some(format!("I can teach you {list}.{gate} Use 'learn <skill> from {}' when you're ready.", npc.id))
 }
 
 /// A topic key is heard when its words were said in a row, each whole or as
@@ -175,6 +209,13 @@ impl Listener for Answers {
     fn after(&self, ev: &Event, state: &GameState, act: &mut Actions) {
         let Some(Actor::Player(id)) = ev.actor else { return };
         let Some(npc) = state.world.npc_templates.get(&self.npc) else { return };
+        if asks_about_teaching(&spoken_words(&ev.text))
+            && let Some(text) = teaching_reply(npc, state)
+        {
+            act.npc_say(&self.npc, ev.place, text);
+            act.remember(id, &self.npc, Some(TEACH_TOPIC.to_string()));
+            return;
+        }
         let history = state.players.get(&id).and_then(|p| p.npc_history.get(&self.npc));
         let reply = Topics.reply(&Heard { npc, history, text: &ev.text, now: state.clock.now() });
         act.npc_say(&self.npc, ev.place, reply.text);
@@ -357,6 +398,7 @@ pub(crate) mod tests {
             ],
             fallback: "Can't help you with that.".into(),
             equipment: vec![],
+            teaches: None,
             persona: None,
         }
     }
@@ -688,5 +730,23 @@ pub(crate) mod tests {
         kade.short = "Kade, who guards nothing".into();
         place(&mut s, kade);
         assert_eq!(find_here(&s, PlayerLocation::room(ROOM), "guard").unwrap().id, "priya");
+    }
+
+    #[test]
+    fn asking_a_teaching_npc_about_teach_lists_skills_and_ceilings() {
+        let mut s = state();
+        s.skills_cfg = crate::skills::SkillsConfig::load(std::path::Path::new("data/world/skills.json")).unwrap();
+        let mut t = priya();
+        t.teaches = Some(crate::skills::Teaches {
+            skills: [("navigation".to_string(), 55), ("perception".to_string(), 65)].into_iter().collect(),
+            needs: Some(crate::skills::TeacherNeeds { attunement: Some("early".to_string()) }),
+        });
+        place(&mut s, t);
+        let reply = teaching_reply(s.world.npc_templates.get("priya").unwrap(), &s).unwrap();
+        assert!(reply.contains("Navigation up to 25") && reply.contains("Perception up to 35"), "{reply}");
+        assert!(reply.contains("early Attunement"), "{reply}");
+        assert!(asks_about_teaching(&spoken_words("teach")));
+        assert!(asks_about_teaching(&spoken_words("what can you teach?")));
+        assert!(!asks_about_teaching(&spoken_words("the gate")));
     }
 }

@@ -57,7 +57,7 @@ pub(super) async fn on_char_select(
             match restore_character(client_id, &char_ref.id, state, sessions, writer, false).await {
                 Ok(s) => {
                     if !takeover {
-                        report_login(client_id, state);
+                        report_login(client_id, &account_id, state);
                     }
                     send(writer, GatewayMsg::Authenticated {
                         client_id,
@@ -431,7 +431,7 @@ async fn finish_character(
 
     match restore_character(client_id, &char_id, state, sessions, writer, true).await {
         Ok(s) => {
-            report_login(client_id, state);
+            report_login(client_id, &account_id, state);
             state.outfit_new_character(client_id, &draft);
             if let Some(sheet) = &draft.stats {
                 state.start_stats(client_id, &sheet.bought);
@@ -510,11 +510,15 @@ fn named_draft(draft: Option<Box<Draft>>, name: String) -> Box<Draft> {
 
 /// Only a player choosing to enter the game is a login. A game restart
 /// re-attaches players who never left, and a takeover moves a live session.
-fn report_login(client_id: u32, state: &mut GameState) {
-    if let Some(place) = state.players.get(&client_id).map(|p| p.core.location) {
-        let login = rustmud::events::Event::player(rustmud::events::EventKind::Login, client_id, place);
-        rustmud::events::happened(state, [login]);
-    }
+fn report_login(client_id: u32, account_id: &str, state: &mut GameState) {
+    let Some((place, player_name)) = state.players.get(&client_id).map(|p| (p.core.location, p.core.name.clone())) else {
+        return;
+    };
+    let ip = state.client_ips.get(&client_id).map_or_else(|| "unknown".to_string(), |a| a.to_string());
+    let alert = format!("{{Y}}[EVENT]{{/}} Login: {{C}}{player_name}{{/}} (account: {account_id}, ip: {ip})\n");
+    state.alert_events(client_id, &alert);
+    let login = rustmud::events::Event::player(rustmud::events::EventKind::Login, client_id, place);
+    rustmud::events::happened(state, [login]);
 }
 
 #[cfg(test)]
@@ -733,7 +737,22 @@ mod tests {
     fn a_login_is_seen_by_those_nearby() {
         let mut state = state_with_player();
         state.add_player(2, "q", "Q", PlayerLocation::area(HexCoord::new(0, 0), 1));
-        report_login(2, &mut state);
+        report_login(2, "bob_acct", &mut state);
         assert_eq!(state.take_outbox(), vec![(1, "Q arrives.\n".to_string())]);
+    }
+
+    #[test]
+    fn a_login_alerts_holders_of_the_events_permission() {
+        let mut state = state_with_player();
+        state.add_player(2, "q", "Q", PlayerLocation::room(99));
+        state.add_player(3, "ev", "Ev", PlayerLocation::room(99));
+        state.players.get_mut(&3).unwrap().roles = ["dev".to_string()].into();
+        state.client_ips.insert(2, "203.0.113.42".parse().unwrap());
+        report_login(2, "bob_acct", &mut state);
+        let out = state.take_outbox();
+        assert!(out.iter().all(|(c, _)| *c != 1 && *c != 2), "plain player and self do not get alert: {out:?}");
+        let alert = out.iter().find(|(c, _)| *c == 3).map(|(_, t)| t.as_str()).expect("events holder gets alert");
+        assert!(alert.contains("[EVENT]") && alert.contains("Q") && alert.contains("bob_acct")
+            && alert.contains("203.0.113.42"), "{alert}");
     }
 }

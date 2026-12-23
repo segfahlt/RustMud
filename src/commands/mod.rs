@@ -34,10 +34,11 @@ impl Command {
     /// earns Insight. Looking, lists, settings and staff commands do not.
     pub fn acts(&self) -> bool {
         matches!(self,
-            Command::Examine(_) | Command::Go(_) | Command::Enter(_) | Command::Get(_) | Command::Drop(_)
+            Command::Examine(_) | Command::Go(_) | Command::Enter(_) | Command::Blaze(_) | Command::Get(_) | Command::Drop(_)
             | Command::Read(_) | Command::Eat(_) | Command::Drink(_) | Command::UseItem(_)
             | Command::PutIn { .. } | Command::GetFrom { .. } | Command::Open(_) | Command::Close(_)
             | Command::Wield(_) | Command::Equip(_) | Command::Remove(_) | Command::Study(_)
+            | Command::Learn(_)
             | Command::Search | Command::Group(_) | Command::Teach(_) | Command::Say(_) | Command::Yell(_)
             | Command::Whisper { .. } | Command::Tell { .. } | Command::Talk(_) | Command::Ask(_)
             | Command::Gossip(_) | Command::Ooc(_) | Command::FactionChat(_))
@@ -58,6 +59,7 @@ pub enum Command {
     LookAt(String),             // look [at] <thing>: a glance
     Go(Direction),
     Enter(Direction),           // enter <dir> — enter a fixture when area exit also exists
+    Blaze(Direction),           // blaze <dir> — forge a new trail into the wilderness
     Get(String),                // get <thing>
     Drop(String),               // drop <thing>
     Read(String),               // read <thing>
@@ -82,11 +84,20 @@ pub enum Command {
     Skills(Option<String>),     // skills [all|<group>|<era>]
     Skill { name: String, trend: crate::stats::Trend },  // skill <name> raise|lower|lock
     Study(String),              // study [<archive|chip> <skill> [insight]]
+    Learn(String),              // learn [<skill> from <teacher> [insight]]
     Search,                     // search: look for hidden things here (Perception)
     Group(String),              // group [invite <player>|accept|leave]
     Teach(String),              // teach [<player> <skill>|accept|stop]
     Set(String),                // set <player> <attribute> <value>  [set]
     Role(String),               // role [...]  [roles]
+    Players,                    // players  [roles]
+    DeleteChar { name: String, confirmed: bool }, // delchar <player> [confirm]  [shutdown]
+    SetPassword { account: String, password: String }, // set_password <account> <password>  [shutdown]
+    Password { current: String, new_password: String }, // password <current> <new>
+    Give(String),               // give [<player>] <template_id> [count]  [set]
+    OSearch(String),            // osearch <query|-flag|-cat|-mat|-slot> ...  [build]
+    MobList(String),            // moblist [here|<q> <r>]  [build]
+    MobTemplates,               // mobtemplates  [build]
     Pref { name: Option<String>, value: Option<String> },  // pref [<name> [<value>]]
     Describe(DescribeArg),                                   // describe [<facts>|retry|accept|cancel]
     Say(String),                 // say <message>            — current location only
@@ -166,9 +177,9 @@ pub fn parse(input: &str) -> Result<Command, ParseError> {
     let rest = rest.trim();
 
     let def = registry().find(&verb.to_lowercase())?;
-    // Chat and description facts keep the player's own capitalisation;
+    // Chat, description facts and passwords keep the user's own capitalisation;
     // everything else matches against lowercase names and directions.
-    if def.category == Category::Communication || def.name == "describe" {
+    if def.category == Category::Communication || def.name == "describe" || def.name == "set_password" || def.name == "password" {
         (def.parse)(rest)
     } else {
         (def.parse)(&rest.to_lowercase())
@@ -179,14 +190,33 @@ pub fn parse(input: &str) -> Result<Command, ParseError> {
 // Returns formatted help, either a full listing grouped by category,
 // or detailed info for a single command.
 
-/// Colours the label of an "Examples:" or "See also:" line in a help page.
+/// Colours labels (`Examples:`, `See also:`, `Filters:`) and option switches
+/// (`-flag`, `-cat`, `-mat`, `-slot`) in a help page.
 fn help_label(line: &str) -> String {
-    for label in ["Examples:", "Example:", "See also:"] {
+    for label in ["Examples:", "Example:", "See also:", "Filters"] {
         if let Some(rest) = line.strip_prefix(label) {
             return format!("{{c}}{label}{{/}}{rest}");
         }
     }
+    for flag in ["-flag ", "-cat  ", "-mat  ", "-slot "] {
+        if let Some(rest) = line.strip_prefix(flag) {
+            return format!("{{y}}{flag}{{/}}{rest}");
+        }
+    }
     line.to_string()
+}
+
+fn help_rule(width: usize) -> String {
+    format!("{{K}}{}{{/}}", "─".repeat(width))
+}
+
+fn colour_perm_tag(desc: &str) -> String {
+    if let Some(pos) = desc.rfind(" [")
+        && desc.ends_with(']')
+    {
+        return format!("{}{{y}}{}{{/}}", &desc[..pos], &desc[pos..]);
+    }
+    desc.to_string()
 }
 
 pub fn help_text(topic: Option<&str>) -> String {
@@ -195,11 +225,13 @@ pub fn help_text(topic: Option<&str>) -> String {
     match topic {
         Some(t) => match reg.find(t) {
             Ok(def) => {
-                let mut out = format!("{} [{}]\n  {{c}}Usage:{{/}}  {}\n", def.name, def.category.label(), def.usage);
+                let mut out = format!("{{W}}{}{{/}} {{K}}[{}]{{/}}\n{}\n",
+                    def.name, def.category.label(), help_rule(40));
+                out.push_str(&format!("  {{c}}Usage:{{/}}  {}\n", def.usage));
                 if !def.aliases.is_empty() {
                     out.push_str(&format!("  {{c}}Aliases:{{/}} {}\n", def.aliases.join(", ")));
                 }
-                out.push_str(&format!("  {}", def.description));
+                out.push_str(&format!("  {}", colour_perm_tag(def.description)));
                 if !def.details.is_empty() {
                     out.push('\n');
                     for line in def.details.lines() {
@@ -219,22 +251,26 @@ pub fn help_text(topic: Option<&str>) -> String {
                 Category::Communication,
                 Category::Admin,
             ];
-            let mut out = String::from("Available commands:\n");
+            let mut out = format!("{{W}}Available commands{{/}}\n{}\n", help_rule(76));
             for cat in &order {
-                let cmds: Vec<_> = reg.all().iter().filter(|d| &d.category == cat).collect();
+                let mut cmds: Vec<_> = reg.all().iter().filter(|d| &d.category == cat).collect();
                 if cmds.is_empty() { continue; }
-                out.push('\n');
-                out.push_str(cat.label());
-                out.push('\n');
+                cmds.sort_by_key(|d| d.name);
+                let label = cat.label();
+                let dashes = "─".repeat(74usize.saturating_sub(label.len()));
+                out.push_str(&format!("\n{{Y}}{label}{{/}} {{K}}{dashes}{{/}}\n"));
                 for def in cmds {
-                    let col = if def.aliases.is_empty() {
-                        def.name.to_string()
+                    let (plain, coloured) = if def.aliases.is_empty() {
+                        (def.name.to_string(), format!("{{C}}{}{{/}}", def.name))
                     } else {
-                        format!("{} ({})", def.name, def.aliases.join(", "))
+                        let aliases = format!("({})", def.aliases.join(", "));
+                        (format!("{} {aliases}", def.name), format!("{{C}}{}{{/}} {{K}}{aliases}{{/}}", def.name))
                     };
-                    out.push_str(&format!("  {:<20}{}\n", col, def.description));
+                    let pad = " ".repeat(20usize.saturating_sub(plain.chars().count()));
+                    out.push_str(&format!("  {coloured}{pad}{}\n", colour_perm_tag(def.description)));
                 }
             }
+            out.push_str(&format!("\n{}{{K}}Use 'help <command>' for details and examples.{{/}}\n", ""));
             out
         }
     }
@@ -286,7 +322,7 @@ mod tests {
     #[test] fn parse_close_needs_target() { assert!(matches!(parse("close"), Err(ParseError::MissingTarget(_)))); }
     #[test]
     fn full_help_list_fits_eighty_columns() {
-        let text = help_text(None);
+        let text = shown(&help_text(None));
         let wide: Vec<&str> = text.lines().filter(|l| l.chars().count() > 80).collect();
         assert!(wide.is_empty(), "{wide:?}");
     }
@@ -304,7 +340,9 @@ mod tests {
             assert!(text.lines().all(|l| l.chars().count() <= 80), "{text}");
         }
         let get = help_text(Some("get"));
-        assert!(get.starts_with("get [Items]\n  {c}Usage:{/}  get <thing>\n"), "{get}");
+        let get_plain = shown(&get);
+        assert!(get_plain.starts_with("get [Items]\n"), "{get}");
+        assert!(get.contains("\n  {c}Usage:{/}  get <thing>\n"), "{get}");
         assert!(get.contains("\n  {c}Aliases:{/} take\n") && get.contains("\n  {c}See also:{/} drop"), "{get}");
         assert!(get.contains("\n  {c}Examples:{/} get knife"), "{get}");
         assert!(!help_text(Some("drop")).contains("Aliases"), "no aliases, no line");

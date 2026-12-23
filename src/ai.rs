@@ -90,6 +90,12 @@ pub enum Purpose {
     /// A description written during character creation; `request` numbers it
     /// so a stale reply can be told apart.
     CreationDescription { request: u64 },
+    /// An outdoor area created by `blaze <direction>`.
+    BlazeArea {
+        zone:         crate::world::HexCoord,
+        from_area_id: u32,
+        dir:          crate::world::Direction,
+    },
 }
 
 #[derive(Debug, Clone)]

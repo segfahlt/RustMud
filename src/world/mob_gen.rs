@@ -163,6 +163,8 @@ pub fn generate(ctx: &GenContext, rng: &mut impl Rng) -> MonsterTemplate {
         food_chain_tier:  tier,
         generated:        true,
         equipment:        Vec::new(),
+        teaches:          None,
+        lifecycle:        None,
     }
 }
 

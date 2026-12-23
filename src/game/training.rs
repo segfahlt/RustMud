@@ -70,10 +70,14 @@ pub fn can_learn(p: &Player, def: &SkillDef, rules: &Rules) -> bool {
     (p.skills.value(&def.id) > Tenths(0) || def.untrained) && attuned_enough(p, def, rules.stats)
 }
 
+pub fn stage_reached(p: &Player, needed: &str, stats: &StatsConfig) -> bool {
+    let reached = stats.attunement_stages.iter().filter(|s| p.stats.attunement >= s.min).count();
+    stats.attunement_stages.iter().position(|s| s.name == needed).is_some_and(|i| i < reached)
+}
+
 fn attuned_enough(p: &Player, def: &SkillDef, stats: &StatsConfig) -> bool {
     let Some(needed) = &def.attunement else { return true };
-    let reached = stats.attunement_stages.iter().filter(|s| p.stats.attunement >= s.min).count();
-    stats.attunement_stages.iter().position(|s| &s.name == needed).is_some_and(|i| i < reached)
+    stage_reached(p, needed, stats)
 }
 
 /// The chance of success in percent; 0 when the skill cannot be used at all.

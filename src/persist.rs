@@ -15,6 +15,9 @@ use crate::world::evolution::Evolution;
 use crate::mob::Equipment;
 use crate::world::{MonsterTemplate, ObjectInstance, PlayerLocation};
 
+/// One permanent file per account.
+pub const ACCOUNTS_DIR: &str = "data/accounts";
+
 /// One permanent file per character: name, account, roles, appearance.
 pub const CHARS_DIR: &str = "data/characters";
 
@@ -116,6 +119,37 @@ pub struct CharacterSave {
 
 // --- World save (data/save/state.json) ---
 
+/// A live creature saved in `data/save/state.json` so its age, stage,
+/// cooldowns and lineage survive restarts (with no offline aging).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedMonster {
+    pub id:                      u32,
+    pub template_id:             String,
+    pub location:                PlayerLocation,
+    pub health:                  u32,
+    pub max_health:              u32,
+    pub age_game_secs:           f64,
+    #[serde(default)]
+    pub stage:                   crate::world::LifeStage,
+    #[serde(default)]
+    pub mate_cooldown_game_secs: f64,
+    #[serde(default)]
+    pub parent_ids:              Vec<u32>,
+}
+
+/// A player-blazed outdoor area saved in `data/save/state.json` so forged
+/// wilderness trails survive server restarts.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedArea {
+    pub zone:        crate::world::HexCoord,
+    pub id:          u32,
+    pub name:        String,
+    pub description: String,
+    pub stride:      u32,
+    pub offset:      u32,
+    pub exits:       HashMap<crate::world::Direction, crate::world::AreaRef>,
+}
+
 #[derive(Debug, Serialize, Deserialize, Default)]
 pub struct WorldSave {
     /// Legacy: player state used to live here. Read only so `migrate_character_saves`
@@ -131,6 +165,12 @@ pub struct WorldSave {
     /// Procedurally generated mob templates, keyed by template id.
     #[serde(default)]
     pub generated_mob_templates: HashMap<String, MonsterTemplate>,
+    /// Live creatures in the world, preserved across restarts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub monsters: Vec<SavedMonster>,
+    /// Outdoor areas forged with `blaze`, preserved across restarts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blazed_areas: Vec<SavedArea>,
     /// Area evolution (stage, traffic, timers), keyed by "zone_q:zone_r:area_id".
     #[serde(default)]
     pub area_evolution: HashMap<String, Evolution>,

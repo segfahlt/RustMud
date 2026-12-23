@@ -295,7 +295,7 @@ mod tests {
     #[test]
     fn topics_come_before_commands_and_commands_before_topic_prefixes() {
         let s = state();
-        assert!(cmd_help(Some("score"), &s).starts_with("score [Info]"), "a command keeps its help");
+        assert!(shown(&cmd_help(Some("score"), &s)).starts_with("score [Info]"), "a command keeps its help");
         assert!(cmd_help(Some("Composure"), &s).starts_with("Composure [Topic]"), "any case");
         assert!(cmd_help(Some("expo"), &s).starts_with("Exposure [Topic]"), "by the start of the name");
         assert_eq!(cmd_help(Some("x{r}yz"), &s), "No help available for 'x{{r}yz'.");

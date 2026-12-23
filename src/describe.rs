@@ -346,7 +346,7 @@ pub fn on_reply(state: &mut GameState, reply: AiReply) {
                 Err(_) => stand_in(state, client_id),
             }
         }
-        Purpose::CreationDescription { .. } => {}
+        Purpose::CreationDescription { .. } | Purpose::BlazeArea { .. } => {}
         Purpose::ProposedDescription => {
             let Some(prop) = state.proposals.get_mut(&reply.character_id) else { return };
             match reply.result {

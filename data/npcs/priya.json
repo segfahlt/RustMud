@@ -99,5 +99,11 @@
       "What lies past the West Gate",
       "Anything she only half knows, stated as fact"
     ]
+  },
+  "teaches": {
+    "skills": {
+      "perception": 65,
+      "navigation": 55
+    }
   }
 }

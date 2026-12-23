@@ -10,7 +10,7 @@
       "weight": "medium",
       "volume": "medium",
       "material": "metal",
-      "flags": ["EARTH_ORIGIN"],
+      "flags": ["EARTH_ORIGIN", "CLEARING_TOOL"],
       "value": 30
     },
     {
@@ -23,7 +23,7 @@
       "weight": "light",
       "volume": "small",
       "material": "crystal",
-      "flags": ["SETTLER_MADE"],
+      "flags": ["SETTLER_MADE", "CLEARING_TOOL"],
       "value": 35
     },
     {
@@ -106,6 +106,84 @@
       "flags": ["EARTH_ORIGIN", "LIGHT_SOURCE"],
       "value": 20,
       "equip_slot": "off_hand"
+    },
+    {
+      "id": "camping_hatchet",
+      "names": ["hatchet", "camping hatchet"],
+      "short": "a camping hatchet",
+      "room_look": "A camping hatchet lies here.",
+      "description": "A compact single-handed hatchet with a rubberized grip and a well-oiled steel head. Built for packing light, the blade holds a sharp bevel suited to saplings and stubborn brush.",
+      "category": "tool",
+      "weight": "medium",
+      "volume": "small",
+      "material": "metal",
+      "flags": ["EARTH_ORIGIN", "CLEARING_TOOL"],
+      "value": 35
+    },
+    {
+      "id": "firemans_axe",
+      "names": ["axe", "firemans axe", "fireman's axe"],
+      "short": "a fireman's axe",
+      "room_look": "A fireman's axe lies here.",
+      "description": "A heavy emergency axe with a chipped red-painted head, a sharp pick opposite the blade, and a composite handle banded in scuffed grip tape. Originally mounted in a shuttle corridor bulkhead.",
+      "category": "tool",
+      "weight": "heavy",
+      "volume": "large",
+      "material": "metal",
+      "flags": ["CORPORATE_ISSUE", "TWO_HANDED", "CLEARING_TOOL"],
+      "value": 65
+    },
+    {
+      "id": "woodcutters_axe",
+      "names": ["axe", "woodcutters axe", "woodcutter's axe", "felling axe"],
+      "short": "a woodcutter's axe",
+      "room_look": "A woodcutter's axe lies here.",
+      "description": "A long-hafted felling axe forged from salvaged plate and fitted to a sanded shaft of dense local timber. The broad bit is scarred from dense fibrous stalks.",
+      "category": "tool",
+      "weight": "heavy",
+      "volume": "large",
+      "material": "metal",
+      "flags": ["SETTLER_MADE", "TWO_HANDED", "CLEARING_TOOL"],
+      "value": 45
+    },
+    {
+      "id": "tactical_hatchet",
+      "names": ["hatchet", "tactical hatchet"],
+      "short": "a tactical hatchet",
+      "room_look": "A tactical hatchet lies here.",
+      "description": "A matte-grey full-tang hatchet with a bearded blade, a notched pry heel, and a paracord-wrapped handle. Light enough to draw quickly and solid enough to split thick stems.",
+      "category": "weapon",
+      "weight": "light",
+      "volume": "small",
+      "material": "metal",
+      "flags": ["CORPORATE_ISSUE", "CLEARING_TOOL"],
+      "value": 70
+    },
+    {
+      "id": "woodmans_knife",
+      "names": ["knife", "woodmans knife", "woodman's knife", "bushcraft knife"],
+      "short": "a woodman's knife",
+      "room_look": "A woodman's knife lies here.",
+      "description": "A stout fixed-blade bushcraft knife with a thick spine, worn stacked-leather handle, and brass guard. Small enough for fine carving yet heavy enough to baton through tough undergrowth.",
+      "category": "tool",
+      "weight": "light",
+      "volume": "small",
+      "material": "metal",
+      "flags": ["EARTH_ORIGIN", "CLEARING_TOOL"],
+      "value": 40
+    },
+    {
+      "id": "brush_saw",
+      "names": ["saw", "brush saw", "powered brush saw", "chainsaw"],
+      "short": "a powered brush saw",
+      "room_look": "A powered brush saw lies here.",
+      "description": "A rugged electric clearing saw driven by a detachable colony power cell. Its shrouded tooth-bar whines cleanly through dense alien stalks without the smoke or fuel demands of an old combustion engine.",
+      "category": "tool",
+      "weight": "heavy",
+      "volume": "large",
+      "material": "electronic",
+      "flags": ["CORPORATE_ISSUE", "TWO_HANDED", "CLEARING_TOOL"],
+      "value": 180
     }
   ]
 }

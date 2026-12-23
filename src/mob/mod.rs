@@ -90,6 +90,8 @@ mod tests {
             food_chain_tier: crate::world::FoodChainTier::Grazer,
             generated: false,
             equipment: Vec::new(),
+            teaches: None,
+            lifecycle: None,
         };
         MonsterInstance::spawn(2, &tmpl, loc())
     }

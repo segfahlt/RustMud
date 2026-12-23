@@ -161,6 +161,7 @@ pub enum ObjectFlag {
     Quest,            // marks a key story item
     Personal,         // a fixture container whose contents belong to each character separately
     Closeable,        // a container that opens and closes; it starts closed
+    ClearingTool,     // usable with `blaze` to clear trails in the wilderness
 }
 
 // ---------------------------------------------------------------------------
@@ -367,6 +368,9 @@ pub struct ObjectTemplate {
     /// reader, or an archive terminal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub study:           Option<StudyUse>,
+    /// Skills this object (ruin, monument, etc.) can teach for Insight (`learn`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub teaches:         Option<crate::skills::Teaches>,
 
     // --- Container fields ---
 

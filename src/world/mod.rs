@@ -17,11 +17,11 @@ pub use area::Area;
 pub use hex::{
     AreaRef, EvolutionStage, ExitDestination, FixtureRef, HexCoord, PlayerLocation,
 };
-pub use mob_template::{CombatStats, DamageType, FoodChainTier, LootEntry, MobRegistry, MonsterTemplate};
+pub use mob_template::{CombatStats, DamageType, FoodChainTier, LifeStage, Lifecycle, LootEntry, MobRegistry, MonsterTemplate};
 pub use object::{FixturePermanence, ObjectInstance, ObjectRegistry, ObjectTemplate};
 pub use room::{Direction, Room};
 pub use worldmap::WorldMap;
-pub use zone::Zone;
+pub use zone::{Zone, ZoneSpawn};
 
 /// Floor objects after a restart, and what was dropped from the save.
 /// Play neither creates nor removes fixtures, so the data files decide which
@@ -130,6 +130,10 @@ impl World {
 
     pub fn get_zone(&self, coord: HexCoord) -> Option<&Zone> {
         self.zones.get(&coord)
+    }
+
+    pub fn get_zone_mut(&mut self, coord: HexCoord) -> Option<&mut Zone> {
+        self.zones.get_mut(&coord)
     }
 
     pub fn get_area(&self, area_ref: AreaRef) -> Option<&Area> {

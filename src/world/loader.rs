@@ -83,7 +83,7 @@ impl FixtureFile {
             value:       0,
             equip_slot:      None,
             health_restore:  0,
-            consume_message: None, treatment: None, study: None,
+            consume_message: None, treatment: None, study: None, teaches: None,
             capacity:        0,
             state_lines:      self.state_lines,
             permanence:       Some(self.permanence),
@@ -125,6 +125,12 @@ pub struct ZoneFile {
     pub coherence:    u8,
     #[serde(default = "default_radius")]
     pub radius_steps: u8,
+    /// What species can spawn in this zone (the ecology engine decides where).
+    #[serde(default)]
+    pub spawn_pool: Vec<super::zone::ZoneSpawn>,
+    /// Optional zone carrying capacity; defaults to `areas.len().max(1) * 3`.
+    #[serde(default)]
+    pub carrying_capacity: Option<u32>,
     pub areas:        Vec<AreaFile>,
     #[serde(default)]
     pub object_templates: Vec<ObjectTemplate>,
@@ -362,9 +368,11 @@ fn load_zone_into(path: &Path, world: &mut World) -> Result<(), LoadError> {
         });
     }
     let mut zone = Zone::new(coord, zone_file.name, zone_file.description);
-    zone.biome_origin = zone_file.biome_origin;
-    zone.coherence    = zone_file.coherence;
-    zone.radius_steps = zone_file.radius_steps;
+    zone.biome_origin      = zone_file.biome_origin;
+    zone.coherence         = zone_file.coherence;
+    zone.radius_steps      = zone_file.radius_steps;
+    zone.spawn_pool        = zone_file.spawn_pool;
+    zone.carrying_capacity = zone_file.carrying_capacity;
 
     for area_file in zone_file.areas {
         let area_id = area_file.id;

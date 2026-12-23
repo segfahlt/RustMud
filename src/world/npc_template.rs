@@ -41,6 +41,9 @@ pub struct NpcTemplate {
     /// Object ids the NPC wears and wields, put on when it is placed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub equipment:   Vec<crate::mob::player::Gear>,
+    /// Skills this NPC can teach for Insight (`learn <skill> from <npc>`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub teaches:     Option<crate::skills::Teaches>,
     /// Unused until the AI layer: the NPC's voice and limits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persona:     Option<Persona>,

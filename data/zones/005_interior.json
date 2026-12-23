@@ -3,6 +3,70 @@
   "r": 1,
   "name": "Continental Interior",
   "description": "Beyond the West Gate: dense alien ecosystem, unbroken Coherence, no established paths. Nothing here has learned to tolerate humans yet.",
+  "biome_origin": "deep_interior",
+  "coherence": 80,
+  "radius_steps": 5,
+  "carrying_capacity": 10,
+  "spawn_pool": [
+    { "template_id": "canopy_strider", "weight": 5 },
+    { "template_id": "field_prowler", "weight": 2 }
+  ],
+  "mob_templates": [
+    {
+      "id": "canopy_strider",
+      "names": ["strider", "canopy strider", "grazer"],
+      "short": "a canopy strider",
+      "description": "A tall, spindly triradial grazer whose long jointed legs lift a narrow burgundy torso above the dense ground-cover. Fine glowing filaments trace the seams along its crown, pulsing softly in time with the surrounding undergrowth.",
+      "room_look": "A canopy strider steps silently between the tall spiral trunks.",
+      "health_min": 24,
+      "health_max": 38,
+      "combat": {
+        "attack": 6,
+        "defense": 5,
+        "damage_min": 3,
+        "damage_max": 6,
+        "attack_type": "physical",
+        "xp_value": 24
+      },
+      "wanders": true,
+      "flee_threshold": 35,
+      "chance_of_loot": 80,
+      "loot_table": [
+        { "template_id": "raw_meat", "chance": 80, "qty_min": 1, "qty_max": 2 },
+        { "template_id": "resonance_membrane", "chance": 50, "qty_min": 1, "qty_max": 1 },
+        { "template_id": "trihelix_bone", "chance": 60, "qty_min": 1, "qty_max": 1 }
+      ],
+      "food_chain_tier": "grazer"
+    },
+    {
+      "id": "field_prowler",
+      "names": ["prowler", "field prowler", "hexaradial"],
+      "short": "a field prowler",
+      "description": "A low, six-limbed hexaradial creature wrapped in translucent crystalline plates over dark fibrous muscle. A low harmonic hum radiates from its body, raising fine dust off the moss beneath each careful step. No obvious eyes sit on its carapace, yet every limb aligns toward the nearest movement.",
+      "room_look": "A field prowler glides over the moss with a faint, resonant hum.",
+      "health_min": 45,
+      "health_max": 65,
+      "combat": {
+        "attack": 11,
+        "defense": 8,
+        "damage_min": 6,
+        "damage_max": 12,
+        "attack_type": "coherence",
+        "xp_value": 55
+      },
+      "wanders": true,
+      "aggressive": true,
+      "detection_range": 2,
+      "flee_threshold": 10,
+      "chance_of_loot": 85,
+      "loot_table": [
+        { "template_id": "coherence_crystal", "chance": 65, "qty_min": 1, "qty_max": 1 },
+        { "template_id": "coherence_gland", "chance": 45, "qty_min": 1, "qty_max": 1 },
+        { "template_id": "resonance_membrane", "chance": 55, "qty_min": 1, "qty_max": 1 }
+      ],
+      "food_chain_tier": "coherence"
+    }
+  ],
   "areas": [
     {
       "id": 1,
@@ -24,7 +88,48 @@
           "direction": "east"
         }
       ],
-      "exits": {}
+      "exits": {
+        "west": { "zone": { "q": -1, "r": 1 }, "area_id": 2 },
+        "southwest": { "zone": { "q": -1, "r": 1 }, "area_id": 3 }
+      }
+    },
+    {
+      "id": 2,
+      "name": "Spiral Canopy",
+      "description": "Towering spiral trunks rise above a floor of deep burgundy moss, interlacing overhead until the alien sun breaks through only in scattered coins of orange-red light. The air hangs humid and still, heavy with a sweet, resinous scent and a faint low thrum carried through the damp soil. Broad pentaradial fronds curve evenly toward the interior trails to the west and south.",
+      "exits": {
+        "east": { "zone": { "q": -1, "r": 1 }, "area_id": 1 },
+        "south": { "zone": { "q": -1, "r": 1 }, "area_id": 3 },
+        "west": { "zone": { "q": -1, "r": 1 }, "area_id": 4 }
+      }
+    },
+    {
+      "id": 3,
+      "name": "Resonance Hollow",
+      "description": "The ground dips into a shallow bowl ringed by glassy purple ferns that sway slightly even when the wind stops. A subtle vibration hums up through the spongy earth, steady as distant machinery, and the air smells cool and faintly metallic like rain on heated glass. Thin bands of amber light drift slowly across the inner stems. Slopes lead north under the canopy and west toward a brighter clearing.",
+      "exits": {
+        "northeast": { "zone": { "q": -1, "r": 1 }, "area_id": 1 },
+        "north": { "zone": { "q": -1, "r": 1 }, "area_id": 2 },
+        "west": { "zone": { "q": -1, "r": 1 }, "area_id": 5 }
+      }
+    },
+    {
+      "id": 4,
+      "name": "Sunken Rootbed",
+      "description": "Thick ribbed roots arch over narrow channels of dark, slow-seeping water, weaving a tangled floor beneath the canopy. Every step produces a soft, muted squelch, and the damp air carries the sharp tang of mineral silt and decaying fiber. Clusters of five-petaled fungi glow faintly pale violet along the shaded undersides. Solid ground returns to the east and opens south toward the glade.",
+      "exits": {
+        "east": { "zone": { "q": -1, "r": 1 }, "area_id": 2 },
+        "south": { "zone": { "q": -1, "r": 1 }, "area_id": 5 }
+      }
+    },
+    {
+      "id": 5,
+      "name": "Luminous Glade",
+      "description": "A circular clearing opens abruptly among the spiral trunks, carpeted in velvety dark-red grass speckled with tiny drifting motes of amber light. The hum of the interior settles into a clear, even chord here, cool against the skin and strangely quiet of wind. Narrow gaps in the surrounding growth lead east toward the hollow and north into the rootbed.",
+      "exits": {
+        "east": { "zone": { "q": -1, "r": 1 }, "area_id": 3 },
+        "north": { "zone": { "q": -1, "r": 1 }, "area_id": 4 }
+      }
     }
   ]
 }

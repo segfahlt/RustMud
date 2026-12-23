@@ -94,5 +94,11 @@
       "Her own reasons for staying",
       "Corporate's internal business"
     ]
+  },
+  "teaches": {
+    "skills": {
+      "persuasion": 65,
+      "administration": 55
+    }
   }
 }

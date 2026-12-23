@@ -328,3 +328,115 @@ Categories: `Code` `Architecture` `Refactor` `Fix` `Config` `Docs` `Design` `Pla
 ## 2026-12-10T01:28:29Z | Fix
 **Files:** `src/commands/mod.rs`, `src/game/{study,training,containers,movement,test_support,mod}.rs`, `src/bin/rustmud/server.rs`, `src/persist.rs`, `src/stats.rs`, `src/world/loader.rs`, `data/world/help.json`, `design/skills.md`
 **Description:** Insight keepalive tightened, as the user chose (option 2): a minute earns toward Insight only through a command that does something (`Command::acts`: moving, handling items, talking, searching, studying), and not when it is the same command as the last one that counted; looking, lists, settings and staff commands earn nothing. Fixes from the code review of batch 5 and weight/volume: taking a stack from the locker takes as many as can be carried, and refused items and the rest of a stack keep their places in the locker; held typed-ahead lines stop replaying as soon as the session is back at a login or password prompt; a failed account write on the no-hard-link fallback removes the partial file; `hauling_from` must be above 0; a stale comment about `last_area` removed; field alignment after the rename. Fixes from the second review: held typed-ahead lines are dropped when the gateway reconnects (a new gateway reuses client ids); a move counts toward Insight whenever the player changes place, however often it repeats, and one that goes nowhere does not; an unchanged world is still written every 10 minutes and always at shutdown or reboot (`final_save`), so the clock's `seen_ms` on disk keeps catching a host clock that steps back; weight and volume sums saturate instead of overflowing.
+
+## 2026-12-22T19:13:45Z | Planning
+**Files:** `planning/roadmap.md`
+**Description:** Added a Phase 7 note for the in-MUD `bot` command / AI harness idea to revisit with concrete requirements (multi-turn/tool calling in `src/ai.rs`, bounded loop with cancel, permission scoping, and open questions on audience, write/OLC tools, caps, and overlap with `tools/mudplay/`).
+
+## 2026-12-22T19:18:01Z | Feature
+**Files:** `src/commands/mod.rs`, `src/commands/registry.rs`, `src/game/mod.rs`, `src/game/admin.rs`, `src/persist.rs`
+**Description:** Added admin commands `players` (requires `roles`, `full_word_only`) to list all online and offline characters with account, location, and roles, and `delchar <player> [confirm]` (requires `shutdown`, `full_word_only`) to permanently delete an offline non-owner character, removing its account reference, files, and bound items after confirmation. Added `persist::ACCOUNTS_DIR` and `GameState.{accounts_dir,players_dir}` so tests use temp folders. Verified with `cargo test` (all 980 tests passing).
+
+## 2026-12-22T19:23:12Z | Enhancement
+**Files:** `src/game/admin.rs`
+**Description:** Added color tags to the `players` admin command output (cyan online / white offline names, green online / dim offline status, yellow for owner/admin roles, cyan for other roles, red for unreadable files) while preserving column alignment. Updated the `players` test to strip color tags before matching text. Rebuilt and restarted `rustmud`.
+
+## 2026-12-22T19:24:03Z | Feature
+**Files:** `src/commands/mod.rs`, `src/commands/registry.rs`, `src/game/mod.rs`, `src/game/admin.rs`
+**Description:** Added admin command `set_password <account> <password>` (requires `shutdown`, `full_word_only`, preserves password case in `commands::parse`). Validates account id (alphanumeric/underscore only), checks account exists and password is at least 8 characters, hashes with argon2id via `persist::hash_password`, and logs the reset without the password. Verified with `cargo test --lib commands` and `cargo test --lib game::admin`.
+
+## 2026-12-22T19:26:29Z | Feature
+**Files:** `src/commands/mod.rs`, `src/commands/registry.rs`, `src/game/mod.rs`, `src/game/admin.rs`
+**Description:** Added player command `password <current> <new>` (`full_word_only`, preserves case for both passwords in `commands::parse`). Verifies the current password, enforces 8+ characters and a different new password, updates the argon2id hash on the player's account, and logs the change without either password. Verified with `cargo test --lib commands` and `cargo test --lib game::admin`.
+
+## 2026-12-22T19:32:59Z | Feature
+**Files:** `.gitignore`, `src/game/mod.rs`, `src/bin/rustmud/server.rs`, `src/bin/rustmud/characters.rs`
+**Description:** Added `agents/` to `.gitignore` to keep local test credentials untracked. Added `GameState.client_ips` (populated on `GameMsg::Connect` with the raw IP including loopback, removed on disconnect, cleared in `drop_all_connections`) and made `GameState::push_outbox` public. Updated `report_login` to alert every other online player with the `events` permission using `[EVENT] Login: <player> (account: <account>, ip: <ip>)`. Added a unit test verifying alert routing and contents.
+
+## 2026-12-22T19:35:01Z | Feature
+**Files:** `src/game/mod.rs`, `src/bin/rustmud/characters.rs`, `src/game/admin.rs`
+**Description:** Extracted `GameState::alert_events` and added logout alerts in `GameState::remove_player` with the same format as login alerts (`[EVENT] Logout: <player> (account: <account>, ip: <ip>)`), delivered to every other online player with the `events` permission. Added a unit test verifying logout alert routing and contents.
+
+## 2026-12-22T19:39:17Z | Feature
+**Files:** `src/skills.rs`, `src/world/{npc_template,object,mob_template,loader,mob_gen}.rs`, `src/mob/{mod,monster}.rs`, `src/npcs.rs`, `src/game/{learn.rs (new),mod.rs,teaching.rs,training.rs,containers.rs,test_support.rs}`, `src/commands/{mod,registry}.rs`, `src/bin/rustmud/startup.rs`, `data/npcs/{fatima,maren,priya,westing}.json`, `design/skills.md`
+**Description:** Built world/NPC teachers (`learn [<skill> from <teacher> [insight]]`). Added shared `Teaches`/`TeacherNeeds` structs on NPC, object, and monster templates with startup validation (`SkillsConfig::teaches_problems`). `learn` lists teachers here (NPCs, objects/fixtures, creatures) and spends Insight at `specialist_cost` up to 30 below the teacher's value, enforcing Attunement gates on both teacher and skill, `Raise` trend, cap room, and the daily limit shared with player-to-player `teach` (`Taught::add_tenths`). Wired `teaches` into all four shipped NPCs (Fatima, Maren, Priya, Westing) and marked world teachers as built in `design/skills.md`.
+
+## 2026-12-22T20:44:52Z | Docs
+**Files:** `src/commands/registry.rs`, `data/world/help.json`
+**Description:** Added `learn` to `See also:` on `teach` and `Training`, and updated `Training` help text to remove the stale note that world/NPC teachers are not built yet (now references `help learn`). Verified with `cargo test --lib help` and `every_command_has_details_within_eighty_columns`.
+
+## 2026-12-22T20:50:52Z | Feature
+**Files:** `src/npcs.rs`
+**Description:** Added built-in `ask <npc> teach` trigger (also matching `teaching`, `train`, `training`, `lessons`, `learn`, `teach me`, `what can you teach`, `what do you teach`). NPCs with a `teaches` block reply with the skills they teach, their ceiling (`value - below_teacher`), any Attunement gate, and the `learn` usage, and record the `teach` topic in `NpcHistory`. Non-teaching NPCs fall through to normal topics/fallback. Added a unit test verifying the trigger and reply formatting.
+
+## 2026-12-22T20:51:21Z | Docs
+**Files:** `src/commands/registry.rs`
+**Description:** Updated `help learn` details to mention NPCs/objects/creatures, `ask <npc> teach`, and `See also: study, teach, ask, help insight`. Verified 80-column width and rebuilt/restarted `rustmud`.
+
+## 2026-12-22T22:29:24Z | Design
+**Files:** `design/mobs.md`
+**Description:** Drafted the mob ecology design doc covering region-based dynamic spawning (no classic spawn points), species vs. individual state, life cycle stages (Juvenile, Adult, Elder, natural death), mating/offspring with carrying capacity and cooldowns, minimal outdoor wandering, phased build order, and open design questions to settle before coding.
+
+## 2026-12-22T22:40:30Z | Feature
+**Files:** `src/world/{mob_template,zone,loader,mob_gen,mod}.rs`, `src/mob/{monster,mod}.rs`, `src/persist.rs`, `src/game/{ecology.rs (new),mod.rs}`, `src/bin/rustmud/startup.rs`, `design/mobs.md`
+**Description:** Implemented Phase 1 of mob ecology (`design/mobs.md`). Added `LifeStage` (Juvenile/Adult/Elder with HP scaling and display prefixes) and `Lifecycle` (tier-based defaults: fast childhood, long adulthood) on `MonsterTemplate`, plus age, stage, mate cooldown, and parent IDs on `MonsterInstance`. Added zone-level `spawn_pool` and `carrying_capacity` to `Zone`/`ZoneFile` (zones specify *what* can spawn, never *where*). Added `SavedMonster` persistence in `WorldSave` (`data/save/state.json`). Created `src/game/ecology.rs` ticking on `GameState::tick()` (active server time only, no offline catch-up): aging, stage transitions, natural death, any-two-adults mating with offspring and cooldowns, and wildness-weighted region spawning. All 992 tests pass; rebuilt and restarted `rustmud`.
+
+## 2026-12-22T22:52:13Z | World
+**Files:** `data/zones/003_debris.json`, `data/zones/004_coast.json`, `data/zones/005_interior.json`
+**Description:** Expanded all three outer zones from single-area stubs to 5 connected outdoor areas each (following `.agents/skills/room-building/SKILL.md` and `memory/lore_biology.md`), with `biome_origin`, `coherence`, `carrying_capacity`, `spawn_pool`, and 2 alien species per zone (`ash_grazer`, `slag_scavenger`; `brine_tripod`, `reed_stalker`; `canopy_strider`, `field_prowler`). Verified with `World::validate()` (`load_world_succeeds_and_passes_validation` passed) and restarted `rustmud`.
+
+## 2026-12-22T23:34:44Z | Feature
+**Files:** `src/game/{blaze.rs (new),mod.rs}`, `src/world/{mod,room}.rs`, `src/persist.rs`, `src/commands/{mod,registry}.rs`, `src/bin/rustmud/startup.rs`, `data/zones/{003_debris,004_coast,005_interior}.json`
+**Description:** Added `blaze <direction>` (8 horizontal directions; no `up`/`down` outdoors) to forge new `Pristine` areas inside the current zone up to `zone.radius_steps`, with two-way exits, biome/coherence-matched descriptions following `room-building` rules, Navigation/Conditioning training, and `WorldSave.blazed_areas` persistence across restarts. Set `radius_steps: 5` on all three outer zones and derived `Serialize`/`Deserialize` on `Direction`.
+
+## 2026-12-22T23:46:31Z | Feature
+**Files:** `src/ai.rs`, `src/describe.rs`, `src/game/{blaze,mod}.rs`, `src/bin/rustmud/server.rs`, `data/world/ai.json`
+**Description:** Upgraded `blaze <direction>` to run asynchronously with an LLM call (`area_description` in `data/world/ai.json`, `Purpose::BlazeArea`) hidden behind varied trail-clearing beats (~1.5s interval in `server.rs`). Players see varied start/mid chopping messages while waiting, and the new `Pristine` area with two-way exits is created only when the AI reply arrives (or falls back to the biome template), notifying `"You have cleared a way <dir> toward <name>."` and training Navigation/Conditioning.
+
+## 2026-12-22T23:50:11Z | Feature
+**Files:** `src/world/object.rs`, `src/game/ohelp.rs`, `src/game/blaze.rs`, `data/objects/weapons.json`
+**Description:** Added `ObjectFlag::ClearingTool` (`"CLEARING_TOOL"`) and tagged `machete` and `glass_knife` in `data/objects/weapons.json`. Updated `blaze <direction>` to require a carried or wielded `ClearingTool` (checking main hand, off hand, then inventory) and use its actual name in the start message. Added `CLEARING_TOOL` to `ohelp` flag formatting and updated the `blaze` test.
+
+## 2026-12-22T23:52:13Z | Feature
+**Files:** `src/commands/{mod,registry}.rs`, `src/game/{admin,ohelp,mod}.rs`
+**Description:** Added admin/builder commands `osearch <text> | -flag <flag> | -cat <cat> | -mat <mat> | -slot <slot>` (requires `build`, reuses `ohelp` label helpers) and `give [<player>] <template_id> [count]` (requires `set`, `full_word_only`, spawns up to 20 copies or merges into stacks). Added unit tests verifying permissions, flag search, and item spawning.
+
+## 2026-12-22T23:53:04Z | Polish
+**Files:** `src/commands/mod.rs`
+**Description:** Sorted commands alphabetically by name within each category in `help_text(None)`. Verified with `cargo test --lib commands` and rebuilt/restarted `rustmud`.
+
+## 2026-12-22T23:55:43Z | Enhancement
+**Files:** `src/game/admin.rs`, `src/commands/registry.rs`
+**Description:** Bare `osearch -flag`, `-cat`, `-mat`, and `-slot` now list all valid sorted options, and `help osearch` documents every flag, category, material, and equip slot value. Updated the `osearch` unit test and verified help width stays within 80 columns.
+
+## 2026-12-22T23:57:13Z | Polish
+**Files:** `src/commands/mod.rs`
+**Description:** Styled `help` output with color tags and box-drawing separators: bright white headers, dim horizontal rules, yellow category headings with trailing rules, bright cyan command names with dim aliases (padding computed before tags), yellow `[perm]` tags, and a dim footer hint. Updated `full_help_list_fits_eighty_columns` to strip color tags before measuring width.
+
+## 2026-12-22T23:58:37Z | Docs
+**Files:** `design/coloring.md` (new), `AGENTS.md`, `src/commands/{mod,registry}.rs`
+**Description:** Created `design/coloring.md` defining the standard `{tag}` color palette and layout rules for UI, lists, and help pages (referenced from `AGENTS.md`). Extended `help_label()` to colorize `Filters` lines in cyan and `-flag`/`-cat`/`-mat`/`-slot` switches in yellow, and spaced out `help osearch` option blocks for readability. Passed `cargo test --lib commands` (220/220) and rebuilt/restarted `rustmud`.
+
+## 2026-12-22T23:59:42Z | Polish
+**Files:** `src/bin/rustmud/restore.rs`
+**Description:** Styled `Welcome back, <name>!` in bold cyan (`{*}{C}...{/}`). Rebuilt and restarted `rustmud`.
+
+## 2026-12-23T00:00:13Z | Polish
+**Files:** `src/bin/gateway.rs`, `src/bin/rustmud/server.rs`
+**Description:** Styled `[Game is rebooting. Please wait...]` (via `colorize(..., true)` in `gateway.rs`) and `Game is rebooting. Reconnect to continue.` (`server.rs`) in bold cyan (`{*}{C}...{/}`). Rebuilt both binaries and restarted `rustmud` (kept `gateway` up to avoid dropping active connections).
+
+## 2026-12-23T00:03:39Z | Content
+**Files:** `data/objects/weapons.json`
+**Description:** Added six `CLEARING_TOOL` objects: `camping_hatchet`, `firemans_axe`, `woodcutters_axe`, `tactical_hatchet`, `woodmans_knife`, and `brush_saw` (electric colony-cell clearing saw). Validated with `load_world_succeeds_and_passes_validation` and restarted `rustmud`.
+
+## 2026-12-23T00:11:13Z | Polish
+**Files:** `src/bin/gateway.rs`, `src/bin/rustmud/server.rs`
+**Description:** Changed reboot messages (`[Game is rebooting. Please wait...]` and `Game is rebooting. Reconnect to continue.`) from bold cyan to bold red (`{*}{R}...{/}`). Rebuilt and restarted both `gateway` and `rustmud` so the change takes effect immediately.
+
+## 2026-12-23T00:19:28Z | Feature
+**Files:** `src/commands/{mod,registry}.rs`, `src/game/{admin,mod}.rs`
+**Description:** Added builder/admin inspection commands `moblist [here | <q> <r>]` (lists live creatures with ID, color-coded life stage, template, HP, location, and age in game days, world-wide or filtered to a zone) and `mobtemplates` (alias `mobt`; lists all static and generated templates with tier, HP range, live count, and flags). Styled per `design/coloring.md`. Verified with `cargo test --lib commands` (220/220) and `cargo test --lib game::admin` (11/11).
+
+## 2026-12-23T00:22:58Z | Fix
+**Files:** `src/game/mod.rs`, `src/bin/rustmud/startup.rs`, `src/game/admin.rs`
+**Description:** Fixes from the pre-commit deep code review of uncommitted changes. Moved `blazed_areas` restoration (`restore_blazed_areas_into`) before the `area_objects`/`area_evolution` restore loop in `startup.rs`, so items dropped and traffic evolution on blazed areas survive restarts. Escaped user-supplied query text with `escape_player_text` in `cmd_osearch`. Full `cargo test` passed (996 tests: 957 lib + 11 gateway + 28 rustmud) and `cargo build` succeeded.

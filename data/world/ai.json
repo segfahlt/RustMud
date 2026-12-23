@@ -22,6 +22,13 @@
       "timeout_ms": 15000,
       "max_tokens": 300,
       "temperature": 0.6
+    },
+    "area_description": {
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "timeout_ms": 15000,
+      "max_tokens": 300,
+      "temperature": 0.7
     }
   }
 }

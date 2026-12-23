@@ -17,3 +17,5 @@ data/state/owner.json
 __pycache__/
 # Socket and locks shared by the running game and gateway
 data/run/
+# Agent-local test credentials
+agents/

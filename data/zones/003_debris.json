@@ -3,6 +3,68 @@
   "r": -1,
   "name": "The Debris Field",
   "description": "The mineral-rich ejecta from the ancient impact crater, scattered north of Firstfall across alien scrubland. Resource runners work this zone every day. Not all of them come back.",
+  "biome_origin": "crater_scrub",
+  "coherence": 35,
+  "radius_steps": 5,
+  "carrying_capacity": 12,
+  "spawn_pool": [
+    { "template_id": "ash_grazer", "weight": 6 },
+    { "template_id": "slag_scavenger", "weight": 3 }
+  ],
+  "mob_templates": [
+    {
+      "id": "ash_grazer",
+      "names": ["grazer", "ash grazer", "tripod"],
+      "short": "an ash grazer",
+      "description": "A compact triradial herbivore with matte slate hide and three splayed, padded legs. Three slit-like eyes ring its domed crown, giving an unbroken view of the ejecta flats. It crops purple-black lichen in slow, rhythmic sweeps.",
+      "room_look": "An ash grazer picks across the dark gravel on three steady legs.",
+      "health_min": 14,
+      "health_max": 22,
+      "combat": {
+        "attack": 3,
+        "defense": 2,
+        "damage_min": 1,
+        "damage_max": 3,
+        "attack_type": "physical",
+        "xp_value": 10
+      },
+      "wanders": true,
+      "flee_threshold": 40,
+      "chance_of_loot": 75,
+      "loot_table": [
+        { "template_id": "raw_meat", "chance": 85, "qty_min": 1, "qty_max": 2 },
+        { "template_id": "hide_soft", "chance": 60, "qty_min": 1, "qty_max": 1 },
+        { "template_id": "trihelix_bone", "chance": 50, "qty_min": 1, "qty_max": 1 }
+      ],
+      "food_chain_tier": "grazer"
+    },
+    {
+      "id": "slag_scavenger",
+      "names": ["scavenger", "slag scavenger"],
+      "short": "a slag scavenger",
+      "description": "A low, wedge-shaped triradial feeder armored in dull chitin that matches the fused crater rock. Three hooked forelimbs sift constantly through gravel and mineral seams for dormant spores and scraps.",
+      "room_look": "A slag scavenger scrapes noisily through loose mineral shards.",
+      "health_min": 18,
+      "health_max": 28,
+      "combat": {
+        "attack": 5,
+        "defense": 4,
+        "damage_min": 2,
+        "damage_max": 5,
+        "attack_type": "physical",
+        "xp_value": 18
+      },
+      "wanders": true,
+      "flee_threshold": 25,
+      "chance_of_loot": 70,
+      "loot_table": [
+        { "template_id": "chitin_plate", "chance": 65, "qty_min": 1, "qty_max": 1 },
+        { "template_id": "trihelix_bone", "chance": 60, "qty_min": 1, "qty_max": 1 },
+        { "template_id": "raw_meat", "chance": 50, "qty_min": 1, "qty_max": 1 }
+      ],
+      "food_chain_tier": "scavenger"
+    }
+  ],
   "areas": [
     {
       "id": 1,
@@ -24,7 +86,48 @@
           "direction": "south"
         }
       ],
-      "exits": {}
+      "exits": {
+        "north": { "zone": { "q": 0, "r": -1 }, "area_id": 2 },
+        "northeast": { "zone": { "q": 0, "r": -1 }, "area_id": 3 }
+      }
+    },
+    {
+      "id": 2,
+      "name": "Slag Ridges",
+      "description": "Low ridges of vitrified basalt cut north through the ejecta scatter, glassy edges catching the orange-red light. Dry grit skitters down the slopes whenever the wind turns, carrying a sharp scent of iron and scorched dust. Tufts of dark burgundy lichen cling to the leeward cracks, where shallow dew collects before midday. Open flats slope down to the east and south, while steeper ground climbs toward the crater rim to the north.",
+      "exits": {
+        "south": { "zone": { "q": 0, "r": -1 }, "area_id": 1 },
+        "east": { "zone": { "q": 0, "r": -1 }, "area_id": 3 },
+        "north": { "zone": { "q": 0, "r": -1 }, "area_id": 4 }
+      }
+    },
+    {
+      "id": 3,
+      "name": "Mineral Wash",
+      "description": "A broad dry channel winds between dark boulders, floored with fine black sand and pale metallic flecks. Every footstep rings faintly over packed gravel, and the air smells faintly of copper after rainless heat. Sparse spiral-stemmed weeds crowd the sheltered banks. The wash climbs westward onto the slag ridges and widens north into a shallow basin.",
+      "exits": {
+        "southwest": { "zone": { "q": 0, "r": -1 }, "area_id": 1 },
+        "west": { "zone": { "q": 0, "r": -1 }, "area_id": 2 },
+        "north": { "zone": { "q": 0, "r": -1 }, "area_id": 5 }
+      }
+    },
+    {
+      "id": 4,
+      "name": "Crater Rim — Lower",
+      "description": "Broken slabs of ancient impact stone tilt outward like cracked ribs, forming a rough shelf above the surrounding scrub. A steady wind hums through the narrow fractures, cool and laced with powdered mineral dust. From the ledge, the dark sweep of the basin drops away to the east while the ridged approach descends south toward the perimeter wall.",
+      "exits": {
+        "south": { "zone": { "q": 0, "r": -1 }, "area_id": 2 },
+        "east": { "zone": { "q": 0, "r": -1 }, "area_id": 5 }
+      }
+    },
+    {
+      "id": 5,
+      "name": "Shattered Basin",
+      "description": "A wide hollow ringed by fractured boulders gathers pockets of deep purple scrub and damp ash-dark soil. The air sits still and warmer than the ridges above, thick with the earthy musk of crushed lichen and damp stone. Faint clicking sounds travel cleanly across the bowl when small gravel slides off the rim. Rough climbs lead west to the lower rim and south into the mineral wash.",
+      "exits": {
+        "south": { "zone": { "q": 0, "r": -1 }, "area_id": 3 },
+        "west": { "zone": { "q": 0, "r": -1 }, "area_id": 4 }
+      }
     }
   ]
 }

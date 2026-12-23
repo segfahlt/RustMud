@@ -185,6 +185,7 @@ Two separate binaries communicate over a Unix domain socket at `data/run/rustmud
 - `impl Into<String>` for string params in constructors — accept `&str` or `String` without coercion at callsite
 - `#[derive(Debug)]` on all data types
 - `Copy` on small, heap-free structs (e.g. `HexCoord`, `AreaRef`, `PlayerLocation`)
+- Follow `design/coloring.md` for `{tag}` colors and separators in UI, lists, and help output (never in static room/area prose descriptions)
 
 ## Testing Rules
 - All pure logic must be tested: parsers, lookups, calculations, data integrity

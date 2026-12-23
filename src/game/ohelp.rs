@@ -121,7 +121,7 @@ fn ohelp_detail(t: &ObjectTemplate) -> String {
     )
 }
 
-fn obj_category_label(c: &ObjectCategory) -> &'static str {
+pub(super) fn obj_category_label(c: &ObjectCategory) -> &'static str {
     match c {
         ObjectCategory::Weapon       => "weapon",
         ObjectCategory::Armor        => "armor",
@@ -162,7 +162,7 @@ fn obj_volume_label(b: &Volume) -> &'static str {
     }
 }
 
-fn obj_material_label(m: &Material) -> &'static str {
+pub(super) fn obj_material_label(m: &Material) -> &'static str {
     match m {
         Material::Metal        => "metal",
         Material::Composite    => "composite",
@@ -177,7 +177,7 @@ fn obj_material_label(m: &Material) -> &'static str {
     }
 }
 
-fn obj_flag_label(f: &ObjectFlag) -> &'static str {
+pub(super) fn obj_flag_label(f: &ObjectFlag) -> &'static str {
     match f {
         ObjectFlag::NoDrop        => "NO_DROP",
         ObjectFlag::NoSell        => "NO_SELL",
@@ -198,6 +198,7 @@ fn obj_flag_label(f: &ObjectFlag) -> &'static str {
         ObjectFlag::Quest         => "QUEST",
         ObjectFlag::Personal      => "PERSONAL",
         ObjectFlag::Closeable     => "CLOSEABLE",
+        ObjectFlag::ClearingTool  => "CLEARING_TOOL",
     }
 }
 

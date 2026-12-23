@@ -50,6 +50,7 @@ pub(super) fn load_game() -> (GameState, WorldSave, AiRunner) {
     let mut skills_errors = skills_cfg.validate(&profession_ids, &stages);
     skills_errors.extend(skills_cfg.treatment_problems(&world.object_registry));
     skills_errors.extend(skills_cfg.study_problems(&world.object_registry));
+    skills_errors.extend(skills_cfg.teaches_problems(&world, &stages));
     if !skills_errors.is_empty() {
         for e in &skills_errors {
             eprintln!("{SKILLS_CONFIG}: {e}");
@@ -89,6 +90,10 @@ pub(super) fn load_game() -> (GameState, WorldSave, AiRunner) {
             std::process::exit(1);
         }
     }
+
+    // Restore player-blazed areas first so their floor objects and evolution
+    // are restored along with the static areas below.
+    rustmud::game::restore_blazed_areas_into(&mut world, save.blazed_areas.clone());
 
     // Restore floor object state from the saved snapshot. Areas and rooms not
     // present in the save keep their JSON-loaded initial state.
@@ -137,6 +142,7 @@ pub(super) fn load_game() -> (GameState, WorldSave, AiRunner) {
     }
     let ai = AiRunner::new(ai_cfg);
     state.restore_generated_mobs(save.generated_mob_templates.clone());
+    state.restore_monsters(save.monsters.clone());
     let now_ms = unix_ms_now();
     state.clock = match save.clock {
         Some(c) if c.real_minutes_per_game_day == 0 => {

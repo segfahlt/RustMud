@@ -95,5 +95,11 @@
       "Classified survey findings",
       "Who has been granted clearance"
     ]
+  },
+  "teaches": {
+    "skills": {
+      "tactics": 70,
+      "perception": 65
+    }
   }
 }

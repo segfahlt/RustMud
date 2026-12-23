@@ -1,35 +1,86 @@
-use crate::world::{MonsterTemplate, PlayerLocation};
+use crate::world::{LifeStage, MonsterTemplate, PlayerLocation};
 use super::core::MobCore;
 use super::Mobile;
 
 pub struct MonsterInstance {
-    pub id:            u32,
-    pub template_id:   String,
-    pub core:          MobCore,
+    pub id:                      u32,
+    pub template_id:             String,
+    pub core:                    MobCore,
     /// Client id or mob id of the current combat target.
-    pub combat_target: Option<u32>,
-    /// Location this instance returns to on respawn.
-    pub spawn_point:   PlayerLocation,
-    /// True while the mob is dead awaiting respawn.
-    pub dead:          bool,
+    pub combat_target:           Option<u32>,
+    /// Location this instance originated from.
+    pub spawn_point:             PlayerLocation,
+    /// True while the mob is dead awaiting cleanup.
+    pub dead:                    bool,
     /// Ticks remaining until respawn. 0 when alive or respawn disabled.
-    pub respawn_ticks: u32,
-    pub equipment:     crate::mob::player::Equipment,
+    pub respawn_ticks:           u32,
+    pub equipment:               crate::mob::player::Equipment,
+    /// Age in in-game seconds (ticks only while the server runs).
+    pub age_game_secs:           f64,
+    pub stage:                   LifeStage,
+    /// Remaining in-game seconds before this adult can mate again.
+    pub mate_cooldown_game_secs: f64,
+    /// Parent instance ids for offspring born in the world.
+    pub parent_ids:              Vec<u32>,
 }
 
 impl MonsterInstance {
     pub fn spawn(id: u32, template: &MonsterTemplate, location: PlayerLocation) -> Self {
-        let core = MobCore::new(id, &template.short, template.health_max, location);
+        let lc = template.effective_lifecycle();
+        let stage = LifeStage::Adult;
+        let max_hp = ((template.health_max as f32) * stage.hp_scale()).round().max(1.0) as u32;
+        let core = MobCore::new(id, &stage.display_name(&template.short), max_hp, location);
         MonsterInstance {
             id,
-            template_id:   template.id.clone(),
+            template_id: template.id.clone(),
             core,
             combat_target: None,
-            spawn_point:   location,
-            dead:          false,
+            spawn_point: location,
+            dead: false,
             respawn_ticks: 0,
-            equipment:     Default::default(),
+            equipment: Default::default(),
+            age_game_secs: lc.juvenile_days * 86_400.0,
+            stage,
+            mate_cooldown_game_secs: 0.0,
+            parent_ids: Vec::new(),
         }
+    }
+
+    pub fn spawn_offspring(id: u32, template: &MonsterTemplate, location: PlayerLocation, parents: Vec<u32>) -> Self {
+        let stage = LifeStage::Juvenile;
+        let max_hp = ((template.health_max as f32) * stage.hp_scale()).round().max(1.0) as u32;
+        let core = MobCore::new(id, &stage.display_name(&template.short), max_hp, location);
+        MonsterInstance {
+            id,
+            template_id: template.id.clone(),
+            core,
+            combat_target: None,
+            spawn_point: location,
+            dead: false,
+            respawn_ticks: 0,
+            equipment: Default::default(),
+            age_game_secs: 0.0,
+            stage,
+            mate_cooldown_game_secs: 0.0,
+            parent_ids: parents,
+        }
+    }
+
+    /// Updates life stage, displayed name, and scaled HP while preserving ratio.
+    pub fn apply_stage(&mut self, template: &MonsterTemplate, new_stage: LifeStage) {
+        if self.stage == new_stage {
+            return;
+        }
+        let ratio = if self.core.max_health > 0 {
+            self.core.health as f32 / self.core.max_health as f32
+        } else {
+            1.0
+        };
+        self.stage = new_stage;
+        let new_max = ((template.health_max as f32) * new_stage.hp_scale()).round().max(1.0) as u32;
+        self.core.max_health = new_max;
+        self.core.health = ((new_max as f32) * ratio).round().clamp(1.0, new_max as f32) as u32;
+        self.core.name = new_stage.display_name(&template.short);
     }
 
     /// Puts on what its template wears; anything that cannot be worn was
@@ -82,6 +133,8 @@ mod tests {
             food_chain_tier: crate::world::FoodChainTier::Grazer,
             generated: false,
             equipment: Vec::new(),
+            teaches: None,
+            lifecycle: None,
         }
     }
 

@@ -51,8 +51,14 @@ pub(super) async fn handle_msg(
 ) {
     if let GameMsg::Connect { client_id, addr, .. } = &msg {
         match addr.parse::<SocketAddr>() {
-            Ok(a)  => { auth_tx.ips.lock().unwrap().insert(*client_id, a.ip()); }
-            Err(_) => { auth_tx.ips.lock().unwrap().remove(client_id); }
+            Ok(a)  => {
+                auth_tx.ips.lock().unwrap().insert(*client_id, a.ip());
+                state.client_ips.insert(*client_id, a.ip());
+            }
+            Err(_) => {
+                auth_tx.ips.lock().unwrap().remove(client_id);
+                state.client_ips.remove(client_id);
+            }
         }
     }
     match msg {
@@ -97,6 +103,7 @@ pub(super) async fn handle_msg(
         }
         GameMsg::Disconnect { client_id } => {
             eprintln!("Client {client_id} disconnected");
+            state.client_ips.remove(&client_id);
             match sessions.remove(&client_id) {
                 Some(SessionState::Playing { character_id, .. }) => save_player(client_id, &character_id, state),
                 Some(SessionState::Authenticating { ticket }) => auth_tx.cancel(ticket),
@@ -133,6 +140,8 @@ pub(super) async fn run(mut state: GameState, mut save: WorldSave, ai: AiRunner)
     autosave.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut clock_tick = tokio::time::interval(Duration::from_secs(state.time_cfg.tick_seconds));
     clock_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut blaze_tick = tokio::time::interval(Duration::from_millis(1500));
+    blaze_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
     let (signal_tx, mut signal_rx) = tokio::sync::mpsc::channel::<Signal>(4);
     let (auth_done_tx, mut auth_rx) = tokio::sync::mpsc::channel::<AuthDone>(64);
@@ -186,6 +195,12 @@ pub(super) async fn run(mut state: GameState, mut save: WorldSave, ai: AiRunner)
                     send_gmcp(&mut state, &mut writer).await;
                 }
 
+                _ = blaze_tick.tick(), if !state.pending_blazes.is_empty() => {
+                    rustmud::game::tick_blazes(&mut state);
+                    send_outbox(&mut state, &mut writer).await;
+                    send_gmcp(&mut state, &mut writer).await;
+                }
+
                 Some(signal) = signal_rx.recv() => {
                     match signal {
                         Signal::Reboot => {
@@ -196,7 +211,7 @@ pub(super) async fn run(mut state: GameState, mut save: WorldSave, ai: AiRunner)
                         Signal::RebootRefresh => {
                             final_save(&state, &sessions, &mut save, true);
                             send(&mut writer, GatewayMsg::DisconnectAll {
-                                message: "Game is rebooting. Reconnect to continue.".to_string(),
+                                message: "{*}{R}Game is rebooting. Reconnect to continue.{/}".to_string(),
                             }).await;
                             eprintln!("Rebooting with player reset...");
                             std::process::exit(0);
@@ -229,11 +244,17 @@ pub(super) async fn run(mut state: GameState, mut save: WorldSave, ai: AiRunner)
                 }
 
                 Some(reply) = ai_rx.recv() => {
-                    match characters::creation_request(&reply) {
-                        Some(request) => characters::on_creation_reply(reply, request, &mut state, &mut sessions, &mut writer).await,
-                        None          => rustmud::describe::on_reply(&mut state, reply),
+                    if matches!(reply.purpose, rustmud::ai::Purpose::BlazeArea { .. }) {
+                        rustmud::game::on_blaze_reply(&mut state, reply);
+                        rustmud::game::tick_blazes(&mut state);
+                    } else {
+                        match characters::creation_request(&reply) {
+                            Some(request) => characters::on_creation_reply(reply, request, &mut state, &mut sessions, &mut writer).await,
+                            None          => rustmud::describe::on_reply(&mut state, reply),
+                        }
                     }
                     send_outbox(&mut state, &mut writer).await;
+                    send_gmcp(&mut state, &mut writer).await;
                 }
 
                 result = lines.next_line() => {

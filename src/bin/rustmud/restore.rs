@@ -119,7 +119,7 @@ pub(super) async fn restore_character(
     let text = if is_new {
         format!("{loc_desc}\n{{c}}>{{/}} ")
     } else {
-        format!("{restore_note}{}{skills_note}Welcome back, {display_name}!\n\n{loc_desc}\n{{c}}>{{/}} ",
+        format!("{restore_note}{}{skills_note}{{*}}{{C}}Welcome back, {display_name}!{{/}}\n\n{loc_desc}\n{{c}}>{{/}} ",
             state.stats_login_note(client_id))
     };
     send(writer, GatewayMsg::Output { client_id, text }).await;

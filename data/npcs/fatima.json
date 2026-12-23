@@ -97,5 +97,11 @@
       "How much coffee is left",
       "Secrets told to her in confidence"
     ]
+  },
+  "teaches": {
+    "skills": {
+      "cooking": 75,
+      "foraging": 55
+    }
   }
 }

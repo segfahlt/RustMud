@@ -21,8 +21,10 @@ use crate::world::evolution::stage_line;
 use crate::world::fixture_floor;
 
 mod admin;
+mod blaze;
 mod comms;
 mod containers;
+mod ecology;
 mod equipment;
 mod items;
 mod look;
@@ -35,13 +37,43 @@ pub mod roles;
 pub mod set;
 mod search;
 mod study;
+mod learn;
 pub mod teaching;
 pub mod training;
 #[cfg(test)]
 mod test_support;
 
 pub use admin::{builder_report, event_log};
+pub use blaze::{on_reply as on_blaze_reply, tick_blazes};
 pub use look::{area_info, describe_location};
+
+/// Restores player-blazed outdoor areas into `world` and re-links return exits.
+pub fn restore_blazed_areas_into(world: &mut World, saved: Vec<crate::persist::SavedArea>) {
+    for sa in saved {
+        let new_ref = AreaRef { zone: sa.zone, area_id: sa.id };
+        let exits = sa.exits.clone();
+        let Some(zone) = world.get_zone_mut(sa.zone) else { continue };
+        if zone.get_area(sa.id).is_none() {
+            zone.add_area(Area {
+                id: sa.id,
+                name: sa.name,
+                description: sa.description,
+                exits: sa.exits,
+                stride: sa.stride,
+                offset: sa.offset,
+                generated: true,
+                ..Area::default()
+            });
+        }
+        for (dir, target) in exits {
+            if let Some(tz) = world.get_zone_mut(target.zone)
+                && let Some(ta) = tz.get_area_mut(target.area_id)
+            {
+                ta.exits.entry(dir.opposite()).or_insert(new_ref);
+            }
+        }
+    }
+}
 pub use movement::{goto_player, teleport};
 use comms::*;
 use containers::*;
@@ -68,16 +100,20 @@ pub struct GameState {
     pub time_cfg: TimeConfig,
     /// Window size each client reported (width, height), by client id.
     pub reported_windows: HashMap<u32, (u16, u16)>,
+    /// Remote IP address of each connected client (raw, including loopback).
+    pub client_ips: HashMap<u32, std::net::IpAddr>,
     /// Output still waiting behind a --More-- prompt, by client id.
     pub more: HashMap<u32, String>,
     pub creation: CreationConfig,
     pub stats_cfg: crate::stats::StatsConfig,
     pub skills_cfg: crate::skills::SkillsConfig,
     pub roles: crate::roles::Roles,
-    /// Where `role` saves roles and reads and writes character files; tests
-    /// point these at a temporary folder.
+    /// Where `role` and admin commands save roles and read/write account,
+    /// character and player files; tests point these at a temporary folder.
     pub roles_path: std::path::PathBuf,
     pub chars_dir: std::path::PathBuf,
+    pub accounts_dir: std::path::PathBuf,
+    pub players_dir: std::path::PathBuf,
     pub help_topics: crate::help::HelpTopics,
     /// GMCP messages (client, message, JSON data) waiting to go out, such as `Room.WrongDir`.
     pub gmcp_out: crate::gmcp::Out,
@@ -92,6 +128,8 @@ pub struct GameState {
     pub ai_busy: std::collections::HashSet<String>,
     /// `describe` proposals waiting for accept, retry or cancel, by character id.
     pub proposals: HashMap<String, crate::describe::Proposal>,
+    /// In-progress `blaze` trail-clearing actions waiting on beats and/or AI.
+    pub pending_blazes: HashMap<String, blaze::PendingBlaze>,
     /// When each character last asked for descriptions (unix ms), for the rate limit.
     pub describe_times: HashMap<String, Vec<u64>>,
     /// Players typing facts line by line for `describe edit`, with the lines so far.
@@ -127,6 +165,7 @@ impl GameState {
             clock:    GameClock::start(unix_ms_now(), TimeConfig::default().real_minutes_per_game_day),
             time_cfg: TimeConfig::default(),
             reported_windows: HashMap::new(),
+            client_ips: HashMap::new(),
             more: HashMap::new(),
             creation: CreationConfig::default(),
             stats_cfg: crate::stats::StatsConfig::default(),
@@ -134,6 +173,8 @@ impl GameState {
             roles: crate::roles::Roles::starting(),
             roles_path: data_path(crate::roles::ROLES_FILE),
             chars_dir: data_path(crate::persist::CHARS_DIR),
+            accounts_dir: data_path(crate::persist::ACCOUNTS_DIR),
+            players_dir: data_path(crate::persist::PLAYERS_DIR),
             help_topics: crate::help::HelpTopics::default(),
             gmcp_out: Vec::new(),
             gmcp_views: HashMap::new(),
@@ -142,6 +183,7 @@ impl GameState {
             ai_queue: Vec::new(),
             ai_busy: std::collections::HashSet::new(),
             proposals: HashMap::new(),
+            pending_blazes: HashMap::new(),
             describe_times: HashMap::new(),
             editing: HashMap::new(),
             held: HashMap::new(),
@@ -269,10 +311,12 @@ impl GameState {
         for id in self.world.decay_dropped(now, crate::clock::game_days(self.time_cfg.dropped_item_game_days)) {
             self.forget_found(&id);
         }
-        self.world.update_evolution(now, &self.time_cfg.evolution)
+        let changed = self.world.update_evolution(now, &self.time_cfg.evolution);
+        ecology::tick_ecology(self, self.time_cfg.tick_seconds as f64);
+        changed
     }
 
-    pub(crate) fn push_outbox(&mut self, client_id: u32, text: String) {
+    pub fn push_outbox(&mut self, client_id: u32, text: String) {
         self.outbox.push((client_id, text));
     }
 
@@ -494,9 +538,27 @@ impl GameState {
         self.ai_busy.remove(character_id);
     }
 
+    /// Sends an event alert to every online player with the `events` permission,
+    /// except `exclude_client`.
+    pub fn alert_events(&mut self, exclude_client: u32, text: &str) {
+        let recipients: Vec<u32> = self.players.keys().copied()
+            .filter(|&id| id != exclude_client && self.can(id, crate::roles::Perm::Events))
+            .collect();
+        for id in recipients {
+            self.push_outbox(id, text.to_string());
+        }
+    }
+
     pub fn remove_player(&mut self, client_id: u32) {
         self.leave_group(client_id, "they are gone");
-        if let Some(place) = self.players.get(&client_id).map(|p| p.core.location) {
+        if let Some((place, name, char_id)) = self.players.get(&client_id)
+            .map(|p| (p.core.location, p.core.name.clone(), p.character_id.clone()))
+        {
+            let account = crate::persist::load_character(&self.chars_dir, &char_id)
+                .map_or_else(|| "unknown".to_string(), |c| c.account_id);
+            let ip = self.client_ips.get(&client_id).map_or_else(|| "unknown".to_string(), |a| a.to_string());
+            let alert = format!("{{Y}}[EVENT]{{/}} Logout: {{C}}{name}{{/}} (account: {account}, ip: {ip})\n");
+            self.alert_events(client_id, &alert);
             let ev = crate::events::Event::player(crate::events::EventKind::Logout, client_id, place);
             crate::events::happened(self, [ev]);
         }
@@ -519,6 +581,7 @@ impl GameState {
         self.players.clear();
         self.more.clear();
         self.reported_windows.clear();
+        self.client_ips.clear();
         self.gmcp_views.clear();
         self.gmcp_clients.clear();
         self.gmcp_out.clear();
@@ -527,6 +590,7 @@ impl GameState {
         self.notes.clear();
         self.outbox.clear();
         self.proposals.clear();
+        self.pending_blazes.clear();
         self.groups = Default::default();
         self.lessons = Default::default();
     }
@@ -645,13 +709,73 @@ impl GameState {
         for (&room_id, room) in self.world.rooms() {
             save.room_objects.insert(room_id, room.objects.clone());
         }
-        // Creatures are not saved, so a type no living creature uses would
-        // only pile up: every restart generates new ones.
+        // Live creatures are persisted so ages, stages, cooldowns and lineage
+        // survive restarts (with no offline aging).
+        save.monsters = self.monsters.values()
+            .filter(|m| !m.dead)
+            .map(|m| crate::persist::SavedMonster {
+                id: m.id,
+                template_id: m.template_id.clone(),
+                location: m.core.location,
+                health: m.core.health,
+                max_health: m.core.max_health,
+                age_game_secs: m.age_game_secs,
+                stage: m.stage,
+                mate_cooldown_game_secs: m.mate_cooldown_game_secs,
+                parent_ids: m.parent_ids.clone(),
+            })
+            .collect();
+        save.monsters.sort_by_key(|m| m.id);
+        save.blazed_areas = self.world.zones()
+            .flat_map(|z| {
+                let coord = z.coord;
+                z.areas().filter(|a| a.generated).map(move |a| crate::persist::SavedArea {
+                    zone: coord,
+                    id: a.id,
+                    name: a.name.clone(),
+                    description: a.description.clone(),
+                    stride: a.stride,
+                    offset: a.offset,
+                    exits: a.exits.clone(),
+                })
+            })
+            .collect();
+        save.blazed_areas.sort_by_key(|a| (a.zone.q, a.zone.r, a.id));
         save.generated_mob_templates = self.generated_mob_templates.iter()
             .filter(|(id, _)| self.monsters.values().any(|m| &m.template_id == *id))
             .map(|(id, t)| (id.clone(), t.clone()))
             .collect();
         save.clock = Some(self.clock);
+    }
+
+    /// Restores player-blazed outdoor areas and re-links their return exits.
+    pub fn restore_blazed_areas(&mut self, saved: Vec<crate::persist::SavedArea>) {
+        restore_blazed_areas_into(&mut self.world, saved);
+    }
+
+    /// Restores live creatures from `state.json`, dropping any whose template
+    /// is no longer registered.
+    pub fn restore_monsters(&mut self, saved: Vec<crate::persist::SavedMonster>) {
+        if saved.is_empty() {
+            return;
+        }
+        self.monsters.clear();
+        for sm in saved {
+            let Some(tmpl) = self.world.mob_registry.get(&sm.template_id).cloned() else { continue };
+            let mut inst = if sm.parent_ids.is_empty() {
+                MonsterInstance::spawn(sm.id, &tmpl, sm.location)
+            } else {
+                MonsterInstance::spawn_offspring(sm.id, &tmpl, sm.location, sm.parent_ids)
+            };
+            inst.stage = sm.stage;
+            inst.core.name = sm.stage.display_name(&tmpl.short);
+            inst.core.max_health = sm.max_health.max(1);
+            inst.core.health = sm.health.clamp(1, inst.core.max_health);
+            inst.age_game_secs = sm.age_game_secs;
+            inst.mate_cooldown_game_secs = sm.mate_cooldown_game_secs;
+            inst = inst.dressed(&tmpl, &self.world.object_registry);
+            self.monsters.insert(sm.id, inst);
+        }
     }
 }
 
@@ -726,7 +850,7 @@ pub fn server_command_perm(cmd: &Command) -> Option<crate::roles::Perm> {
 /// Returns (output_text, keep_playing).
 pub fn execute(cmd: Command, client_id: u32, state: &mut GameState) -> (String, bool) {
     let minute = unix_ms_now() / 60_000;
-    let act = cmd.acts().then(|| (format!("{cmd:?}"), matches!(cmd, Command::Go(_) | Command::Enter(_))));
+    let act = cmd.acts().then(|| (format!("{cmd:?}"), matches!(cmd, Command::Go(_) | Command::Enter(_) | Command::Blaze(_))));
     let before = state.players.get(&client_id).map(|p| p.core.location);
     let (mut out, prompt) = run(cmd, client_id, state);
     if let Some((key, moving)) = act {
@@ -752,6 +876,7 @@ fn run(cmd: Command, client_id: u32, state: &mut GameState) -> (String, bool) {
         Command::Describe(arg)   => (crate::describe::cmd_describe(arg, client_id, state), true),
         Command::Go(dir)         => (go_direction(dir, client_id, state), true),
         Command::Enter(dir)      => (enter_fixture(dir, client_id, state), true),
+        Command::Blaze(dir)      => (blaze::cmd_blaze(dir, client_id, state), true),
         Command::Get(target)     => (cmd_get(&target, client_id, state), true),
         Command::Drop(target)    => (cmd_drop(&target, client_id, state), true),
         Command::PutIn { item, container }    => (cmd_put_in(&item, &container, client_id, state), true),
@@ -787,6 +912,7 @@ fn run(cmd: Command, client_id: u32, state: &mut GameState) -> (String, bool) {
         Command::Skills(filter)  => (skills::cmd_skills(filter.as_deref(), client_id, state), true),
         Command::Skill { name, trend } => (skills::cmd_skill(&name, trend, client_id, state), true),
         Command::Study(args)     => (study::cmd_study(&args, client_id, state), true),
+        Command::Learn(args)     => (learn::cmd_learn(&args, client_id, state), true),
         Command::Search          => (search::cmd_search(client_id, state), true),
         Command::Group(args)     => (group::cmd_group(&args, client_id, state), true),
         Command::Teach(args)     => (teaching::cmd_teach(&args, client_id, state), true),
@@ -799,6 +925,16 @@ fn run(cmd: Command, client_id: u32, state: &mut GameState) -> (String, bool) {
             (guarded(state, client_id, crate::roles::Perm::Teleport, |s| goto_player(&n, client_id, s)), true),
         Command::Set(args)       => (set::cmd_set(&args, client_id, state), true),
         Command::Role(args)      => (roles::cmd_role(&args, client_id, state), true),
+        Command::Players         => (admin::cmd_players(client_id, state), true),
+        Command::DeleteChar { name, confirmed } => (admin::cmd_delchar(&name, confirmed, client_id, state), true),
+        Command::SetPassword { account, password } =>
+            (admin::cmd_set_password(&account, &password, client_id, state), true),
+        Command::Password { current, new_password } =>
+            (admin::cmd_password(&current, &new_password, client_id, state), true),
+        Command::Give(args)      => (admin::cmd_give(&args, client_id, state), true),
+        Command::OSearch(args)   => (admin::cmd_osearch(&args, client_id, state), true),
+        Command::MobList(args)   => (admin::cmd_moblist(&args, client_id, state), true),
+        Command::MobTemplates    => (admin::cmd_mobtemplates(client_id, state), true),
         Command::EventLog(count) => (admin::event_log(count, client_id, state), true),
         cmd @ (Command::OFind(_) | Command::MobGen(_) | Command::AreaInfo) =>
             (admin::builder_report(cmd, client_id, state), true),
@@ -1710,6 +1846,6 @@ mod tests {
         let (out, _) = execute(Command::Help(Some("str".into())), CLIENT, &mut state);
         assert!(out.starts_with("Strength [Topic]\n"), "{out}");
         let (out, _) = execute(Command::Help(Some("look".into())), CLIENT, &mut state);
-        assert!(out.starts_with("look ["), "commands keep their help: {out}");
+        assert!(crate::color::colorize(&out, false).starts_with("look ["), "commands keep their help: {out}");
     }
 }

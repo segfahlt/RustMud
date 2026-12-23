@@ -9,6 +9,23 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::stats::{Ability, Trend};
 
+/// Shared data block for world teachers (NPCs, objects, creatures):
+/// `"teaches": {"skills": {"medicine": 60}, "needs": {"attunement": "developed"}}`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Teaches {
+    pub skills: BTreeMap<String, u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs: Option<TeacherNeeds>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TeacherNeeds {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attunement: Option<String>,
+}
+
 /// A skill value in tenths (0 to 1000), so gains of 0.1 add up exactly.
 /// Saved as a number with one decimal: 30.0, 12.5.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
@@ -464,6 +481,47 @@ impl SkillsConfig {
                         errors.push(format!("object '{}' teaches {}, which only doing can teach", t.id, def.name)),
                     Some(_) => {}
                 }
+            }
+        }
+        errors.sort();
+        errors
+    }
+
+    /// World teachers (NPCs, objects, creatures) with empty skill lists,
+    /// unknown skills, values outside 1..=100, or unknown attunement stages.
+    pub fn teaches_problems(&self, world: &crate::world::World, attunement_stages: &[&str]) -> Vec<String> {
+        let mut errors = Vec::new();
+        let mut check = |who: String, t: &Teaches| {
+            if t.skills.is_empty() {
+                errors.push(format!("{who}: teaches has no skills"));
+            }
+            if let Some(stage) = t.needs.as_ref().and_then(|n| n.attunement.as_deref())
+                && !attunement_stages.contains(&stage)
+            {
+                errors.push(format!("{who}: teaches needs unknown attunement stage '{stage}'"));
+            }
+            for (skill_id, &val) in &t.skills {
+                if self.skill(skill_id).is_none() {
+                    errors.push(format!("{who}: teaches unknown skill '{skill_id}'"));
+                }
+                if val == 0 || val > 100 {
+                    errors.push(format!("{who}: teaches '{skill_id}' value {val} must be 1..=100"));
+                }
+            }
+        };
+        for npc in world.npc_templates.values() {
+            if let Some(t) = &npc.teaches {
+                check(format!("npc '{}'", npc.id), t);
+            }
+        }
+        for obj in world.object_registry.values() {
+            if let Some(t) = &obj.teaches {
+                check(format!("object '{}'", obj.id), t);
+            }
+        }
+        for mob in world.mob_registry.values() {
+            if let Some(t) = &mob.teaches {
+                check(format!("mob '{}'", mob.id), t);
             }
         }
         errors.sort();

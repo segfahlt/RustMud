@@ -487,6 +487,19 @@ impl Registry {
                 parse: parse_enter,
             },
             CommandDef {
+                name: "blaze", priority: 20, aliases: &[], full_word_only: false,
+                category: Category::Movement,
+                usage: "blaze <direction>",
+                description: "Forge a new trail outward into the wilderness.",
+                details: "From an outdoor area, pushes into unmapped ground in one of the\n\
+                        eight horizontal directions (n, s, e, w, ne, nw, se, sw), up to\n\
+                        the edge of the zone. Links two-way exits, trains Navigation and\n\
+                        Conditioning, and saves the new trail permanently.\n\
+                        Examples: blaze north, blaze ne\n\
+                        See also: go, look",
+                parse: parse_blaze,
+            },
+            CommandDef {
                 name: "north", priority: 5, aliases: &[], full_word_only: false,
                 category: Category::Movement,
                 usage: "north",
@@ -625,6 +638,59 @@ impl Registry {
                 },
             },
             CommandDef {
+                name: "osearch", priority: 20, aliases: &[], full_word_only: false,
+                category: Category::Admin,
+                usage: "osearch <text> | -flag <flag> | -cat <cat> | -mat <mat> | -slot <slot>",
+                description: "Search object templates by name or flag. [build]",
+                details: "Searches all registered object templates. On its own, matches id,\n\
+                        name, short text, description, flags, category, or material.\n\
+                        \n\
+                        Filters (omit the value to list all options):\n\
+                        -flag  nodrop, nosell, nogive, notrade, bonded, earth_origin,\n\
+                               corporate_issue, settler_made, alien_made, salvaged,\n\
+                               stackable, two_handed, light_source, perishable,\n\
+                               restricted, hidden, quest, personal, closeable,\n\
+                               clearing_tool\n\
+                        \n\
+                        -cat   weapon, armor, tool, consumable, component, container,\n\
+                               data, currency, tradegood, quest, bonded, structural,\n\
+                               crafting_station, environmental, toggle, commerce,\n\
+                               coherence\n\
+                        \n\
+                        -mat   metal, composite, fabric, organic, alien_organic,\n\
+                               electronic, paper, ceramic, crystal, unknown\n\
+                        \n\
+                        -slot  main hand, off hand, head, neck, torso, back, waist,\n\
+                               hands, left ring, right ring, legs, feet\n\
+                        \n\
+                        Examples: osearch -flag clearing_tool, osearch -cat weapon\n\
+                        See also: ohelp, ofind, give",
+                parse: |rest| {
+                    if rest.trim().is_empty() {
+                        return Err(ParseError::MissingTarget(
+                            "Usage: osearch <text> | -flag <flag> | -cat <cat> | -mat <mat> | -slot <slot>".to_string()));
+                    }
+                    Ok(Command::OSearch(rest.trim().to_string()))
+                },
+            },
+            CommandDef {
+                name: "give", priority: 20, aliases: &[], full_word_only: true,
+                category: Category::Admin,
+                usage: "give [<player>] <template_id> [count]",
+                description: "Spawn an object into your or a player's inventory. [set]",
+                details: "Creates copies of an object template and puts them directly into\n\
+                        your inventory, or an online player's inventory. Stackable items\n\
+                        join as one stack; others are added individually (up to 20).\n\
+                        Examples: give machete, give ration 5, give ashvarga machete\n\
+                        See also: osearch, ohelp, ofind",
+                parse: |rest| {
+                    if rest.trim().is_empty() {
+                        return Err(ParseError::MissingTarget("Usage: give [<player>] <template_id> [count]".to_string()));
+                    }
+                    Ok(Command::Give(rest.trim().to_string()))
+                },
+            },
+            CommandDef {
                 name: "mobgen", priority: 10, aliases: &[], full_word_only: false,
                 category: Category::Admin,
                 usage: "mobgen | mobgen <q> <r> <area_id>",
@@ -647,6 +713,28 @@ impl Registry {
                     let id = parts[2].parse::<u32>().map_err(|_| ParseError::MissingTarget("area_id must be a non-negative integer".to_string()))?;
                     Ok(Command::MobGen(Some((q, r, id))))
                 },
+            },
+            CommandDef {
+                name: "moblist", priority: 20, aliases: &[], full_word_only: false,
+                category: Category::Admin,
+                usage: "moblist [here | <q> <r>]",
+                description: "List live creatures in the world or a zone. [build]",
+                details: "Lists every living creature instance with its ID, life stage, template,\n\
+                        HP, location, and age in game days. Pass 'here' (or 'zone') for your\n\
+                        current zone, or '<q> <r>' for a specific zone.\n\
+                        Examples: moblist, moblist here, moblist 0 -1\n\
+                        See also: mobtemplates, mobgen",
+                parse: |rest| Ok(Command::MobList(rest.trim().to_string())),
+            },
+            CommandDef {
+                name: "mobtemplates", priority: 20, aliases: &["mobt"], full_word_only: false,
+                category: Category::Admin,
+                usage: "mobtemplates",
+                description: "List all mob templates and live counts. [build]",
+                details: "Lists every registered creature template (static and procedurally\n\
+                        generated) with its tier, HP range, flags, and living instance count.\n\
+                        See also: moblist, mobgen",
+                parse: |rest| no_args(rest, "mobtemplates", Command::MobTemplates),
             },
             CommandDef {
                 name: "time", priority: 30, aliases: &[], full_word_only: false,
@@ -725,7 +813,7 @@ impl Registry {
                         gives the numbers. It ends when either of you leaves the group or types\n\
                         teach stop, which also withdraws an offer not yet accepted.\n\
                         Examples: teach ash navigation, teach accept, teach stop\n\
-                        See also: group, help training.",
+                        See also: learn, group, help training.",
                 parse: parse_teach,
             },
             CommandDef {
@@ -754,6 +842,21 @@ impl Registry {
                         Examples: study, study archive botany 10, study medical medicine\n\
                         See also: skills, help training, help insight.",
                 parse: parse_study,
+            },
+            CommandDef {
+                name: "learn", priority: 20, aliases: &[], full_word_only: false,
+                category: Category::Info,
+                usage: "learn [<skill> from <teacher> [insight]]",
+                description: "Spend Insight to learn from a teacher here.",
+                details: "On its own, lists every teacher here (NPCs, objects and creatures)\n\
+                        and what they can teach. You can also 'ask <npc> teach' to hear\n\
+                        what an NPC teaches and how high they can take you. With a skill\n\
+                        and teacher, spends Insight at once to raise the skill up to 30\n\
+                        below the teacher's value, sharing the daily teaching limit.\n\
+                        Without an amount, as much Insight as you have goes in.\n\
+                        Examples: learn, ask fatima teach, learn cooking from fatima 10\n\
+                        See also: study, teach, ask, help insight.",
+                parse: |rest| Ok(Command::Learn(rest.trim().to_string())),
             },
             CommandDef {
                 name: "stat", priority: 30, aliases: &[], full_word_only: false,
@@ -908,6 +1011,51 @@ impl Registry {
                         permission; it cannot be changed or given out.\n\
                         Examples: role create mod, role grant mod events, role assign tamsin mod",
                 parse: parse_role,
+            },
+            CommandDef {
+                name: "players", priority: 20, aliases: &[], full_word_only: true,
+                category: Category::Admin,
+                usage: "players",
+                description: "List every character, online and off. [roles]",
+                details: "Lists every character on the server, whether they are online or\n\
+                        offline, with their account, current location if online, and roles.\n\
+                        Must be typed in full.",
+                parse: |rest| no_args(rest, "players", Command::Players),
+            },
+            CommandDef {
+                name: "delchar", priority: 20, aliases: &[], full_word_only: true,
+                category: Category::Admin,
+                usage: "delchar <player> [confirm]",
+                description: "Permanently delete an offline character. [shutdown]",
+                details: "Permanently deletes an offline character, dropping it from its\n\
+                        account and removing its files and any items bound to it. Refuses\n\
+                        to delete online characters or the server owner. Without 'confirm',\n\
+                        only shows a warning. Must be typed in full.\n\
+                        Example: delchar testchar confirm",
+                parse: parse_delchar,
+            },
+            CommandDef {
+                name: "set_password", priority: 20, aliases: &[], full_word_only: true,
+                category: Category::Admin,
+                usage: "set_password <account> <password>",
+                description: "Reset an account's password. [shutdown]",
+                details: "Sets a new password (at least 8 characters, case preserved) on an\n\
+                        existing account. The change is logged without the password. Must\n\
+                        be typed in full.\n\
+                        Example: set_password billy NewPass123",
+                parse: parse_set_password,
+            },
+            CommandDef {
+                name: "password", priority: 30, aliases: &[], full_word_only: true,
+                category: Category::Info,
+                usage: "password <current> <new>",
+                description: "Change your account's password.",
+                details: "Changes the password for your account. Your current password is\n\
+                        checked first, and the new one must be at least 8 characters\n\
+                        (case preserved). Neither password is logged. Must be typed in\n\
+                        full.\n\
+                        Example: password OldPass123 NewPass456",
+                parse: parse_password,
             },
         ])
     }
@@ -1228,6 +1376,18 @@ fn parse_enter(rest: &str) -> Result<Command, ParseError> {
     }
 }
 
+fn parse_blaze(rest: &str) -> Result<Command, ParseError> {
+    if rest.is_empty() {
+        return Err(ParseError::MissingTarget("Blaze which way? Try: blaze <direction>".to_string()));
+    }
+    match prefix_match_direction(rest) {
+        Some(Direction::Up | Direction::Down) =>
+            Err(ParseError::MissingTarget("You can only blaze a trail horizontally (n, s, e, w, ne, nw, se, sw).".to_string())),
+        Some(dir) => Ok(Command::Blaze(dir)),
+        None      => Err(ParseError::UnknownDirection(rest.to_string())),
+    }
+}
+
 fn parse_help(rest: &str) -> Result<Command, ParseError> {
     if rest.is_empty() {
         Ok(Command::Help(None))
@@ -1272,6 +1432,37 @@ fn parse_role(rest: &str) -> Result<Command, ParseError> {
              role assign|remove <player> <role>".to_string()));
     }
     Ok(Command::Role(rest))
+}
+
+fn parse_delchar(rest: &str) -> Result<Command, ParseError> {
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    match words.as_slice() {
+        [name] => Ok(Command::DeleteChar { name: name.to_lowercase(), confirmed: false }),
+        [name, "confirm"] => Ok(Command::DeleteChar { name: name.to_lowercase(), confirmed: true }),
+        _ => Err(ParseError::MissingTarget("Usage: delchar <player> [confirm]".to_string())),
+    }
+}
+
+fn parse_set_password(rest: &str) -> Result<Command, ParseError> {
+    let Some((account, password)) = rest.split_once(char::is_whitespace) else {
+        return Err(ParseError::MissingTarget("Usage: set_password <account> <password>".to_string()));
+    };
+    let password = password.trim();
+    if account.is_empty() || password.is_empty() {
+        return Err(ParseError::MissingTarget("Usage: set_password <account> <password>".to_string()));
+    }
+    Ok(Command::SetPassword { account: account.to_lowercase(), password: password.to_string() })
+}
+
+fn parse_password(rest: &str) -> Result<Command, ParseError> {
+    let Some((current, new_password)) = rest.split_once(char::is_whitespace) else {
+        return Err(ParseError::MissingTarget("Usage: password <current> <new>".to_string()));
+    };
+    let new_password = new_password.trim();
+    if current.is_empty() || new_password.is_empty() {
+        return Err(ParseError::MissingTarget("Usage: password <current> <new>".to_string()));
+    }
+    Ok(Command::Password { current: current.to_string(), new_password: new_password.to_string() })
 }
 
 fn parse_set(rest: &str) -> Result<Command, ParseError> {

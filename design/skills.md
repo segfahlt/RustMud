@@ -162,7 +162,7 @@ and go about the work together, and the student learns faster by doing.
 - **What the teacher gets:** whatever they charge, set by the players.
   Teaching does not raise the teacher's own skill.
 
-**Teachers in the world (planned, not built):** teaching should be organic,
+**Teachers in the world (built 2026-12-22):** teaching should be organic,
 found throughout the world and not only at dedicated teachers.
 
 - One data block that any teacher can carry: NPC templates, creature

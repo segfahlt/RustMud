@@ -1,17 +1,34 @@
 use std::collections::HashMap;
 
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
 use super::area::Area;
 use super::hex::HexCoord;
 
+/// One species eligible to spawn dynamically in a zone (never tied to a fixed area).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ZoneSpawn {
+    pub template_id: String,
+    #[serde(default = "default_weight")]
+    pub weight: u32,
+}
+
+fn default_weight() -> u32 { 1 }
+
 #[derive(Debug)]
 pub struct Zone {
-    pub coord:        HexCoord,
-    pub name:         String,
-    pub description:  String,
-    pub biome_origin: String,
-    pub coherence:    u8,
-    pub radius_steps: u8,
-    areas:            HashMap<u32, Area>,
+    pub coord:             HexCoord,
+    pub name:              String,
+    pub description:       String,
+    pub biome_origin:      String,
+    pub coherence:         u8,
+    pub radius_steps:      u8,
+    /// What species can spawn in this zone (the ecology engine decides where).
+    pub spawn_pool:        Vec<ZoneSpawn>,
+    /// Optional zone carrying capacity; defaults to `areas.len().max(1) * 3`.
+    pub carrying_capacity: Option<u32>,
+    areas:                 HashMap<u32, Area>,
 }
 
 impl Zone {
@@ -23,8 +40,16 @@ impl Zone {
             biome_origin: String::new(),
             coherence: 50,
             radius_steps: 1,
+            spawn_pool: Vec::new(),
+            carrying_capacity: None,
             areas: HashMap::new(),
         }
+    }
+
+    pub fn effective_capacity(&self) -> usize {
+        self.carrying_capacity
+            .map(|c| c as usize)
+            .unwrap_or_else(|| self.areas.len().max(1) * 3)
     }
 
     pub fn add_area(&mut self, area: Area) {

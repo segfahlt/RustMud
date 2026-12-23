@@ -104,14 +104,18 @@ impl Taught {
         self.0.get(skill).filter(|(d, _)| *d == day).map_or(0, |(_, t)| *t)
     }
 
-    fn add(&mut self, skill: &str, day: u64) -> u16 {
-        let now = self.today(skill, day) + 1;
+    pub(super) fn add(&mut self, skill: &str, day: u64) -> u16 {
+        self.add_tenths(skill, day, 1)
+    }
+
+    pub(super) fn add_tenths(&mut self, skill: &str, day: u64, amount: u16) -> u16 {
+        let now = self.today(skill, day).saturating_add(amount);
         self.0.insert(skill.to_string(), (day, now));
         now
     }
 }
 
-fn today() -> u64 {
+pub(super) fn today() -> u64 {
     unix_ms_now() / 86_400_000
 }
 

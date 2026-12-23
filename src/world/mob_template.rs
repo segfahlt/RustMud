@@ -40,6 +40,108 @@ impl Default for FoodChainTier {
 }
 
 // ---------------------------------------------------------------------------
+// LifeStage & Lifecycle
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LifeStage {
+    Juvenile,
+    #[default]
+    Adult,
+    Elder,
+}
+
+impl LifeStage {
+    pub fn label(self) -> &'static str {
+        match self {
+            LifeStage::Juvenile => "juvenile",
+            LifeStage::Adult    => "adult",
+            LifeStage::Elder    => "elder",
+        }
+    }
+
+    pub fn hp_scale(self) -> f32 {
+        match self {
+            LifeStage::Juvenile => 0.4,
+            LifeStage::Adult    => 1.0,
+            LifeStage::Elder    => 0.8,
+        }
+    }
+
+    /// Formats a creature's template `short` name with its life stage prefix.
+    pub fn display_name(self, short: &str) -> String {
+        match self {
+            LifeStage::Adult => short.to_string(),
+            LifeStage::Juvenile => {
+                let rest = short.strip_prefix("a ").or_else(|| short.strip_prefix("an ")).unwrap_or(short);
+                format!("a young {rest}")
+            }
+            LifeStage::Elder => {
+                let rest = short.strip_prefix("a ").or_else(|| short.strip_prefix("an ")).unwrap_or(short);
+                format!("an elder {rest}")
+            }
+        }
+    }
+}
+
+/// Species lifecycle timings in in-game days (fast childhood, long adulthood).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Lifecycle {
+    /// Age (game days) at which a Juvenile becomes an Adult.
+    pub juvenile_days:      f64,
+    /// Age (game days) at which an Adult becomes an Elder.
+    pub adult_days:         f64,
+    /// Age (game days) at which an Elder dies of old age.
+    pub lifespan_days:      f64,
+    /// Cooldown (game days) before an adult can mate again.
+    pub mate_cooldown_days: f64,
+    #[serde(default = "one_u8")]
+    pub litter_min:         u8,
+    #[serde(default = "one_u8")]
+    pub litter_max:         u8,
+}
+
+fn one_u8() -> u8 { 1 }
+
+impl Lifecycle {
+    pub fn for_tier(tier: &FoodChainTier) -> Self {
+        match tier {
+            FoodChainTier::Grazer => Lifecycle {
+                juvenile_days: 2.0, adult_days: 20.0, lifespan_days: 25.0,
+                mate_cooldown_days: 2.0, litter_min: 1, litter_max: 2,
+            },
+            FoodChainTier::Scavenger => Lifecycle {
+                juvenile_days: 2.0, adult_days: 22.0, lifespan_days: 28.0,
+                mate_cooldown_days: 3.0, litter_min: 1, litter_max: 2,
+            },
+            FoodChainTier::Predator => Lifecycle {
+                juvenile_days: 3.0, adult_days: 30.0, lifespan_days: 40.0,
+                mate_cooldown_days: 4.0, litter_min: 1, litter_max: 2,
+            },
+            FoodChainTier::Apex => Lifecycle {
+                juvenile_days: 5.0, adult_days: 50.0, lifespan_days: 65.0,
+                mate_cooldown_days: 8.0, litter_min: 1, litter_max: 1,
+            },
+            FoodChainTier::Coherence => Lifecycle {
+                juvenile_days: 4.0, adult_days: 45.0, lifespan_days: 60.0,
+                mate_cooldown_days: 6.0, litter_min: 1, litter_max: 1,
+            },
+        }
+    }
+
+    pub fn stage_for_age(&self, age_days: f64) -> LifeStage {
+        if age_days < self.juvenile_days {
+            LifeStage::Juvenile
+        } else if age_days < self.adult_days {
+            LifeStage::Adult
+        } else {
+            LifeStage::Elder
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // LootEntry
 // ---------------------------------------------------------------------------
 
@@ -140,6 +242,12 @@ pub struct MonsterTemplate {
     /// Object ids it wears and wields, put on when it spawns.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub equipment: Vec<crate::mob::player::Gear>,
+    /// Skills this creature can teach for Insight (`learn`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub teaches: Option<crate::skills::Teaches>,
+    /// Optional lifecycle override; defaults to `Lifecycle::for_tier`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifecycle: Option<Lifecycle>,
 }
 
 fn default_detection_range() -> u8 { 1 }
@@ -147,6 +255,10 @@ fn default_detection_range() -> u8 { 1 }
 impl MonsterTemplate {
     pub fn matches_name(&self, input: &str) -> bool {
         crate::names::name_matches(input, &self.names, &self.short)
+    }
+
+    pub fn effective_lifecycle(&self) -> Lifecycle {
+        self.lifecycle.clone().unwrap_or_else(|| Lifecycle::for_tier(&self.food_chain_tier))
     }
 }
 

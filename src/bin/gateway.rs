@@ -298,7 +298,7 @@ async fn main() {
                         write_client(&mut clients, &game, id, "[Server busy: input dropped.]\n");
                     },
                     Some(InputRefused::Closed) => write_client(&mut clients, &game, id,
-                        "[Game is rebooting. Please wait...]\n"),
+                        &rustmud::color::colorize("{*}{R}[Game is rebooting. Please wait...]{/}\n", true)),
                 }
             }
 
@@ -445,7 +445,7 @@ async fn main() {
                 let ids: Vec<ClientId> = clients.keys().copied().collect();
                 for id in ids {
                     write_client(&mut clients, &game, id,
-                        "\n[Game is rebooting. Please wait...]\n");
+                        &rustmud::color::colorize("\n{*}{R}[Game is rebooting. Please wait...]{/}\n", true));
                 }
             }
         }

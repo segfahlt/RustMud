@@ -3,6 +3,70 @@
   "r": 0,
   "name": "Coastal Scrubland",
   "description": "The alien terrain east of Firstfall, where the ejecta field thins and the unmodified ecosystem presses in from the coast. The Coherence is stronger here than inside the walls. The sounds are wrong.",
+  "biome_origin": "coastal_scrub",
+  "coherence": 55,
+  "radius_steps": 5,
+  "carrying_capacity": 12,
+  "spawn_pool": [
+    { "template_id": "brine_tripod", "weight": 6 },
+    { "template_id": "reed_stalker", "weight": 2 }
+  ],
+  "mob_templates": [
+    {
+      "id": "brine_tripod",
+      "names": ["tripod", "brine tripod", "grazer"],
+      "short": "a brine tripod",
+      "description": "A sleek triradial browser standing waist-high on narrow, salt-crusted legs. Its smooth burgundy hide catches the coastal light, and three feathered gill-slits flare behind its sensory dome as it sifts damp air. It moves with a fluid, rolling tripod gait.",
+      "room_look": "A brine tripod browses calmly along the dark coastal scrub.",
+      "health_min": 16,
+      "health_max": 26,
+      "combat": {
+        "attack": 4,
+        "defense": 3,
+        "damage_min": 2,
+        "damage_max": 4,
+        "attack_type": "physical",
+        "xp_value": 14
+      },
+      "wanders": true,
+      "flee_threshold": 45,
+      "chance_of_loot": 75,
+      "loot_table": [
+        { "template_id": "raw_meat", "chance": 85, "qty_min": 1, "qty_max": 2 },
+        { "template_id": "hide_soft", "chance": 65, "qty_min": 1, "qty_max": 1 },
+        { "template_id": "alien_fiber", "chance": 45, "qty_min": 1, "qty_max": 1 }
+      ],
+      "food_chain_tier": "grazer"
+    },
+    {
+      "id": "reed_stalker",
+      "names": ["stalker", "reed stalker", "predator"],
+      "short": "a reed stalker",
+      "description": "A lean, long-limbed triradial hunter banded in deep plum and wet charcoal. Three serrated grasping limbs fold tightly under its thorax until it lunges, and its compound eyes track motion across the full circle around it.",
+      "room_look": "A reed stalker crouches low in the burgundy scrub, limbs coiled.",
+      "health_min": 28,
+      "health_max": 42,
+      "combat": {
+        "attack": 8,
+        "defense": 5,
+        "damage_min": 4,
+        "damage_max": 8,
+        "attack_type": "physical",
+        "xp_value": 30
+      },
+      "wanders": true,
+      "aggressive": true,
+      "detection_range": 1,
+      "flee_threshold": 20,
+      "chance_of_loot": 80,
+      "loot_table": [
+        { "template_id": "raw_meat", "chance": 80, "qty_min": 1, "qty_max": 2 },
+        { "template_id": "chitin_plate", "chance": 55, "qty_min": 1, "qty_max": 1 },
+        { "template_id": "toxic_extract", "chance": 35, "qty_min": 1, "qty_max": 1 }
+      ],
+      "food_chain_tier": "predator"
+    }
+  ],
   "areas": [
     {
       "id": 1,
@@ -24,7 +88,48 @@
           "direction": "west"
         }
       ],
-      "exits": {}
+      "exits": {
+        "east": { "zone": { "q": 1, "r": 0 }, "area_id": 2 },
+        "southeast": { "zone": { "q": 1, "r": 0 }, "area_id": 3 }
+      }
+    },
+    {
+      "id": 2,
+      "name": "Salt-Mist Flats",
+      "description": "Wide shelves of pale, damp grit stretch toward the sea under a low drift of brine haze. Cool wind presses salt taste against the lips and carries the distant, rhythmic hush of surf from the east. Low spiral-leaved mats hug the ground, glistening with fine condensation. Thicker scrub rises to the south, while the shelf runs east toward a carved bluff.",
+      "exits": {
+        "west": { "zone": { "q": 1, "r": 0 }, "area_id": 1 },
+        "south": { "zone": { "q": 1, "r": 0 }, "area_id": 3 },
+        "east": { "zone": { "q": 1, "r": 0 }, "area_id": 4 }
+      }
+    },
+    {
+      "id": 3,
+      "name": "Burgundy Thicket",
+      "description": "Dense pentaradial brush rises past shoulder height, dark plum stalks rattling together in the coastal gusts. The ground underfoot gives softly with tangled roots and wet peat, steeped in a sharp, sweet smell like crushed bark and sea kelp. Faint bioluminescent veins pulse beneath the lower leaves. Clearer flats open to the north, and a sloping path breaks east toward shingle.",
+      "exits": {
+        "northwest": { "zone": { "q": 1, "r": 0 }, "area_id": 1 },
+        "north": { "zone": { "q": 1, "r": 0 }, "area_id": 2 },
+        "east": { "zone": { "q": 1, "r": 0 }, "area_id": 5 }
+      }
+    },
+    {
+      "id": 4,
+      "name": "Tide-Cut Bluff",
+      "description": "Dark terraced rock drops sharply above the surf line, scarred by centuries of heavy spray and wind. The roar of cold swells reverberates up through the stone, steady enough to drown softer sounds along the rim. Tough red-black creepers anchor deep into the cliff cracks, their tips slick with salt. The bluff leads back west to the flats and slopes south down to the shingle shore.",
+      "exits": {
+        "west": { "zone": { "q": 1, "r": 0 }, "area_id": 2 },
+        "south": { "zone": { "q": 1, "r": 0 }, "area_id": 5 }
+      }
+    },
+    {
+      "id": 5,
+      "name": "Shingle Shore",
+      "description": "Smooth, flat stones in muted violet and slate click and shift under the retreating wash of dark coastal water. The air smells strongly of cold brine and dense alien kelp heaped along the high-water mark in glossy burgundy ribbons. Low fog lingers just beyond the breakers, diffusing the orange-red sun into a soft smear. Stone steps climb north to the bluff, and thick scrub presses inward to the west.",
+      "exits": {
+        "west": { "zone": { "q": 1, "r": 0 }, "area_id": 3 },
+        "north": { "zone": { "q": 1, "r": 0 }, "area_id": 4 }
+      }
     }
   ]
 }
