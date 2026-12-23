@@ -856,6 +856,25 @@ impl Registry {
                 parse: |rest| no_args(rest, "scan", Command::Scan),
             },
             CommandDef {
+                name: "prompt", priority: 35, aliases: &[], full_word_only: false,
+                category: Category::Info,
+                usage: "prompt [<preset | format>]",
+                description: "Customize your prompt or pick a classic preset.",
+                details: "Without arguments, shows your current prompt, a live preview, all\n\
+                        presets, and tokens. Presets: {y}default{/}, {y}minimal{/}, {y}full{/},\n\
+                        {y}explorer{/}, {y}combat{/}, {y}brief{/}, {y}time{/}. Supports {{tag} colors.\n\
+                        {c}Tokens:{/}\n\
+                        {y}%h/%H{/} HP / max      {y}%s/%S{/} stamina / max   {y}%t{/}  target HP%\n\
+                        {y}%c{/}    composure     {y}%e{/}    exposure        {y}%a{/}  attunement\n\
+                        {y}%i{/}    insight       {y}%p{/}    posture         {y}%r{/}  room name\n\
+                        {y}%x{/}    exits         {y}%T{/}    game time       {y}%n{/}  newline\n\
+                        {y}%z{/}    zone #        {y}%A{/}    area #          {y}%R{/}  room #\n\
+                        {y}%b{/}    breadcrumb    {y}%%{/}    literal %\n\
+                        Examples: prompt full, prompt <%hhp %ssp> \n\
+                        See also: pref, score",
+                parse: |rest| Ok(Command::Prompt(rest.to_string())),
+            },
+            CommandDef {
                 name: "skin", priority: 25, aliases: &["butcher"], full_word_only: false,
                 category: Category::Items,
                 usage: "skin [corpse]",

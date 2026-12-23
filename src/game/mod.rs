@@ -31,6 +31,7 @@ mod items;
 mod look;
 mod movement;
 mod ohelp;
+mod prompt;
 mod skills;
 mod stats;
 mod group;
@@ -47,6 +48,7 @@ mod test_support;
 pub use admin::{builder_report, event_log};
 pub use blaze::{on_reply as on_blaze_reply, tick_blazes};
 pub use combat::{any_fighting, check_aggro, tick_combat, COMBAT_PULSE_SECS};
+pub use prompt::render_prompt;
 pub use look::{area_info, describe_location};
 
 /// Restores player-blazed outdoor areas into `world` and re-links return exits.
@@ -685,6 +687,7 @@ impl GameState {
             equipment:  p.equipment.clone(),
             preferred_page_length: p.preferred_page_length,
             preferred_page_width:  p.preferred_page_width,
+            prompt:     p.prompt.clone(),
             locker:     p.locker.clone(),
             description: p.description.clone(),
             description_facts: p.description_facts.clone(),
@@ -714,6 +717,7 @@ impl GameState {
         p.equipment = cs.equipment.clone();
         p.preferred_page_length = cs.preferred_page_length;
         p.preferred_page_width  = cs.preferred_page_width;
+        p.prompt = cs.prompt.clone();
         p.locker    = cs.locker.clone();
         p.description = cs.description.clone();
         p.description_facts = cs.description_facts.clone();
@@ -970,6 +974,7 @@ fn run(cmd: Command, client_id: u32, state: &mut GameState) -> (String, bool) {
         Command::Teach(args)     => (teaching::cmd_teach(&args, client_id, state), true),
         Command::Pref { name, value } =>
             (crate::prefs::cmd_pref(name.as_deref(), value.as_deref(), client_id, state), true),
+        Command::Prompt(args)    => (prompt::cmd_prompt(&args, client_id, state), true),
         Command::Quit            => ("Farewell.\n".to_string(), false),
         Command::Exit            => (way_out(client_id, state), true),
         Command::Teleport(loc)   => (guarded(state, client_id, crate::roles::Perm::Teleport, |s| teleport(loc, client_id, s)), true),

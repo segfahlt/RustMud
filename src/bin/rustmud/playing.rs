@@ -74,10 +74,14 @@ pub(super) async fn on_command(
                 state.remove_player(client_id);
                 return None;
             }
-            let prompt = if state.editing.contains_key(&client_id) { rustmud::describe::EDIT_PROMPT } else { "{c}>{/} " };
+            let prompt = if state.editing.contains_key(&client_id) {
+                rustmud::describe::EDIT_PROMPT.to_string()
+            } else {
+                rustmud::game::render_prompt(client_id, state)
+            };
             format!("{output}\n{prompt}")
         }
-        Err(e) => format!("{e}\n\n{{c}}>{{/}} "),
+        Err(e) => format!("{e}\n\n{}", rustmud::game::render_prompt(client_id, state)),
     };
     let text = state.page(client_id, text);
     send(writer, GatewayMsg::Output { client_id, text }).await;

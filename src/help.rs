@@ -140,14 +140,108 @@ pub fn cmd_help(topic: Option<&str>, state: &GameState) -> String {
     if registry().find(word).is_ok() {
         return help_text(Some(word));
     }
+    if let Some(def) = find_skill_exact(word, skills) {
+        return render_skill(def, state);
+    }
     match state.help_topics.find_prefix(word).as_slice() {
         [t] => t.render(stats, skills),
-        []  => format!("No help available for '{}'.", crate::color::escape_player_text(word)),
+        []  => match find_skill_prefix(word, skills).as_slice() {
+            [def] => render_skill(def, state),
+            []    => format!("No help available for '{}'.", crate::color::escape_player_text(word)),
+            several => {
+                let names: Vec<&str> = several.iter().map(|s| s.name.as_str()).collect();
+                format!("Which: {}?", names.join(", "))
+            }
+        },
         several => {
             let names: Vec<&str> = several.iter().map(|t| t.name.as_str()).collect();
             format!("Which: {}?", names.join(", "))
         }
     }
+}
+
+fn find_skill_exact<'a>(word: &str, skills: &'a SkillsConfig) -> Option<&'a crate::skills::SkillDef> {
+    let w = word.to_lowercase();
+    let norm = w.replace(' ', "_");
+    skills.skills.iter().find(|s| s.id == norm || s.id == w || s.name.to_lowercase() == w)
+}
+
+fn find_skill_prefix<'a>(word: &str, skills: &'a SkillsConfig) -> Vec<&'a crate::skills::SkillDef> {
+    let w = word.to_lowercase();
+    let norm = w.replace(' ', "_");
+    skills.skills.iter()
+        .filter(|s| s.id.starts_with(&norm) || s.name.to_lowercase().starts_with(&w))
+        .collect()
+}
+
+fn skill_activities(id: &str) -> &'static str {
+    match id {
+        "melee"       => "Fighting in combat with a wielded melee weapon (knives, machetes, axes, spears).",
+        "unarmed"     => "Fighting in combat with bare hands.",
+        "firearms"    => "Fighting in combat with a wielded firearm (pistols, rifles).",
+        "bows_thrown" => "Fighting in combat with a bow or thrown weapon.",
+        "tactics"     => "Fighting in combat (each landed hit practises Tactics) and fleeing.",
+        "butchery"    => "Harvesting meat, hides and parts from corpses with 'skin' / 'butcher'.",
+        "conditioning"=> "Walking outdoors (harder on pristine/wild ground).",
+        "navigation"  => "Walking outdoors, especially in wild or high-coherence zones.",
+        "hauling"     => "Walking while carrying a heavy load (over half your carry limit).",
+        "perception"  => "Using 'search' to look for hidden objects.",
+        "medicine"    => "Treating injuries with medical items and injectors.",
+        "xenobiology" => "Closely examining alien creatures with 'examine <creature>'.",
+        "field_sense" => "Resisting coherence effects and sensing anomalies in the field.",
+        _             => "No dedicated active trigger is wired yet; improve it via study or teaching.",
+    }
+}
+
+fn render_skill(def: &crate::skills::SkillDef, state: &GameState) -> String {
+    let skills = &state.skills_cfg;
+    let gap = u32::from(skills.training.teaching.below_teacher);
+    let ceiling = skills.training.study.ceiling;
+    let mut out = format!(
+        "{{W}}{}{{/}} {{K}}[Skill · {} · {}]{{/}}\n{{K}}{}{{/}}\n",
+        def.name, def.group, def.era, "─".repeat(48)
+    );
+    out.push_str(&wrap(&def.description, "  ", "  "));
+    let stat_names: Vec<&str> = def.stats.iter().map(|a| a.name()).collect();
+    out.push_str(&format!("\n  {{c}}Stats:{{/}}      {}\n", stat_names.join(", ")));
+    out.push_str(&format!("  {{c}}Untrained:{{/}}  {}\n", if def.untrained { "Yes" } else { "No (requires training)" }));
+    if let Some(att) = &def.attunement {
+        out.push_str(&format!("  {{c}}Attunement:{{/}} Requires {att}\n"));
+    }
+    if def.crafting {
+        out.push_str("  {c}Type:{/}       Crafting skill\n");
+    }
+    if !def.related.is_empty() {
+        let rel: Vec<String> = def.related.iter()
+            .map(|id| skills.skill(id).map_or_else(|| id.clone(), |d| d.name.clone()))
+            .collect();
+        out.push_str(&format!("  {{c}}Related:{{/}}    {}\n", rel.join(", ")));
+    }
+
+    out.push_str("\n  {c}Trains from:{/}\n");
+    out.push_str(&wrap(skill_activities(&def.id), "    ", "    "));
+    out.push_str(&wrap(
+        &format!("Also via {{y}}study{{/}} (up to {ceiling}) or {{y}}teach{{/}}/{{y}}learn{{/}} (up to {gap} below teacher)."),
+        "    ", "    ",
+    ));
+
+    let mut trainers: Vec<(String, u32, u32)> = state.world.npc_templates.values()
+        .filter_map(|npc| {
+            let val = npc.teaches.as_ref()?.skills.get(&def.id).copied()?;
+            Some((npc.short.clone(), val, val.saturating_sub(gap)))
+        })
+        .collect();
+    trainers.sort_by(|a, b| a.0.cmp(&b.0));
+    out.push_str("\n  {c}NPC trainers:{/}\n");
+    if trainers.is_empty() {
+        out.push_str("    None currently.\n");
+    } else {
+        for (name, val, cap) in trainers {
+            out.push_str(&format!("    {{y}}{name}{{/}} — skill {val} (teaches up to {cap}; {{c}}ask <npc> teach{{/}})\n"));
+        }
+    }
+    out.push_str("\n  {c}See also:{/} {y}skills{/}, {y}learn{/}, {y}study{/}, {y}teach{/}, {y}help training{/}");
+    out
 }
 
 fn index(state: &GameState) -> String {
@@ -323,5 +417,24 @@ mod tests {
         let text = wrap(&format!("{{c}}Label:{{/}} {}", "word ".repeat(30)), "  ", "    ");
         assert!(text.lines().all(|l| shown(l).chars().count() <= WIDTH), "{text}");
         assert!(text.lines().nth(1).unwrap().starts_with("    word"));
+    }
+
+    #[test]
+    fn every_skill_has_dynamic_help_within_eighty_columns() {
+        let (topics, stats, skills) = shipped();
+        let mut s = GameState::new(crate::world::World::new());
+        s.help_topics = topics;
+        s.stats_cfg = stats;
+        s.skills_cfg = skills.clone();
+        for def in &skills.skills {
+            let out = cmd_help(Some(&def.id), &s);
+            let plain = shown(&out);
+            assert!(plain.contains(&def.name), "missing name for {}: {plain}", def.id);
+            assert!(plain.contains("Trains from:"), "missing trains for {}: {plain}", def.id);
+            assert!(plain.contains("NPC trainers:"), "missing trainers for {}: {plain}", def.id);
+            for line in plain.lines() {
+                assert!(line.chars().count() <= WIDTH, "skill {} too wide: '{line}'", def.id);
+            }
+        }
     }
 }

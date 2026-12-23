@@ -24,11 +24,13 @@ The overworld uses a hex coordinate system. Each **zone** (one hex cell) contain
 Buildings are networks of **rooms** loaded from separate JSON files. Fixture objects in areas act as gateways — entering them moves the player into the room cluster. Rooms connect to each other and back to area fixtures via directional exits.
 
 ### World continuity & live systems
-- **Persistence:** Floor objects, per-player state, generated mob templates, area evolution, and the in-game clock persist across reboots with atomic writes and backups.
-- **Character creation & appearance:** Guided creation with appearance sheets, professions, personal Earth items, personal lockers, and optional AI-assisted character descriptions (`describe`).
-- **NPCs & events:** Data-driven NPCs (`talk` / `ask`) with per-player memory, backed by an action event core (`presence` and `Talk` listeners, `eventlog`).
-- **Dynamic world:** Traffic-driven area evolution, an in-game clock (`time`), and procedural creature generation (`world/mob_gen.rs`).
-- **Client support:** Telnet NAWS window-size negotiation, output paging (`pref`), and GMCP (`Room.Info`, `Char.Items`, etc.).
+- **Persistence:** Floor objects, per-player state, live creatures, unskinned corpses, blazed wilderness areas, generated mob templates, area evolution, and the in-game clock persist across reboots with atomic writes and backups.
+- **Character creation & appearance:** Guided creation with appearance sheets, professions, point-buy stats, personal Earth items, personal lockers, and optional AI-assisted character descriptions (`describe`).
+- **Skills, teaching & study:** 58 open skills with no world locks, trained through active play, `study` (Insight + data chips/archive), player `teach`, and NPC `learn` (`ask <npc> teach`). Every skill has a dynamic `help <skill>` page generated from `skills.json` and NPC templates.
+- **Wilderness blazing:** `blaze <dir>` requires a `CLEARING_TOOL` and triggers an async AI area description with timed clearing beats, persisting forged trails in `data/save/state.json`.
+- **Mob ecology & combat:** Region-based spawn pools (`carrying_capacity`, wildness-weighted placement), lifecycle stages (`Juvenile` → `Adult` → `Elder`) and mating on active server time, classic 2-second auto-attack combat (`kill`, `flee`, `consider`, `scan`), unified 6-stat mob rolls with rare `INT 10+` breakouts (smart aggro, floor/spawn weapon use, weapon drops), mob Coherence abilities (`Resonance Pulse`, `Field Mend`), persistent corpses with `skin`/`butcher` (`butchery` skill), and `rest`/`sleep`/`stand` recovery.
+- **NPCs & events:** Data-driven NPCs (`talk` / `ask`) with per-player memory and built-in `ask <npc> teach`, backed by an action event core (`presence` and `Talk` listeners, `eventlog`, login/logout alerts for `Perm::Events`).
+- **Client support:** Telnet NAWS window-size negotiation, output paging (`pref`), customizable `prompt` with 7 classic presets and auto-mapper location tokens (`%b`, `%z`, `%A`, `%R`), colorized help, item weights in `eq`/`inventory`, and GMCP (`Room.Info`, `Char.Items`, etc.).
 
 ## Object System
 
@@ -58,7 +60,7 @@ Objects are defined as **templates** (blueprints in JSON data files) and instant
 
 ### Flags
 
-`STACKABLE` · `NO_DROP` · `NO_SELL` · `NO_GIVE` · `NO_TRADE` · `BONDED` · `TWO_HANDED` · `LIGHT_SOURCE` · `PERISHABLE` · `RESTRICTED` · `HIDDEN` · `QUEST` · `PERSONAL` · `CLOSEABLE` · `EARTH_ORIGIN` · `CORPORATE_ISSUE` · `SETTLER_MADE` · `ALIEN_MADE` · `SALVAGED`
+`STACKABLE` · `NO_DROP` · `NO_SELL` · `NO_GIVE` · `NO_TRADE` · `BONDED` · `TWO_HANDED` · `LIGHT_SOURCE` · `PERISHABLE` · `RESTRICTED` · `HIDDEN` · `QUEST` · `PERSONAL` · `CLOSEABLE` · `CLEARING_TOOL` · `EARTH_ORIGIN` · `CORPORATE_ISSUE` · `SETTLER_MADE` · `ALIEN_MADE` · `SALVAGED`
 
 ### Equipment slots
 
@@ -73,31 +75,35 @@ Objects are defined as **templates** (blueprints in JSON data files) and instant
 
 ## Commands
 
-### Movement and navigation
+### Movement, exploration & combat
 `north` (`n`) · `south` (`s`) · `east` (`e`) · `west` (`w`) · `up` (`u`) · `down` (`d`) · `ne` · `nw` · `se` · `sw`
-`look` · `look <dir>` · `examine <thing>` · `go <dir>` · `enter <dir>` · `wmap`
+`look` · `look <dir>` · `examine <thing>` · `go <dir>` · `enter <dir>` · `blaze <dir>` · `search` · `scan` · `wmap`
+`kill <target>` (`attack`) · `flee [dir]` (works out of combat; costs stamina) · `consider <target>` · `rest` · `sleep` · `stand` (`wake`)
 
-### Items
+### Items & corpses
 `get <item>` · `drop <item>` · `get <n> <item>` · `drop <n> <item>`
 `put <item> in <container>` · `get <item> from <container>` · `look in <container>`
-`open <container>` · `close <container>`
+`open <container>` · `close <container>` · `skin [corpse]` (`butcher`)
 `read <item>` · `eat <item>` · `drink <item>` · `use <item>`
 
 ### Equipment
-`wield <weapon>` · `equip <item>` (alias `wear`) · `remove <item>` (aliases `unwield`, `unequip`) · `equipment` (`eq`) · `inventory` (`i`, `inv`)
+`wield <weapon>` · `equip <item>` (alias `wear`) · `remove <item>` (aliases `unwield`, `unequip`) · `equipment` (`eq`) · `inventory` (`i`, `inv`) — both show item weights in `[kg]`
 
-### Communication & NPCs
+### Communication, groups & NPCs
 `say <msg>` · `yell <msg>` (`shout`) · `whisper <player> <msg>` · `tell <player> <msg>` · `gossip <msg>` · `ooc <msg>` · `faction <msg>`
-`talk [to] <npc> [text]` · `ask <npc> [about] <topic>` · `ask <npc> self`
+`group [invite <player>|accept|leave]` · `teach [<player> <skill>|accept|stop]` · `learn [<skill> from <teacher> [insight]]`
+`talk [to] <npc> [text]` · `ask <npc> [about] <topic>` · `ask <npc> self` · `ask <npc> teach`
 
 ### Information & Session
-`help` · `help <command>` · `ohelp` · `ohelp -list` · `ohelp <name>` · `ohelp -desc <text>`
-`score` · `stat <name> raise|lower|lock` · `pointbuy` · `skills [all|<group>|<era>]` · `skill <name> raise|lower|lock` · `time` · `describe` · `pref` · `quit` (`exit`)
+`help` · `help <command|topic|skill>` · `ohelp` · `ohelp -list` · `ohelp <name>` · `ohelp -desc <text>`
+`score` · `stat <name> raise|lower|lock` · `pointbuy` · `skills [all|<group>|<era>]` · `skill <name> raise|lower|lock` · `study`
+`time` · `describe` · `pref` · `prompt [<preset|format>]` · `password <current> <new>` · `quit` (`exit`)
 
 ### Admin / Builder
-`ofind <template_id>` — locate every instance of an object across floors, online players, and offline character saves
-`teleport <room_id>` · `teleport <q> <r> <area_id>`
-`mobgen` · `areainfo` · `eventlog`
+`ofind <template_id>` · `osearch <query|-flag|-cat|-mat|-slot>` · `give [<player>] <template_id> [count]`
+`moblist [here|<q> <r>]` · `mobtemplates` (`mobt`) · `inspect <#mob_id|mob|npc|player>` · `calm` · `heal [player]`
+`players` · `role [...]` · `set <player> <attr> <value>` · `delchar <player> [confirm]` · `set_password <account> <password>`
+`teleport <room_id>` · `teleport <q> <r> <area_id>` · `mobgen` · `areainfo` · `eventlog`
 `shutdown` · `reboot` · `reboot refresh`
 
 ## Building and Running
@@ -136,7 +142,7 @@ data/
   buildings/       # Interior room clusters — committed to git
   objects/         # Shared object templates (clothing, weapons, accessories) — committed to git
   npcs/            # NPC definitions — committed to git
-  world/           # World map (`map.txt`) and global config (`ai.json`, `clock.json`, `creation.json`, `stats.json`, `skills.json`, `help.json`)
+  world/           # World map (`map.txt`) and global config (`ai.json`, `clock.json`, `creation.json`, `stats.json`, `skills.json`, `help.json`, `roles.json`)
   state/           # Runtime — room ID sequence; players/ holds per-player save files (gitignored)
   accounts/        # Runtime — gitignored
   characters/      # Runtime — gitignored
@@ -151,25 +157,18 @@ Zone and building files follow the schema printed by:
 cargo run --bin schema
 ```
 
-## Permissions
+## Roles & Permissions
 
-Permissions live on the character file, not the account. One account can have an admin character and a regular player character.
+Roles and permissions live on the character file and are defined in `data/world/roles.json` (managed in-game with `role`). One account can have both staff and regular player characters.
 
-| Permission | Description |
-|------------|-------------|
-| `player`   | Baseline — all characters |
-| `remort`   | Has completed a remort cycle |
-| `builder`  | Can use builder tools and edit world content in-game |
-| `monitor`  | Can observe other players |
-| `dev`      | Developer access — can `reboot` |
-| `admin`    | Full access — satisfies any permission check |
+The built-in **owner** role (automatically granted to the first character created on a fresh server) satisfies every permission check. See `design/roles.md` for the full permission list (`build`, `set`, `teleport`, `events`, `roles`, `see_hidden`, `reboot`, `shutdown`, etc.).
 
-The first character ever created on a fresh server is automatically granted Admin.
+## World Map Rendering
 
-To grant permissions manually, edit the character JSON:
+To regenerate the sci-fi orbital geological survey PNG (`worldgen/orbital_survey.png`) from `worldgen/` assets (`heightmap.png`, `world_cells.json`, `world_rivers.json`, `world_summary.json`):
 
-```json
-{ "permissions": ["player", "builder"] }
+```bash
+worldgen/bin/python3 worldgen/render_survey.py
 ```
 
 ## Running Tests

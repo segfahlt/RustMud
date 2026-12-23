@@ -175,6 +175,7 @@ Using language models to make the world feel alive and variable. All AI work liv
 A site players can read outside the game.
 
 - [ ] Static site built from `lore/` (player-facing lore) plus a help page exported from the command registry, so it never drifts from the game. No `design/` or `planning/` docs (spoilers).
+- [ ] Interactive orbital survey map with toggleable layers over `worldgen/orbital_survey.png` (exact 1:1 to `data/world/map.txt`): add a `--clean` borderless export to `worldgen/render_survey.py` and overlay zone hexes, biomes, coherence heat, landmarks, and discovered trails from `data/zones/*.json` via SVG/Canvas or Leaflet `L.CRS.Simple` (idea, 2026-12-23).
 
 ---
 

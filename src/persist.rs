@@ -90,6 +90,8 @@ pub struct CharacterSave {
     pub preferred_page_length: Option<u16>,
     #[serde(default)]
     pub preferred_page_width:  Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt:     Option<String>,
     #[serde(default)]
     pub locker:     Vec<ObjectInstance>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -844,6 +846,7 @@ mod tests {
             equipment:  Equipment::default(),
             preferred_page_length: Some(30),
             preferred_page_width:  None,
+            prompt:     None,
             locker:     vec![make_obj("rope")],
             description: Some("A tall figure.".into()),
             description_facts: None,

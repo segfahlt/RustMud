@@ -544,3 +544,51 @@ Categories: `Code` `Architecture` `Refactor` `Fix` `Config` `Docs` `Design` `Pla
 ## 2026-12-23T15:40:49Z | Fix
 **Files:** `src/game/comms.rs`, `src/game/ecology.rs`, `src/game/combat.rs`, `src/game/admin.rs`
 **Description:** Fixed pre-commit code review findings: (1) made `others_see_a_player_come_and_go` ignore unrelated `mob_gen`/`check_aggro` messages addressed to the mover; (2) passed `zone.coherence` into `MonsterInstance::spawn_with_coherence` in `tick_ecology_with_rng` instead of hardcoding `50`; (3) excluded `Quest` and `Bonded` items from `is_mob_weapon`; (4) added `heal_requires_build_and_restores_vitals` unit test.
+
+## 2026-12-23T16:02:09Z | Code
+**Files:** `src/game/prompt.rs`, `src/mob/player.rs`, `src/persist.rs`, `src/commands/mod.rs`, `src/commands/registry.rs`, `src/game/mod.rs`, `src/bin/rustmud/playing.rs`
+**Description:** Added customizable per-player prompts with 7 classic presets (`default`, `minimal`, `full`, `explorer`, `combat`, `brief`, `time`) and dynamic tokens (`%h/%H`, `%s/%S`, `%t`, `%c`, `%e`, `%a`, `%i`, `%p`, `%r`, `%x`, `%T`, `%n`, `%%`). Persisted `prompt: Option<String>` on `CharacterSave`, preserved case in `commands::parse`, added `prompt` command (`Info`, priority 30), and wired `render_prompt` into `playing.rs`. Added unit tests covering vitals, combat target HP%, presets, and custom formats.
+
+## 2026-12-23T16:05:38Z | Docs, Code
+**Files:** `src/commands/registry.rs`
+**Description:** Expanded `help prompt` to explain every `%` format token (`%h/%H`, `%s/%S`, `%t`, `%c`, `%e`, `%a`, `%i`, `%p`, `%r`, `%x`, `%T`, `%n`, `%%`) within 80 columns.
+
+## 2026-12-23T16:06:39Z | Docs, Code
+**Files:** `src/commands/registry.rs`
+**Description:** Added `{c}` / `{y}` color tags to presets, `Tokens:`, and every `%` token in `help prompt` (and escaped `{tag}` as `{{tag}`).
+
+## 2026-12-23T16:07:15Z | Code
+**Files:** `src/game/prompt.rs`, `src/commands/registry.rs`
+**Description:** Added location ID tokens `%z` (zone coords / room breadcrumb zone), `%A` (area id), `%R` (room id), and `%b` (combined breadcrumb `q,r:area` or `room:id`) to prompts, documented them in both `prompt` and `help prompt`, and extended `presets_and_custom_formats_save_and_render` to cover both outdoor and indoor locations.
+
+## 2026-12-23T16:28:49Z | Code
+**Files:** `src/game/prompt.rs`
+**Description:** Updated the `%b` breadcrumb prompt token to output `q:<q> r:<r> a:<area_id>` outdoors (e.g. `q:0 r:-1 a:1`) and `room:<room_id>` indoors for easy parsing by auto-mappers without GMCP.
+
+## 2026-12-23T16:30:17Z | Code
+**Files:** `src/game/prompt.rs`
+**Description:** Updated the `explorer` prompt preset to use `[%b] [%x] <%hhp %ssp> ` (`q:<q> r:<r> a:<area_id>` or `room:<room_id>`) so it shows the auto-mapper breadcrumb out of the box.
+
+## 2026-12-23T16:42:36Z | Code
+**Files:** `src/game/prompt.rs`
+**Description:** Colorized the `%b` breadcrumb prompt token with cyan labels (`{c}q:`, `r:`, `a:`, `room:`) and yellow values (`{y}`).
+
+## 2026-12-23T16:45:06Z | Code, Docs
+**Files:** `src/help.rs`
+**Description:** Added dynamic `help <skill>` generation for all 58 skills (exact and prefix lookup by id or name), showing description, governing stats, untrained/attunement/crafting flags, related skills, training activities (`skill_activities` plus `study` and `teach`/`learn`), and live NPC trainers pulled directly from `world.npc_templates`. Added unit test `every_skill_has_dynamic_help_within_eighty_columns`.
+
+## 2026-12-23T16:52:24Z | Code, Design
+**Files:** `worldgen/render_survey.py`, `worldgen/orbital_survey.png`
+**Description:** Created a local Python renderer (`worldgen/render_survey.py`) using Pillow and numpy to generate a 2072x1390 sci-fi orbital geological survey PNG from `worldgen/heightmap.png`, `world_cells.json`, `world_rivers.json`, and `world_summary.json` — featuring hillshaded slate-teal hypsometry, smoothed topographic contours, glowing cyan coastline and vector rivers, subtle scanlines, HUD brackets, elevation legend, compass rose, and Firstfall/Impact Crater reticles.
+
+## 2026-12-23T16:52:55Z | Docs
+**Files:** `README.md`
+**Description:** Updated `README.md` to reflect recent systems and decisions: combat, mob ecology/lifecycle, smart `INT 10+` weapon use, Coherence abilities, corpses/`skin`, `rest`/`sleep`/`stand`, `blaze` (`CLEARING_TOOL`), `prompt` with presets and mapper breadcrumb tokens, dynamic `help <skill>`, item weights in `eq`/`inventory`, NPC teaching (`teach`/`learn`/`ask <npc> teach`), `roles.json`, all new admin commands, and `worldgen/render_survey.py`.
+
+## 2026-12-23T16:57:25Z | Code, Design
+**Files:** `worldgen/render_survey.py`, `worldgen/orbital_survey.png`
+**Description:** Rebuilt `worldgen/render_survey.py` to render the orbital geological survey PNG (`2052x1100`) directly from `data/world/map.txt` (exact 1:1 coastline, northern mountain range, western/eastern bays, Impact Crater, and Firstfall right on the water) with organic multi-octave relief shading, smoothed topographic contours, ocean bathymetry, glowing cyan shoreline, and sci-fi HUD framing.
+
+## 2026-12-23T17:00:38Z | Planning, Fix
+**Files:** `planning/roadmap.md`, `src/game/prompt.rs`
+**Description:** Added a Companion Website roadmap note for an interactive layered orbital survey map over `worldgen/orbital_survey.png`. Escaped the `Current:` line in `cmd_prompt` with `escape_player_text` so literal `{tag}` color codes remain visible when inspecting a saved prompt.

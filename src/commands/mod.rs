@@ -111,6 +111,7 @@ pub enum Command {
     Heal(Option<String>),       // heal [player]: full heal  [build]
     Inspect(String),            // inspect <#mob_id | mob | npc | player>  [build]
     Pref { name: Option<String>, value: Option<String> },  // pref [<name> [<value>]]
+    Prompt(String),                                          // prompt [<preset|format>]
     Describe(DescribeArg),                                   // describe [<facts>|retry|accept|cancel]
     Say(String),                 // say <message>            — current location only
     Yell(String),                // yell <message>            — current location + adjacent areas
@@ -191,7 +192,7 @@ pub fn parse(input: &str) -> Result<Command, ParseError> {
     let def = registry().find(&verb.to_lowercase())?;
     // Chat, description facts and passwords keep the user's own capitalisation;
     // everything else matches against lowercase names and directions.
-    if def.category == Category::Communication || def.name == "describe" || def.name == "set_password" || def.name == "password" {
+    if def.category == Category::Communication || def.name == "describe" || def.name == "set_password" || def.name == "password" || def.name == "prompt" {
         (def.parse)(rest)
     } else {
         (def.parse)(&rest.to_lowercase())

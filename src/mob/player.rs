@@ -225,6 +225,8 @@ pub struct Player {
     /// None follows the client's reported window; a page length of 0 turns paging off.
     pub preferred_page_length: Option<u16>,
     pub preferred_page_width:  Option<u16>,
+    /// Custom prompt format string; None uses `game::prompt::DEFAULT_PROMPT`.
+    pub prompt:       Option<String>,
     /// Contents of the character's own locker; see `ObjectTemplate::is_personal`.
     pub locker:       Vec<ObjectInstance>,
     /// Each player opens their own locker, so this lives on the player, not on
@@ -269,6 +271,7 @@ impl Player {
             faction:      Faction::default(),
             preferred_page_length: None,
             preferred_page_width:  None,
+            prompt:       None,
             locker:       vec![],
             locker_open:  false,
             profession:   None,
