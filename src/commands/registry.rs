@@ -737,6 +737,140 @@ impl Registry {
                 parse: |rest| no_args(rest, "mobtemplates", Command::MobTemplates),
             },
             CommandDef {
+                name: "inspect", priority: 20, aliases: &[], full_word_only: false,
+                category: Category::Admin,
+                usage: "inspect <#mob_id | mob | npc | player>",
+                description: "Show full stats for a mob, NPC, or player. [build]",
+                details: "Displays detailed stats for a live creature (by '#id' from anywhere,\n\
+                        or by name here), an NPC here, or an online player.\n\
+                        Examples: inspect #7, inspect grazer, inspect fatima\n\
+                        See also: moblist, mobtemplates, players",
+                parse: |rest| target(rest, "Usage: inspect <#mob_id | mob | npc | player>", Command::Inspect),
+            },
+            CommandDef {
+                name: "calm", priority: 25, aliases: &[], full_word_only: false,
+                category: Category::Admin,
+                usage: "calm",
+                description: "Stop all fighting in the current room or area. [build]",
+                details: "Ends combat for every player and creature in your current location\n\
+                        and clears creatures' grudges so they do not immediately re-aggro.\n\
+                        See also: kill, flee, inspect",
+                parse: |rest| no_args(rest, "calm", Command::Calm),
+            },
+            CommandDef {
+                name: "heal", priority: 25, aliases: &[], full_word_only: false,
+                category: Category::Admin,
+                usage: "heal [player]",
+                description: "Restore a player's HP, stamina and Eye vitals. [build]",
+                details: "Restores HP and stamina to maximum, clears Exposure to 0, and\n\
+                        restores Composure to 100. Without a name, heals yourself.\n\
+                        Examples: heal, heal ash\n\
+                        See also: set, score, inspect",
+                parse: |rest| {
+                    let t = rest.trim();
+                    if t.is_empty() { Ok(Command::Heal(None)) } else { Ok(Command::Heal(Some(t.to_string()))) }
+                },
+            },
+            CommandDef {
+                name: "kill", priority: 20, aliases: &["attack"], full_word_only: false,
+                category: Category::Movement,
+                usage: "kill <target>",
+                description: "Engage a creature in combat.",
+                details: "Starts auto-attack combat with a creature here. Rounds run every\n\
+                        2 seconds while you watch, use items, or 'flee'. Pack creatures\n\
+                        may call in nearby allies.\n\
+                        Examples: kill grazer, attack stalker\n\
+                        See also: consider, flee",
+                parse: |rest| target(rest, "Kill what?", Command::Kill),
+            },
+            CommandDef {
+                name: "flee", priority: 20, aliases: &[], full_word_only: false,
+                category: Category::Movement,
+                usage: "flee [direction]",
+                description: "Try to break away from combat.",
+                details: "Attempts to escape your current fight using DEX and Tactics, or\n\
+                        bolts away if you are not fighting. Costs stamina; you cannot flee\n\
+                        if exhausted.\n\
+                        Examples: flee, flee south\n\
+                        See also: kill, consider, rest",
+                parse: |rest| {
+                    if rest.trim().is_empty() {
+                        Ok(Command::Flee(None))
+                    } else {
+                        match prefix_match_direction(rest.trim()) {
+                            Some(dir) => Ok(Command::Flee(Some(dir))),
+                            None => Err(ParseError::UnknownDirection(rest.trim().to_string())),
+                        }
+                    }
+                },
+            },
+            CommandDef {
+                name: "rest", priority: 25, aliases: &[], full_word_only: false,
+                category: Category::Movement,
+                usage: "rest",
+                description: "Rest to recover HP, stamina and Composure.",
+                details: "Sit down and catch your breath for faster HP, stamina and Composure\n\
+                        recovery. Moving, fighting or taking a hit brings you to your feet.\n\
+                        See also: sleep, stand",
+                parse: |rest| no_args(rest, "rest", Command::Rest),
+            },
+            CommandDef {
+                name: "sleep", priority: 25, aliases: &[], full_word_only: false,
+                category: Category::Movement,
+                usage: "sleep",
+                description: "Sleep to recover HP, stamina and Composure fastest.",
+                details: "Lie down and sleep for the fastest HP, stamina and Composure\n\
+                        recovery. Moving, fighting or taking a hit wakes you.\n\
+                        See also: rest, stand",
+                parse: |rest| no_args(rest, "sleep", Command::Sleep),
+            },
+            CommandDef {
+                name: "stand", priority: 25, aliases: &["wake"], full_word_only: false,
+                category: Category::Movement,
+                usage: "stand",
+                description: "Stand up from resting or wake from sleep.",
+                details: "Gets you back on your feet from resting or sleeping.\n\
+                        See also: rest, sleep",
+                parse: |rest| no_args(rest, "stand", Command::Stand),
+            },
+            CommandDef {
+                name: "consider", priority: 25, aliases: &[], full_word_only: false,
+                category: Category::Info,
+                usage: "consider <target>",
+                description: "Size up a creature's strength before a fight.",
+                details: "Estimates how tough a fight with a creature here would be, using\n\
+                        stats, health, and gear. Smart creatures (high INT) do the same\n\
+                        before deciding to attack on sight.\n\
+                        Example: consider stalker\n\
+                        See also: kill, flee, scan",
+                parse: |rest| target(rest, "Consider what?", Command::Consider),
+            },
+            CommandDef {
+                name: "scan", priority: 30, aliases: &[], full_word_only: false,
+                category: Category::Info,
+                usage: "scan",
+                description: "List creatures in adjacent areas or rooms.",
+                details: "Checks each exit leading away from where you stand and names any\n\
+                        living creatures waiting just beyond it.\n\
+                        See also: look, consider",
+                parse: |rest| no_args(rest, "scan", Command::Scan),
+            },
+            CommandDef {
+                name: "skin", priority: 25, aliases: &["butcher"], full_word_only: false,
+                category: Category::Items,
+                usage: "skin [corpse]",
+                description: "Harvest meat, hides and parts from a corpse.",
+                details: "Uses your Butchery skill (DEX and WIS) to recover usable meat,\n\
+                        hides, bones or plates from a defeated creature's corpse here.\n\
+                        Higher Butchery recovers more of what the creature holds.\n\
+                        Examples: skin, skin grazer, butcher corpse\n\
+                        See also: kill, skills",
+                parse: |rest| {
+                    let t = rest.trim();
+                    if t.is_empty() { Ok(Command::Skin(None)) } else { Ok(Command::Skin(Some(t.to_string()))) }
+                },
+            },
+            CommandDef {
                 name: "time", priority: 30, aliases: &[], full_word_only: false,
                 category: Category::Info,
                 usage: "time",

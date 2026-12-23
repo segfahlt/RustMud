@@ -22,6 +22,7 @@ use crate::world::fixture_floor;
 
 mod admin;
 mod blaze;
+mod combat;
 mod comms;
 mod containers;
 mod ecology;
@@ -45,6 +46,7 @@ mod test_support;
 
 pub use admin::{builder_report, event_log};
 pub use blaze::{on_reply as on_blaze_reply, tick_blazes};
+pub use combat::{any_fighting, check_aggro, tick_combat, COMBAT_PULSE_SECS};
 pub use look::{area_info, describe_location};
 
 /// Restores player-blazed outdoor areas into `world` and re-links return exits.
@@ -152,6 +154,8 @@ pub struct GameState {
     pub events: crate::events::Events,
     /// Where each NPC is, sorted by id.
     pub npcs: Vec<crate::npcs::NpcInstance>,
+    /// Defeated creature corpses lying in the world until skinned.
+    pub corpses: Vec<crate::persist::Corpse>,
 }
 
 impl GameState {
@@ -195,6 +199,7 @@ impl GameState {
             lessons: teaching::Lessons::default(),
             events: crate::events::Events::standard(),
             npcs: Vec::new(),
+            corpses: Vec::new(),
         };
         state.spawn_initial_mobs();
         crate::npcs::place_all(&mut state);
@@ -313,6 +318,24 @@ impl GameState {
         }
         let changed = self.world.update_evolution(now, &self.time_cfg.evolution);
         ecology::tick_ecology(self, self.time_cfg.tick_seconds as f64);
+        // Recovery tick: resting and sleeping restore HP, stamina and Composure faster.
+        for p in self.players.values_mut() {
+            let max_sp = p.max_stamina(&self.stats_cfg);
+            let (sp_gain, hp_gain, comp_gain) = match p.posture {
+                crate::mob::player::Posture::Sleeping => (12, 5, 2.5_f32),
+                crate::mob::player::Posture::Resting  => (6, 2, 1.0_f32),
+                crate::mob::player::Posture::Standing => {
+                    if p.combat_target.is_some() { (1, 0, 0.0_f32) } else { (2, 0, 0.0_f32) }
+                }
+            };
+            p.stats.stamina = (p.stats.stamina + sp_gain).min(max_sp);
+            if hp_gain > 0 {
+                p.core.health = (p.core.health + hp_gain).min(p.core.max_health);
+            }
+            if comp_gain > 0.0 {
+                p.stats.composure = (p.stats.composure + comp_gain).min(100.0);
+            }
+        }
         changed
     }
 
@@ -446,9 +469,22 @@ impl GameState {
             .map(|tmpl| tmpl.room_look.clone())
             .collect();
         creatures.sort();
+        let mut corpse_lines: Vec<String> = self.corpses.iter()
+            .filter(|c| c.location == loc)
+            .map(|c| format!("{{K}}The corpse of {} lies here.{{/}}", c.name))
+            .collect();
+        corpse_lines.sort();
+        let player_lines = self.players.iter()
+            .filter(|(id, p)| **id != viewer && p.core.location == loc)
+            .map(|(_, p)| match p.posture {
+                crate::mob::player::Posture::Sleeping => format!("{} is sleeping here.", p.core.name),
+                crate::mob::player::Posture::Resting  => format!("{} is resting here.", p.core.name),
+                crate::mob::player::Posture::Standing => format!("{} is here.", p.core.name),
+            });
         let mut lines = crate::npcs::room_lines(self, loc);
-        lines.extend(self.players_at(loc, viewer).into_iter().map(|n| format!("{n} is here.")));
+        lines.extend(player_lines);
         lines.extend(creatures);
+        lines.extend(corpse_lines);
         lines
     }
 
@@ -723,9 +759,13 @@ impl GameState {
                 stage: m.stage,
                 mate_cooldown_game_secs: m.mate_cooldown_game_secs,
                 parent_ids: m.parent_ids.clone(),
+                stats: Some(m.stats),
+                memory: m.memory.clone(),
+                main_hand: m.equipment.main_hand.clone(),
             })
             .collect();
         save.monsters.sort_by_key(|m| m.id);
+        save.corpses = self.corpses.clone();
         save.blazed_areas = self.world.zones()
             .flat_map(|z| {
                 let coord = z.coord;
@@ -773,9 +813,21 @@ impl GameState {
             inst.core.health = sm.health.clamp(1, inst.core.max_health);
             inst.age_game_secs = sm.age_game_secs;
             inst.mate_cooldown_game_secs = sm.mate_cooldown_game_secs;
+            if let Some(stats) = sm.stats {
+                inst.stats = stats;
+            }
+            inst.memory = sm.memory;
             inst = inst.dressed(&tmpl, &self.world.object_registry);
+            if let Some(weapon) = sm.main_hand {
+                inst.equipment.main_hand = Some(weapon);
+            }
             self.monsters.insert(sm.id, inst);
         }
+    }
+
+    /// Restores unskinned corpses from `state.json`.
+    pub fn restore_corpses(&mut self, saved: Vec<crate::persist::Corpse>) {
+        self.corpses = saved;
     }
 }
 
@@ -935,6 +987,17 @@ fn run(cmd: Command, client_id: u32, state: &mut GameState) -> (String, bool) {
         Command::OSearch(args)   => (admin::cmd_osearch(&args, client_id, state), true),
         Command::MobList(args)   => (admin::cmd_moblist(&args, client_id, state), true),
         Command::MobTemplates    => (admin::cmd_mobtemplates(client_id, state), true),
+        Command::Kill(target)    => (combat::cmd_kill(&target, client_id, state), true),
+        Command::Flee(dir)       => (combat::cmd_flee(dir, client_id, state), true),
+        Command::Rest            => (combat::cmd_rest(client_id, state), true),
+        Command::Sleep           => (combat::cmd_sleep(client_id, state), true),
+        Command::Stand           => (combat::cmd_stand(client_id, state), true),
+        Command::Consider(t)     => (combat::cmd_consider(&t, client_id, state), true),
+        Command::Scan            => (combat::cmd_scan(client_id, state), true),
+        Command::Skin(t)         => (combat::cmd_skin(t.as_deref(), client_id, state), true),
+        Command::Calm            => (combat::cmd_calm(client_id, state), true),
+        Command::Heal(t)         => (admin::cmd_heal(t.as_deref(), client_id, state), true),
+        Command::Inspect(t)      => (admin::cmd_inspect(&t, client_id, state), true),
         Command::EventLog(count) => (admin::event_log(count, client_id, state), true),
         cmd @ (Command::OFind(_) | Command::MobGen(_) | Command::AreaInfo) =>
             (admin::builder_report(cmd, client_id, state), true),

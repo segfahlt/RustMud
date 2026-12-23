@@ -407,10 +407,11 @@ pub(super) fn cmd_inventory(client_id: u32, state: &GameState) -> String {
         } else {
             ""
         };
+        let wt = crate::carrying::kg(carry.weight_of(obj, registry));
         if obj.quantity > 1 {
-            out.push_str(&format!("  {} x{}{}\n", name, obj.quantity, tag));
+            out.push_str(&format!("  {} x{} {{K}}[{wt}]{{/}}{}\n", name, obj.quantity, tag));
         } else {
-            out.push_str(&format!("  {} ({}){}\n", name, obj.condition.colored_label(), tag));
+            out.push_str(&format!("  {} ({}) {{K}}[{wt}]{{/}}{}\n", name, obj.condition.colored_label(), tag));
         }
     }
     out.push_str(&load);

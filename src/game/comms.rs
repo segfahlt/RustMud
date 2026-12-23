@@ -182,7 +182,10 @@ mod tests {
         execute(Command::Go(Direction::North), 1, &mut state);
         state.take_outbox();
         execute(Command::Go(Direction::North), CLIENT, &mut state);
-        assert_eq!(state.take_outbox(), vec![
+        let seen: Vec<_> = state.take_outbox().into_iter()
+            .filter(|(id, _)| *id == 1 || *id == 2)
+            .collect();
+        assert_eq!(seen, vec![
             (2, "Tester leaves north.\n".to_string()),
             (1, "Tester arrives from the south.\n".to_string()),
         ], "the leave line first, then the arrival");

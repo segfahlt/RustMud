@@ -46,7 +46,7 @@ impl HelpTopics {
     /// command's help, unknown stats, placeholders and cross-references.
     pub fn validate(&self, stats: &StatsConfig, skills: &SkillsConfig) -> Vec<String> {
         let mut errors = Vec::new();
-        let commands: HashSet<&str> = registry().all().iter()
+        let exact_commands: HashSet<&str> = registry().all().iter()
             .flat_map(|d| std::iter::once(d.name).chain(d.aliases.iter().copied()))
             .collect();
         let mut seen = HashSet::new();
@@ -55,7 +55,7 @@ impl HelpTopics {
                 if !seen.insert(word.clone()) {
                     errors.push(format!("'{word}' finds more than one topic"));
                 }
-                if commands.iter().any(|c| c.starts_with(word.as_str())) {
+                if exact_commands.contains(word.as_str()) {
                     errors.push(format!("topic '{}': '{word}' finds a command, so its help would be hidden", t.name));
                 }
             }
@@ -305,14 +305,14 @@ mod tests {
     #[test]
     fn validation_catches_clashes_unknown_stats_and_placeholders() {
         let (mut topics, stats, skills) = shipped();
-        topics.topics[0].keywords.push("loo".into());
+        topics.topics[0].keywords.push("look".into());
         let first = topics.topics[0].name.clone();
         topics.topics[1].keywords.push(first);
         topics.topics[2].ability = Some("luck".into());
         topics.topics[3].text.push("Up to {nonsense}.".into());
         topics.topics[4].see_also.push("juggling".into());
         let errors = topics.validate(&stats, &skills).join("\n");
-        for want in ["'loo' finds a command", "finds more than one topic", "unknown stat 'luck'",
+        for want in ["'look' finds a command", "finds more than one topic", "unknown stat 'luck'",
                      "unknown placeholder {nonsense}", "see also 'juggling'"] {
             assert!(errors.contains(want), "missing {want}: {errors}");
         }

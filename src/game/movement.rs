@@ -30,6 +30,7 @@ fn relocate(client_id: u32, to: PlayerLocation, route: Route, state: &mut GameSt
         crate::events::allow(state, &leave)?;
     }
     if let Some(p) = state.players.get_mut(&client_id) {
+        p.posture = crate::mob::player::Posture::Standing;
         p.core.location = to;
     }
     let came = match route {
@@ -70,6 +71,7 @@ pub(super) fn go_direction(dir: Direction, client_id: u32, state: &mut GameState
                     return refused_step(dir, refused, client_id, state);
                 }
                 state.arrive_in_area(new_ref);
+                check_aggro(client_id, state);
                 return describe_location(client_id, state);
             }
 
@@ -104,6 +106,7 @@ pub(super) fn go_direction(dir: Direction, client_id: u32, state: &mut GameState
                         return refused_step(dir, refused, client_id, state);
                     }
                     state.arrive_in_area(area_ref);
+                    check_aggro(client_id, state);
                     describe_location(client_id, state)
                 }
                 None => wrong_way(dir, client_id, state),

@@ -1,12 +1,14 @@
-use crate::world::{LifeStage, MonsterTemplate, PlayerLocation};
+use crate::world::{LifeStage, MobStats, MonsterTemplate, PlayerLocation};
 use super::core::MobCore;
 use super::Mobile;
+
+const MAX_MEMORY: usize = 8;
 
 pub struct MonsterInstance {
     pub id:                      u32,
     pub template_id:             String,
     pub core:                    MobCore,
-    /// Client id or mob id of the current combat target.
+    /// Client id of the player this mob is currently fighting.
     pub combat_target:           Option<u32>,
     /// Location this instance originated from.
     pub spawn_point:             PlayerLocation,
@@ -22,10 +24,25 @@ pub struct MonsterInstance {
     pub mate_cooldown_game_secs: f64,
     /// Parent instance ids for offspring born in the world.
     pub parent_ids:              Vec<u32>,
+    /// Individual rolled stats (shared 6-stat model + coherence).
+    pub stats:                   MobStats,
+    /// `character_id`s that attacked this individual (dies with it).
+    pub memory:                  Vec<String>,
 }
 
 impl MonsterInstance {
     pub fn spawn(id: u32, template: &MonsterTemplate, location: PlayerLocation) -> Self {
+        let mut rng = rand::thread_rng();
+        Self::spawn_with_coherence(id, template, location, 50, &mut rng)
+    }
+
+    pub fn spawn_with_coherence(
+        id: u32,
+        template: &MonsterTemplate,
+        location: PlayerLocation,
+        zone_coherence: u8,
+        rng: &mut impl rand::Rng,
+    ) -> Self {
         let lc = template.effective_lifecycle();
         let stage = LifeStage::Adult;
         let max_hp = ((template.health_max as f32) * stage.hp_scale()).round().max(1.0) as u32;
@@ -43,10 +60,13 @@ impl MonsterInstance {
             stage,
             mate_cooldown_game_secs: 0.0,
             parent_ids: Vec::new(),
+            stats: MobStats::roll(template, zone_coherence, rng),
+            memory: Vec::new(),
         }
     }
 
     pub fn spawn_offspring(id: u32, template: &MonsterTemplate, location: PlayerLocation, parents: Vec<u32>) -> Self {
+        let mut rng = rand::thread_rng();
         let stage = LifeStage::Juvenile;
         let max_hp = ((template.health_max as f32) * stage.hp_scale()).round().max(1.0) as u32;
         let core = MobCore::new(id, &stage.display_name(&template.short), max_hp, location);
@@ -63,7 +83,23 @@ impl MonsterInstance {
             stage,
             mate_cooldown_game_secs: 0.0,
             parent_ids: parents,
+            stats: MobStats::roll(template, 50, &mut rng),
+            memory: Vec::new(),
         }
+    }
+
+    pub fn remember_attacker(&mut self, character_id: &str) {
+        if self.memory.iter().any(|id| id == character_id) {
+            return;
+        }
+        if self.memory.len() >= MAX_MEMORY {
+            self.memory.remove(0);
+        }
+        self.memory.push(character_id.to_string());
+    }
+
+    pub fn remembers(&self, character_id: &str) -> bool {
+        self.memory.iter().any(|id| id == character_id)
     }
 
     /// Updates life stage, displayed name, and scaled HP while preserving ratio.
@@ -135,6 +171,7 @@ mod tests {
             equipment: Vec::new(),
             teaches: None,
             lifecycle: None,
+            stat_ranges: None,
         }
     }
 

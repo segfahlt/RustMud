@@ -92,6 +92,7 @@ mod tests {
             equipment: Vec::new(),
             teaches: None,
             lifecycle: None,
+            stat_ranges: None,
         };
         MonsterInstance::spawn(2, &tmpl, loc())
     }

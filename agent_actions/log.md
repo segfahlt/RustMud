@@ -440,3 +440,107 @@ Categories: `Code` `Architecture` `Refactor` `Fix` `Config` `Docs` `Design` `Pla
 ## 2026-12-23T00:22:58Z | Fix
 **Files:** `src/game/mod.rs`, `src/bin/rustmud/startup.rs`, `src/game/admin.rs`
 **Description:** Fixes from the pre-commit deep code review of uncommitted changes. Moved `blazed_areas` restoration (`restore_blazed_areas_into`) before the `area_objects`/`area_evolution` restore loop in `startup.rs`, so items dropped and traffic evolution on blazed areas survive restarts. Escaped user-supplied query text with `escape_player_text` in `cmd_osearch`. Full `cargo test` passed (996 tests: 957 lib + 11 gateway + 28 rustmud) and `cargo build` succeeded.
+
+## 2026-12-23T09:50:44Z | Design
+**Files:** `design/combat.md` (new)
+**Description:** Drafted the combat and organic mob stats design doc: classic auto-attack rounds, unified 6 stats (`STR`/`DEX`/`CON`/`INT`/`WIS`/`CHA`) shared between players and mobs with species stat ranges and individual rolls, emergent intelligence tiers (`INT > 8` breakout chance, `10+` tools/weapons, `15+` custom gear), mob coherence/field abilities, Phase 1–4 build order, and 3 remaining open questions.
+
+## 2026-12-23T10:02:28Z | Feature
+**Files:** `design/combat.md`, `src/world/{mob_template,mob_gen,mod}.rs`, `src/mob/{monster,player,mod}.rs`, `src/persist.rs`, `src/game/{combat.rs (new),mod.rs,movement.rs,admin.rs,ecology.rs}`, `src/commands/{mod,registry}.rs`, `src/bin/rustmud/server.rs`
+**Description:** Implemented Phase 1 of combat and organic mob stats (`design/combat.md`). Added unified 6-stat `MobStats` + `coherence` with tier/template `StatRanges` and rare `INT > 8` breakout rolls (doubled in high coherence / coherence tier), persisted on `SavedMonster` alongside individual grudge `memory`. Added `kill` (alias `attack`), `flee [dir]`, and `consider`, a 2-second `PULSE_VIOLENCE` tick in `server.rs`, pack help (`calls_for_help` or `INT >= 5`), smart `INT >= 10` aggro using `consider`, weapon/`Tactics` skill training, mob fleeing, loot drops, and Phase 1 safe respawn. Added `[int:<n>]` badge in `moblist` for clever mobs (`INT >= 9`).
+
+## 2026-12-23T10:07:44Z | Planning
+**Files:** `planning/roadmap.md`
+**Description:** Added a Phase 2 note for random character creation (option for a fully random character plus per-step randomize options).
+
+## 2026-12-23T10:09:59Z | Planning
+**Files:** `planning/roadmap.md`
+**Description:** Added a Phase 2 note for character creation data chip categories: rename "biology" to "Kepler-442b Biology" or split into Earth Biology and Kepler-442b Biology.
+
+## 2026-12-23T10:13:00Z | Planning
+**Files:** `planning/roadmap.md`
+**Description:** Added a Phase 3 note for a `scan` command showing creatures (name only) in adjacent areas/rooms.
+
+## 2026-12-23T10:14:16Z | Fix
+**Files:** `src/commands/registry.rs`, `src/help.rs`
+**Description:** Set `full_word_only: false` on `consider` so `con <mob>` / `cons <mob>` / `co <mob>` work via standard prefix matching. Updated `HelpTopics::validate()` to check exact command/alias name clashes rather than prefixes (since `cmd_help()` already checks exact topic keywords before commands, keeping `help con` mapped to Constitution).
+
+## 2026-12-23T10:17:17Z | Feature
+**Files:** `src/commands/{mod,registry}.rs`, `src/game/{admin,mod}.rs`
+**Description:** Added builder/admin `inspect <#mob_id | mob | npc | player>` command (requires `build`) showing full stats for a live creature (from anywhere by `#id`, or by name here: stage, age, mate cooldown, HP, STR/DEX/CON/INT/WIS/CHA with modifiers, COH, combat stats, flags, parents, grudge memory, active target), an NPC here (faction, profession, `teaches`), or an online player (vitals, stats, Eye stats, Insight, roles). Styled per `design/coloring.md`. Verified with `cargo test --lib commands` and `cargo test --lib game::admin`.
+
+## 2026-12-23T10:23:38Z | Docs
+**Files:** `design/combat.md`
+**Description:** Added a deferred tuning note for `consider_score()` (fold in weapon damage, armor mitigation, mob damage/resistances/immunities, nearby packmates, and coherence/WIS/INT later).
+
+## 2026-12-23T14:44:14Z | Code, Design
+**Files:** `src/game/combat.rs`, `design/combat.md`
+**Description:** Implemented Phase 2a mob Coherence abilities: `maybe_field_mend` (HP regeneration when `coherence >= 50`, scaling at `>= 75`) and `apply_resonance_pulse` (~25% substitute for physical swings when `attack_type == DamageType::Coherence` or `coherence >= 60`; deals `2..=5 + coh/30` damage, spikes `Exposure` and lowers `Composure` by `Attunement`, partially resisted by `WIS` + `field_sense`). Added unit test and fixed operator precedence on the pulse trigger check. Updated `design/combat.md` with the Phase 2a rules and a note to revisit `consider_score()` buckets.
+
+## 2026-12-23T14:46:47Z | Code
+**Files:** `src/game/combat.rs`, `src/commands/mod.rs`, `src/commands/registry.rs`, `src/game/mod.rs`, `planning/roadmap.md`
+**Description:** Added the `scan` command (Info, priority 30) to list living creatures in adjacent areas/rooms by name only, sharing an `adjacent_exits` helper with `pick_escape_exit`. Added a unit test covering empty scans, outdoor-to-outdoor exits, and room-to-area fixture exits.
+
+## 2026-12-23T14:50:15Z | Code
+**Files:** `src/game/combat.rs`, `src/game/ecology.rs`, `src/game/admin.rs`, `src/game/mod.rs`, `src/persist.rs`
+**Description:** Implemented `INT 10+` mob tool/weapon use. Smart creatures now have a chance to spawn armed with a weapon or `CLEARING_TOOL` (`35%` at `INT 10..=14`, `65%` at `INT >= 15`), scavenge visible weapons/tools from the floor during aggro checks and combat rounds (with a note to extend to corpse contents in Phase 3), gain a weight-based damage bonus (`+1`..`+4`) that also factors into `consider_score` and swing messages, drop wielded items on death, show wielded gear in `consider` and `inspect` (and existing close `examine`), and persist `main_hand` on `SavedMonster`.
+
+## 2026-12-23T14:54:48Z | Planning
+**Files:** `planning/roadmap.md`
+**Description:** Added a Phase 3 roadmap note for pets and `tame` (`animal_handling` with `WIS`/`CHA`, juvenile imprinting bonus, `INT 10+` companions wielding gear, memory/trust, and coherence resistance).
+
+## 2026-12-23T14:57:56Z | Fix
+**Files:** `src/game/combat.rs`
+**Description:** `pick_escape_exit` now returns `(Direction, PlayerLocation)` so flee messages name the exit direction (`bolts <dir> and flees!` / `flee <dir>!`) and notify bystanders in both rooms. `check_aggro` now skips mobs already at or below their `flee_threshold` so a hurt fleeing creature doesn't lunge back into combat when a player walks in.
+
+## 2026-12-23T15:00:28Z | Code
+**Files:** `src/persist.rs`, `src/game/combat.rs`, `src/game/mod.rs`, `src/bin/rustmud/startup.rs`, `src/commands/mod.rs`, `src/commands/registry.rs`
+**Description:** Added persistent creature `Corpse` records and the `skin` command (alias `butcher`, priority 25, `Items`) using the existing `butchery` skill (`DEX`, `WIS`, and `butchery` points). `kill_mob` now leaves a corpse holding rolled loot table items (while wielded weapons still drop immediately to the ground), `mob_lines_at` displays corpses in rooms/areas, and `skin` checks `butchery` per item, trains `butchery`, places recovered items in inventory, and removes the corpse. Added unit test `kill_leaves_corpse_and_skin_harvests_with_butchery`.
+
+## 2026-12-23T15:02:41Z | Code
+**Files:** `src/game/admin.rs`
+**Description:** Added a `Loot:` line to `inspect` for mobs showing `chance_of_loot%` and each `loot_table` entry's template id, drop percentage, and quantity range.
+
+## 2026-12-23T15:10:46Z | Fix
+**Files:** `src/game/combat.rs`
+**Description:** Fixed pack-combat retargeting and `flee`: added `next_attacker_here` so `kill_mob` immediately retargets another living attacker in the same room (announcing `You turn to face <name>!`), `tick_combat_with_rng` auto-targets any attacker swinging at an idle player, and `cmd_flee` falls back to `next_attacker_here` so players are never told they are "not fighting anything" while being attacked. Added unit test `killing_one_packmate_retargets_the_next_and_flee_works`.
+
+## 2026-12-23T15:11:55Z | Code
+**Files:** `src/game/combat.rs`, `src/commands/mod.rs`, `src/commands/registry.rs`, `src/game/mod.rs`
+**Description:** Added the staff `calm` command (`Admin`, `Perm::Build`, priority 25) to stop all fighting for players and creatures in the caller's current location, clear creature grudges so they don't immediately re-aggro, and notify others in the room. Added unit test `calm_requires_build_and_stops_fighting_and_grudges`.
+
+## 2026-12-23T15:16:08Z | Code
+**Files:** `src/game/combat.rs`, `src/game/mod.rs`
+**Description:** `flee` now works whether or not the player is in combat, costs `FLEE_STAMINA_COST` (5 stamina) per attempt, and refuses when stamina is too low (`You are too exhausted to flee!`). Added passive stamina recovery in `GameState::tick()` (+2 idle / +1 fighting, capped at `max_stamina`) and unit test `flee_works_out_of_combat_and_requires_stamina`.
+
+## 2026-12-23T15:21:52Z | Code
+**Files:** `src/mob/player.rs`, `src/commands/mod.rs`, `src/commands/registry.rs`, `src/game/mod.rs`, `src/game/combat.rs`, `src/game/movement.rs`
+**Description:** Added `Posture` (`Standing`, `Resting`, `Sleeping`) and the `rest`, `sleep`, and `stand` (alias `wake`) commands (`Movement`, priority 25). Updated `GameState::tick()` recovery rates (Standing: +2 SP / +0 HP, fighting +1 SP; Resting: +6 SP / +2 HP / +1.0 Composure; Sleeping: +12 SP / +5 HP / +2.5 Composure). Moving, fleeing, attacking, or taking a hit automatically stands/wakes the player, and `mob_lines_at` shows resting/sleeping posture to others. Added unit test `rest_sleep_and_stand_recover_vitals_on_tick`.
+
+## 2026-12-23T15:23:06Z | Code
+**Files:** `src/game/admin.rs`, `src/commands/mod.rs`, `src/commands/registry.rs`, `src/game/mod.rs`
+**Description:** Added the staff `heal [player]` command (`Admin`, `Perm::Set`, priority 25) to fully restore HP and stamina to maximum, clear Exposure to 0, and restore Composure to 100 (self if no player is named).
+
+## 2026-12-23T15:27:56Z | Code
+**Files:** `src/game/equipment.rs`, `src/game/items.rs`
+**Description:** Added dimmed item weights in brackets (`[X kg]` / `[X.Y kg]`) using `carrying.weight_of` and `carrying::kg` to each item line in `equipment` (`eq`) and `inventory` (`i`).
+
+## 2026-12-23T15:30:30Z | Planning
+**Files:** `planning/roadmap.md`
+**Description:** Added a roadmap note for the `opt` command and player option toggles (`opt` to list, `opt autoloot` for auto `get corpse.*`, `opt autoskin` for auto `skin`, etc.).
+
+## 2026-12-23T15:34:22Z | Fix
+**Files:** `src/game/combat.rs`
+**Description:** Changed corpse matching in `cmd_skin_with_rng` from exact `"corpse"` / `"body"` checks to prefix matching (`starts_with`) so `skin cor` / `skin bod` match corpses.
+
+## 2026-12-23T15:35:44Z | Fix
+**Files:** `src/game/combat.rs`
+**Description:** Fixed all three `state.practise()` calls in `combat.rs` (`p_skill_id`, `tactics`, `butchery`) that were discarding their returned skill-gain lines. Combat gains are now pushed to `outbox` and `skin` appends `butchery` gain lines to its output.
+
+## 2026-12-23T15:37:21Z | Code
+**Files:** `src/game/training.rs`
+**Description:** Changed skill and stat gain messages from `{G}` (green) to `{*}{W}` (bold bright white) and updated the matching unit test assertions.
+
+## 2026-12-23T15:40:49Z | Fix
+**Files:** `src/game/comms.rs`, `src/game/ecology.rs`, `src/game/combat.rs`, `src/game/admin.rs`
+**Description:** Fixed pre-commit code review findings: (1) made `others_see_a_player_come_and_go` ignore unrelated `mob_gen`/`check_aggro` messages addressed to the mover; (2) passed `zone.coherence` into `MonsterInstance::spawn_with_coherence` in `tick_ecology_with_rng` instead of hardcoding `50`; (3) excluded `Quest` and `Bonded` items from `is_mob_weapon`; (4) added `heal_requires_build_and_restores_vitals` unit test.

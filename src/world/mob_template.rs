@@ -40,6 +40,114 @@ impl Default for FoodChainTier {
 }
 
 // ---------------------------------------------------------------------------
+// MobStats & StatRanges (unified 6 stats + coherence, shared with players)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct StatRange {
+    pub min: u8,
+    pub max: u8,
+}
+
+impl StatRange {
+    pub const fn new(min: u8, max: u8) -> Self { Self { min, max } }
+
+    fn roll(self, rng: &mut impl rand::Rng) -> u8 {
+        if self.max <= self.min { self.min } else { rng.gen_range(self.min..=self.max) }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct StatRanges {
+    pub str: StatRange,
+    pub dex: StatRange,
+    pub con: StatRange,
+    pub int: StatRange,
+    pub wis: StatRange,
+    pub cha: StatRange,
+}
+
+impl StatRanges {
+    pub fn for_tier(tier: &FoodChainTier) -> Self {
+        match tier {
+            FoodChainTier::Grazer => StatRanges {
+                str: StatRange::new(6, 10), dex: StatRange::new(9, 13), con: StatRange::new(8, 12),
+                int: StatRange::new(2, 4),  wis: StatRange::new(6, 10), cha: StatRange::new(3, 6),
+            },
+            FoodChainTier::Scavenger => StatRanges {
+                str: StatRange::new(7, 11), dex: StatRange::new(10, 14), con: StatRange::new(8, 12),
+                int: StatRange::new(3, 6),  wis: StatRange::new(8, 12),  cha: StatRange::new(2, 5),
+            },
+            FoodChainTier::Predator => StatRanges {
+                str: StatRange::new(11, 15), dex: StatRange::new(11, 15), con: StatRange::new(10, 14),
+                int: StatRange::new(4, 7),   wis: StatRange::new(9, 13),  cha: StatRange::new(4, 8),
+            },
+            FoodChainTier::Apex => StatRanges {
+                str: StatRange::new(15, 19), dex: StatRange::new(10, 14), con: StatRange::new(14, 18),
+                int: StatRange::new(6, 9),   wis: StatRange::new(11, 15), cha: StatRange::new(9, 13),
+            },
+            FoodChainTier::Coherence => StatRanges {
+                str: StatRange::new(10, 14), dex: StatRange::new(11, 15), con: StatRange::new(12, 16),
+                int: StatRange::new(8, 13),  wis: StatRange::new(12, 17), cha: StatRange::new(10, 15),
+            },
+        }
+    }
+}
+
+/// Rolled individual stats for a living creature, sharing the same 6-stat
+/// meaning and modifier curve as players, plus its field `coherence` rating.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MobStats {
+    pub str:       u8,
+    pub dex:       u8,
+    pub con:       u8,
+    pub int:       u8,
+    pub wis:       u8,
+    pub cha:       u8,
+    #[serde(default)]
+    pub coherence: u8,
+}
+
+impl Default for MobStats {
+    fn default() -> Self {
+        Self { str: 10, dex: 10, con: 10, int: 4, wis: 8, cha: 5, coherence: 0 }
+    }
+}
+
+impl MobStats {
+    /// Same modifier curve as players: `(score - 10) / 2` rounded down.
+    pub fn modifier(score: u8) -> i32 {
+        (i32::from(score) - 10).div_euclid(2)
+    }
+
+    /// Rolls individual stats from the template's ranges (or tier defaults),
+    /// with a small chance for an individual to break out with `INT > 8`
+    /// (doubled in dense coherence or for coherence-tier fauna).
+    pub fn roll(template: &MonsterTemplate, zone_coherence: u8, rng: &mut impl rand::Rng) -> Self {
+        let ranges = template.effective_stat_ranges();
+        let mut int = ranges.int.roll(rng);
+        let boost = zone_coherence >= 60 || matches!(template.food_chain_tier, FoodChainTier::Coherence);
+        let sapient_chance = if boost { 0.02 } else { 0.01 };
+        let clever_chance = if boost { 0.10 } else { 0.05 };
+        if int < 15 && rng.gen_bool(sapient_chance) {
+            int = rng.gen_range(15..=17);
+        } else if int <= 8 && rng.gen_bool(clever_chance) {
+            int = rng.gen_range(9..=12);
+        }
+        let coh_bonus = if matches!(template.food_chain_tier, FoodChainTier::Coherence) { 25 } else { 0 };
+        Self {
+            str: ranges.str.roll(rng),
+            dex: ranges.dex.roll(rng),
+            con: ranges.con.roll(rng),
+            int,
+            wis: ranges.wis.roll(rng),
+            cha: ranges.cha.roll(rng),
+            coherence: zone_coherence.saturating_add(coh_bonus).min(100),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // LifeStage & Lifecycle
 // ---------------------------------------------------------------------------
 
@@ -248,6 +356,9 @@ pub struct MonsterTemplate {
     /// Optional lifecycle override; defaults to `Lifecycle::for_tier`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lifecycle: Option<Lifecycle>,
+    /// Optional 6-stat ranges override; defaults to `StatRanges::for_tier`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stat_ranges: Option<StatRanges>,
 }
 
 fn default_detection_range() -> u8 { 1 }
@@ -259,6 +370,10 @@ impl MonsterTemplate {
 
     pub fn effective_lifecycle(&self) -> Lifecycle {
         self.lifecycle.clone().unwrap_or_else(|| Lifecycle::for_tier(&self.food_chain_tier))
+    }
+
+    pub fn effective_stat_ranges(&self) -> StatRanges {
+        self.stat_ranges.clone().unwrap_or_else(|| StatRanges::for_tier(&self.food_chain_tier))
     }
 }
 

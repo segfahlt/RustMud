@@ -106,10 +106,14 @@ pub(super) fn cmd_equipment(client_id: u32, state: &GameState) -> String {
         None    => return String::new(),
     };
     let registry = &state.world.object_registry;
+    let carry = &state.stats_cfg.carrying;
     let mut out = "{Y}Equipment{/}\n".to_string();
     for slot in EquipSlot::all() {
         let entry = match player.equipment.slot(slot) {
-            Some(obj) => format!("{} ({})", obj.short(registry), obj.condition.colored_label()),
+            Some(obj) => {
+                let wt = crate::carrying::kg(carry.weight_of(obj, registry));
+                format!("{} ({}) {{K}}[{wt}]{{/}}", obj.short(registry), obj.condition.colored_label())
+            }
             None      => "\u{2014}".to_string(),
         };
         out.push_str(&format!("  {:<19}{}\n", format!("{}:", slot.label()), entry));

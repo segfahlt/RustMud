@@ -167,7 +167,7 @@ pub fn practise_with(p: &mut Player, recent: &mut Recent, skill: &str, difficult
         }
         p.skills.set_value(skill, Tenths(value.0 + 1));
     });
-    let mut line = format!("{{G}}Your {} improves to {}.{{/}}", def.name, p.skills.value(skill));
+    let mut line = format!("{{*}}{{W}}Your {} improves to {}.{{/}}", def.name, p.skills.value(skill));
     if let Some(other) = &gave_way {
         let name = rules.skills.skill(other).map_or(other.as_str(), |d| d.name.as_str());
         line.push_str(&format!(" {{c}}{name} gives way, to {}.{{/}}", p.skills.value(other)));
@@ -202,7 +202,7 @@ fn grow_stat(p: &mut Player, def: &SkillDef, rules: &Rules, rng: &mut impl Rng) 
         }
         p.stats.abilities.set(stat, score + 1);
     });
-    let mut line = format!("{{G}}Your {} rises to {}.{{/}}", stat.name(), score + 1);
+    let mut line = format!("{{*}}{{W}}Your {} rises to {}.{{/}}", stat.name(), score + 1);
     if let Some(other) = gave_way {
         line.push_str(&format!(" {{c}}{} gives way, to {}.{{/}}", other.name(), p.stats.abilities.get(other)));
     }
@@ -392,7 +392,7 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(1);
         let lines = practise(&mut p, &mut recent, NAVIGATION, 30.0, &rules, &mut rng, Instant::now());
         assert_eq!(p.skills.value(NAVIGATION), Tenths(121));
-        assert_eq!(lines, ["{G}Your Navigation improves to 12.1.{/}\n"]);
+        assert_eq!(lines, ["{*}{W}Your Navigation improves to 12.1.{/}\n"]);
     }
 
     #[test]
@@ -469,7 +469,7 @@ mod tests {
         let lines = practise(&mut p, &mut Recent::default(), CONDITIONING, 50.0, &rules,
                              &mut StdRng::seed_from_u64(5), Instant::now());
         assert_eq!(lines.len(), 2, "{lines:?}");
-        assert_eq!(lines[1], "{G}Your Constitution rises to 11.{/}\n");
+        assert_eq!(lines[1], "{*}{W}Your Constitution rises to 11.{/}\n");
         assert_eq!(p.stats.abilities.con, 11);
         assert_eq!(p.core.max_health, p.max_hp(&stats), "CON moves the maximum");
     }
@@ -539,7 +539,7 @@ mod tests {
             let (out, _) = execute(Command::Go(Direction::North), CLIENT, &mut s);
             let place = describe_location(CLIENT, &s);
             assert!(out.starts_with(&place), "the new place comes first: {out}");
-            assert!(out[place.len()..].starts_with("{G}Your Conditioning improves to 0."), "then the gain: {out}");
+            assert!(out[place.len()..].starts_with("{*}{W}Your Conditioning improves to 0."), "then the gain: {out}");
             let before = value(&s, CONDITIONING);
             execute(Command::Go(Direction::South), CLIENT, &mut s);
             assert_eq!(value(&s, CONDITIONING), before, "within the cooldown");
@@ -655,7 +655,7 @@ mod tests {
             execute(Command::LookAt("mur".into()), CLIENT, &mut s);
             assert_eq!(value(&s, XENOBIOLOGY), Tenths(0));
             let (out, _) = execute(Command::Examine("mur".into()), CLIENT, &mut s);
-            assert!(out.ends_with("{G}Your Xenobiology improves to 0.1.{/}\n"), "{out}");
+            assert!(out.ends_with("{*}{W}Your Xenobiology improves to 0.1.{/}\n"), "{out}");
             s.players.get_mut(&CLIENT).unwrap().skills.set_value(XENOBIOLOGY, Tenths(460));
             s.recent.clear();
             execute(Command::Examine("mur".into()), CLIENT, &mut s);

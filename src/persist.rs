@@ -135,6 +135,23 @@ pub struct SavedMonster {
     pub mate_cooldown_game_secs: f64,
     #[serde(default)]
     pub parent_ids:              Vec<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stats:                   Option<crate::world::MobStats>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub memory:                  Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub main_hand:               Option<ObjectInstance>,
+}
+
+/// A defeated creature's body left on the floor until skinned or butchered.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Corpse {
+    pub id:          u32,
+    pub template_id: String,
+    pub name:        String,
+    pub location:    PlayerLocation,
+    #[serde(default)]
+    pub loot:        Vec<ObjectInstance>,
 }
 
 /// A player-blazed outdoor area saved in `data/save/state.json` so forged
@@ -168,6 +185,9 @@ pub struct WorldSave {
     /// Live creatures in the world, preserved across restarts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub monsters: Vec<SavedMonster>,
+    /// Defeated creature corpses waiting to be skinned or butchered.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub corpses: Vec<Corpse>,
     /// Outdoor areas forged with `blaze`, preserved across restarts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blazed_areas: Vec<SavedArea>,

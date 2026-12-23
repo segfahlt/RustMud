@@ -644,8 +644,9 @@ pub fn cmd_moblist(args: &str, client_id: u32, state: &GameState) -> String {
         let hp = format!("{}/{}", m.core.health, m.core.max_health);
         let loc = format_location(m.core.location);
         let age_days = m.age_game_secs / 86_400.0;
+        let int_tag = if m.stats.int >= 9 { format!(" {{M}}[int:{}]{{/}}", m.stats.int) } else { String::new() };
         out.push_str(&format!(
-            "  {{K}}#{:<4}{{/}} {stage_col} {{C}}{:<18}{{/}} {{K}}hp:{{/}} {hp:<8} {{K}}{loc:<15}{{/}} {{K}}age:{{/}} {age_days:.1}d\n",
+            "  {{K}}#{:<4}{{/}} {stage_col} {{C}}{:<18}{{/}} {{K}}hp:{{/}} {hp:<8} {{K}}{loc:<15}{{/}} {{K}}age:{{/}} {age_days:.1}d{int_tag}\n",
             m.id, m.template_id
         ));
     }
@@ -682,6 +683,156 @@ pub fn cmd_mobtemplates(client_id: u32, state: &GameState) -> String {
             "  {{C}}{:<18}{{/}} {:<20} {{K}}{tier:<10}{{/}} hp:{hp:<7} live:{live_col}{flag_str}\n",
             t.id, t.short
         ));
+    }
+    out
+}
+
+/// Staff command (`Perm::Build`): fully restores HP, stamina, Exposure and Composure.
+pub fn cmd_heal(target: Option<&str>, client_id: u32, state: &mut GameState) -> String {
+    if !state.can(client_id, Perm::Build) {
+        return "Permission denied.\n".to_string();
+    }
+    let tid = match target {
+        Some(name) => match state.find_player_by_name(name) {
+            Some(id) => id,
+            None => return format!("No online player named '{}'.\n", escape_player_text(name)),
+        },
+        None => client_id,
+    };
+    let stats_cfg = state.stats_cfg.clone();
+    let Some(t_name) = state.players.get_mut(&tid).map(|p| {
+        p.core.health = p.core.max_health;
+        p.stats.stamina = p.max_stamina(&stats_cfg);
+        p.stats.exposure = 0.0;
+        p.stats.composure = 100.0;
+        p.core.name.clone()
+    }) else {
+        return "No such player online.\n".to_string();
+    };
+    if tid == client_id {
+        "{G}You are fully healed (HP, stamina, Exposure cleared, Composure 100).{/}\n".to_string()
+    } else {
+        state.push_outbox(tid, "{G}A warm wave washes over you — you are fully healed!{/}\n".to_string());
+        format!("{{G}}{t_name} is fully healed.{{/}}\n")
+    }
+}
+
+pub fn cmd_inspect(target: &str, client_id: u32, state: &GameState) -> String {
+    if !state.can(client_id, Perm::Build) {
+        return "Permission denied.\n".to_string();
+    }
+    let q = target.trim().to_lowercase();
+    if let Some(num) = q.strip_prefix('#') {
+        let Ok(id) = num.parse::<u32>() else {
+            return format!("Invalid mob ID '{}'.\n", escape_player_text(target));
+        };
+        let Some(m) = state.monsters.get(&id).filter(|m| !m.dead) else {
+            return format!("No live creature with ID #{id}.\n");
+        };
+        return format_mob_inspect(m, state);
+    }
+    let Some(loc) = state.players.get(&client_id).map(|p| p.core.location) else {
+        return "You are not in the world.\n".to_string();
+    };
+    if let Some(m) = state.monsters.values()
+        .filter(|m| !m.dead && m.core.location == loc)
+        .find(|m| state.world.mob_registry.get(&m.template_id).is_some_and(|t| t.matches_name(&q))
+            || m.core.name.to_lowercase().contains(&q))
+    {
+        return format_mob_inspect(m, state);
+    }
+    if let Some(npc) = state.npcs.iter()
+        .filter(|n| n.location == loc)
+        .find(|n| n.id == q || state.world.npc_templates.get(&n.id).is_some_and(|t| t.match_rank(&q).is_some()))
+    {
+        let Some(t) = state.world.npc_templates.get(&npc.id) else { return String::new() };
+        let mut out = format!("{{W}}{}{{/}} {{K}}[NPC: {}]{{/}}\n{{K}}{}{{/}}\n", t.short, t.id, "─".repeat(60));
+        out.push_str(&format!("  {{c}}Location:{{/}}   {}\n", format_location(npc.location)));
+        if let Some(f) = &t.faction { out.push_str(&format!("  {{c}}Faction:{{/}}    {f:?}\n")); }
+        if let Some(p) = &t.profession { out.push_str(&format!("  {{c}}Profession:{{/}} {p}\n")); }
+        if let Some(teaches) = &t.teaches {
+            let gap = u32::from(state.skills_cfg.training.teaching.below_teacher);
+            let list: Vec<String> = teaches.skills.iter()
+                .map(|(id, &v)| format!("{id} {v} (cap {})", v.saturating_sub(gap)))
+                .collect();
+            out.push_str(&format!("  {{c}}Teaches:{{/}}    {}\n", list.join(", ")));
+        }
+        return out;
+    }
+    if let Some(cid) = state.find_player_by_name(&q) && let Some(p) = state.players.get(&cid) {
+        let a = &p.stats.abilities;
+        let fmt_stat = |lbl: &str, v: u8| format!("{lbl} {v:>2} ({:+})", crate::stats::modifier(v));
+        let mut out = format!("{{W}}{}{{/}} {{K}}[Player: {}]{{/}}\n{{K}}{}{{/}}\n", p.core.name, p.character_id, "─".repeat(60));
+        out.push_str(&format!("  {{c}}Location:{{/}} {}\n", format_location(p.core.location)));
+        out.push_str(&format!("  {{c}}Vitals:{{/}}   HP {}/{}  Stamina {}/{}\n",
+            p.core.health, p.core.max_health, p.stats.stamina, p.max_stamina(&state.stats_cfg)));
+        out.push_str(&format!("  {{c}}Stats:{{/}}    {}  {}  {}\n",
+            fmt_stat("STR", a.str), fmt_stat("DEX", a.dex), fmt_stat("CON", a.con)));
+        out.push_str(&format!("            {}  {}  {}\n",
+            fmt_stat("INT", a.int), fmt_stat("WIS", a.wis), fmt_stat("CHA", a.cha)));
+        out.push_str(&format!("  {{c}}Eye:{{/}}      Attunement {:.1}  Exposure {:.1}  Composure {:.1}  Friction {:.1}\n",
+            p.stats.attunement, p.stats.exposure, p.stats.composure, p.stats.friction));
+        out.push_str(&format!("  {{c}}Insight:{{/}}  {}\n", p.study.insight));
+        let roles: Vec<&str> = p.roles.iter().map(String::as_str).collect();
+        out.push_str(&format!("  {{c}}Roles:{{/}}    {}\n", if roles.is_empty() { "-".to_string() } else { roles.join(", ") }));
+        return out;
+    }
+    format!("No mob, NPC, or online player matching '{}'.\n", escape_player_text(target))
+}
+
+fn format_mob_inspect(m: &crate::mob::MonsterInstance, state: &GameState) -> String {
+    let tmpl = state.world.mob_registry.get(&m.template_id);
+    let s = &m.stats;
+    let fmt_stat = |lbl: &str, v: u8| format!("{lbl} {v:>2} ({:+})", crate::world::MobStats::modifier(v));
+    let mut out = format!("{{W}}{}{{/}} {{K}}[Mob #{} · {}]{{/}}\n{{K}}{}{{/}}\n",
+        capitalize(&m.core.name), m.id, m.template_id, "─".repeat(60));
+    out.push_str(&format!("  {{c}}Location:{{/}}  {}\n", format_location(m.core.location)));
+    out.push_str(&format!("  {{c}}Stage:{{/}}     {}  {{K}}(age {:.2}d, mate cd {:.2}d){{/}}\n",
+        m.stage.label(), m.age_game_secs / 86_400.0, m.mate_cooldown_game_secs / 86_400.0));
+    out.push_str(&format!("  {{c}}HP:{{/}}        {}/{}\n", m.core.health, m.core.max_health));
+    out.push_str(&format!("  {{c}}Stats:{{/}}     {}  {}  {}\n",
+        fmt_stat("STR", s.str), fmt_stat("DEX", s.dex), fmt_stat("CON", s.con)));
+    out.push_str(&format!("             {}  {}  {}   {{C}}COH {}{{/}}\n",
+        fmt_stat("INT", s.int), fmt_stat("WIS", s.wis), fmt_stat("CHA", s.cha), s.coherence));
+    if let Some(t) = tmpl {
+        out.push_str(&format!("  {{c}}Tier:{{/}}      {:?}  {{c}}Combat:{{/}} atk {} def {} dmg {}-{} ({:?}) flee {}%\n",
+            t.food_chain_tier, t.combat.attack, t.combat.defense,
+            t.combat.damage_min, t.combat.damage_max, t.combat.attack_type, t.flee_threshold));
+        let mut flags = Vec::new();
+        if t.aggressive { flags.push("aggressive"); }
+        if t.calls_for_help { flags.push("calls_for_help"); }
+        if t.wanders { flags.push("wanders"); }
+        if t.stationary { flags.push("stationary"); }
+        if t.generated { flags.push("generated"); }
+        out.push_str(&format!("  {{c}}Flags:{{/}}     {}\n",
+            if flags.is_empty() { "none".to_string() } else { flags.join(", ") }));
+        if !t.loot_table.is_empty() {
+            let entries: Vec<String> = t.loot_table.iter().map(|e| {
+                let qty = if e.qty_min == e.qty_max {
+                    format!("x{}", e.qty_min)
+                } else {
+                    format!("x{}-{}", e.qty_min, e.qty_max)
+                };
+                format!("{} {}% ({qty})", e.template_id, e.chance)
+            }).collect();
+            out.push_str(&format!("  {{c}}Loot:{{/}}      {}% roll — {}\n",
+                t.chance_of_loot, entries.join(", ")));
+        }
+    }
+    if let Some(w) = &m.equipment.main_hand {
+        let wname = state.world.object_registry.get(&w.template_id)
+            .map_or(w.template_id.as_str(), |t| t.short.as_str());
+        out.push_str(&format!("  {{c}}Wielding:{{/}}  {wname}\n"));
+    }
+    if !m.parent_ids.is_empty() {
+        out.push_str(&format!("  {{c}}Parents:{{/}}   {:?}\n", m.parent_ids));
+    }
+    if !m.memory.is_empty() {
+        out.push_str(&format!("  {{c}}Memory:{{/}}    {}\n", m.memory.join(", ")));
+    }
+    if let Some(cid) = m.combat_target {
+        let who = state.players.get(&cid).map_or_else(|| format!("client {cid}"), |p| p.core.name.clone());
+        out.push_str(&format!("  {{R}}Fighting:{{/}}  {who}\n"));
     }
     out
 }
@@ -950,5 +1101,28 @@ mod tests {
         assert!(here.contains("1 alive") && here.contains("#1") && !here.contains("#2"), "{here}");
         let tmpls = crate::color::colorize(&cmd_mobtemplates(1, &state), false);
         assert!(tmpls.contains("kith") && tmpls.contains("gen") && tmpls.contains("live:  2"), "{tmpls}");
+        let insp = crate::color::colorize(&cmd_inspect("#1", 1, &state), false);
+        assert!(insp.contains("Mob #1") && insp.contains("STR") && insp.contains("COH"), "{insp}");
+        with_roles(&mut state, 1, &[]);
+        assert_eq!(cmd_inspect("#1", 1, &state), "Permission denied.\n");
+    }
+
+    #[test]
+    fn heal_requires_build_and_restores_vitals() {
+        let mut state = state_with_player();
+        assert_eq!(cmd_heal(None, 1, &mut state), "Permission denied.\n");
+        with_roles(&mut state, 1, &["builder"]);
+        let p = state.players.get_mut(&1).unwrap();
+        p.core.health = 5;
+        p.stats.stamina = 0;
+        p.stats.exposure = 42.0;
+        p.stats.composure = 15.0;
+        let out = cmd_heal(None, 1, &mut state);
+        assert!(out.contains("fully healed"), "{out}");
+        let p = &state.players[&1];
+        assert_eq!(p.core.health, p.core.max_health);
+        assert_eq!(p.stats.stamina, p.max_stamina(&state.stats_cfg));
+        assert_eq!(p.stats.exposure, 0.0);
+        assert_eq!(p.stats.composure, 100.0);
     }
 }

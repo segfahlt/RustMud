@@ -143,6 +143,7 @@ pub(super) fn load_game() -> (GameState, WorldSave, AiRunner) {
     let ai = AiRunner::new(ai_cfg);
     state.restore_generated_mobs(save.generated_mob_templates.clone());
     state.restore_monsters(save.monsters.clone());
+    state.restore_corpses(save.corpses.clone());
     let now_ms = unix_ms_now();
     state.clock = match save.clock {
         Some(c) if c.real_minutes_per_game_day == 0 => {

@@ -165,6 +165,7 @@ pub fn generate(ctx: &GenContext, rng: &mut impl Rng) -> MonsterTemplate {
         equipment:        Vec::new(),
         teaches:          None,
         lifecycle:        None,
+        stat_ranges:      None,
     }
 }
 

@@ -44,6 +44,15 @@ impl From<&str> for Gear {
     }
 }
 
+/// Whether a player is on their feet, resting, or asleep.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Posture {
+    #[default]
+    Standing,
+    Resting,
+    Sleeping,
+}
+
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Equipment {
     #[serde(default)]
@@ -243,6 +252,10 @@ pub struct Player {
     pub taught:       crate::game::teaching::Taught,
     /// A `pointbuy` sheet in progress. Not saved: an unfinished sheet starts over.
     pub point_buy:    Option<crate::stats::PointBuy>,
+    /// Live monster instance id this player is currently fighting. Not saved.
+    pub combat_target: Option<u32>,
+    /// Current resting/sleeping state (affects HP, stamina and Composure recovery).
+    pub posture:      Posture,
 }
 
 impl Player {
@@ -270,6 +283,8 @@ impl Player {
             study:        crate::skills::StudyBank::default(),
             taught:       crate::game::teaching::Taught::default(),
             point_buy:    None,
+            combat_target: None,
+            posture:      Posture::Standing,
         }
     }
 

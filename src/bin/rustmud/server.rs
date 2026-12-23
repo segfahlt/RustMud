@@ -142,6 +142,8 @@ pub(super) async fn run(mut state: GameState, mut save: WorldSave, ai: AiRunner)
     clock_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut blaze_tick = tokio::time::interval(Duration::from_millis(1500));
     blaze_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut combat_tick = tokio::time::interval(Duration::from_secs(rustmud::game::COMBAT_PULSE_SECS));
+    combat_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
     let (signal_tx, mut signal_rx) = tokio::sync::mpsc::channel::<Signal>(4);
     let (auth_done_tx, mut auth_rx) = tokio::sync::mpsc::channel::<AuthDone>(64);
@@ -197,6 +199,12 @@ pub(super) async fn run(mut state: GameState, mut save: WorldSave, ai: AiRunner)
 
                 _ = blaze_tick.tick(), if !state.pending_blazes.is_empty() => {
                     rustmud::game::tick_blazes(&mut state);
+                    send_outbox(&mut state, &mut writer).await;
+                    send_gmcp(&mut state, &mut writer).await;
+                }
+
+                _ = combat_tick.tick(), if rustmud::game::any_fighting(&state) => {
+                    rustmud::game::tick_combat(&mut state);
                     send_outbox(&mut state, &mut writer).await;
                     send_gmcp(&mut state, &mut writer).await;
                 }

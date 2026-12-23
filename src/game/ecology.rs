@@ -174,7 +174,7 @@ pub(super) fn tick_ecology_with_rng(state: &mut GameState, elapsed_game_secs: f6
     // 3. Region-based dynamic spawning from each zone's `spawn_pool`.
     let zone_coords: Vec<HexCoord> = state.world.zones().map(|z| z.coord).collect();
     for coord in zone_coords {
-        let (pool, cap, candidates) = {
+        let (pool, cap, candidates, zone_coherence) = {
             let Some(zone) = state.world.get_zone(coord) else { continue };
             if zone.spawn_pool.is_empty() {
                 continue;
@@ -183,7 +183,7 @@ pub(super) fn tick_ecology_with_rng(state: &mut GameState, elapsed_game_secs: f6
                 .map(|a| (a.id, wildness_weight(a.evolution.stage)))
                 .filter(|&(_, w)| w > 0)
                 .collect();
-            (zone.spawn_pool.clone(), zone.effective_capacity(), candidates)
+            (zone.spawn_pool.clone(), zone.effective_capacity(), candidates, zone.coherence)
         };
         let pop = *zone_pop.get(&coord).unwrap_or(&0);
         if pop >= cap || candidates.is_empty() {
@@ -196,7 +196,9 @@ pub(super) fn tick_ecology_with_rng(state: &mut GameState, elapsed_game_secs: f6
             let loc = PlayerLocation::area(coord, area_id);
             let tmpl = state.world.mob_registry[&tid].clone();
             let id = next_monster_id(state);
-            let inst = MonsterInstance::spawn(id, &tmpl, loc).dressed(&tmpl, &state.world.object_registry);
+            let mut inst = MonsterInstance::spawn_with_coherence(id, &tmpl, loc, zone_coherence, rng)
+                .dressed(&tmpl, &state.world.object_registry);
+            super::combat::arm_if_smart(&mut inst, &state.world.object_registry, rng);
             let name = inst.core.name.clone();
             state.monsters.insert(id, inst);
             tell_place(state, loc, &format!("{name} wanders into the area.\n"));
@@ -266,7 +268,7 @@ mod tests {
             faction: None, respawn_secs: 0,
             chance_of_loot: 0, loot_table: vec![],
             food_chain_tier: FoodChainTier::Grazer,
-            generated: false, equipment: vec![], teaches: None, lifecycle: None,
+            generated: false, equipment: vec![], teaches: None, lifecycle: None, stat_ranges: None,
         }
     }
 

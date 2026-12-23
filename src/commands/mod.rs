@@ -40,6 +40,7 @@ impl Command {
             | Command::Wield(_) | Command::Equip(_) | Command::Remove(_) | Command::Study(_)
             | Command::Learn(_)
             | Command::Search | Command::Group(_) | Command::Teach(_) | Command::Say(_) | Command::Yell(_)
+            | Command::Kill(_) | Command::Flee(_) | Command::Skin(_)
             | Command::Whisper { .. } | Command::Tell { .. } | Command::Talk(_) | Command::Ask(_)
             | Command::Gossip(_) | Command::Ooc(_) | Command::FactionChat(_))
     }
@@ -98,6 +99,17 @@ pub enum Command {
     OSearch(String),            // osearch <query|-flag|-cat|-mat|-slot> ...  [build]
     MobList(String),            // moblist [here|<q> <r>]  [build]
     MobTemplates,               // mobtemplates  [build]
+    Kill(String),               // kill <target> (alias: attack)
+    Flee(Option<Direction>),    // flee [direction]
+    Rest,                       // rest: faster HP/stamina/Composure recovery
+    Sleep,                      // sleep: fastest HP/stamina/Composure recovery
+    Stand,                      // stand (alias: wake)
+    Consider(String),           // consider <target>
+    Scan,                       // scan: creatures in adjacent areas/rooms
+    Skin(Option<String>),       // skin [corpse] (alias: butcher)
+    Calm,                       // calm: stop all fighting in the room  [build]
+    Heal(Option<String>),       // heal [player]: full heal  [build]
+    Inspect(String),            // inspect <#mob_id | mob | npc | player>  [build]
     Pref { name: Option<String>, value: Option<String> },  // pref [<name> [<value>]]
     Describe(DescribeArg),                                   // describe [<facts>|retry|accept|cancel]
     Say(String),                 // say <message>            — current location only

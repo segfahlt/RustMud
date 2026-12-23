@@ -31,6 +31,8 @@ Making the world feel real and characters worth playing.
 - [x] Inventory: players carry items, `get`/`drop`/`inventory` commands, stacks, closeable containers (`open`/`close`, `put`/`get from`, `look in`)
 - [x] Equipment: wear slots, `wield`/`equip` (alias `wear`)/`remove`/`equipment` commands; twelve slots incl. neck, back, waist, two rings and legs; worn containers; starter gear in `data/objects/` (2026-12-08)
 - [x] Character creation: appearance sheet, profession, five personal Earth items, personal locker in Cargo Bay 3 with the profession kit
+- [ ] Random character creation: option to generate a fully random character, plus a randomize option at each step of creation (idea, 2026-12-23)
+- [ ] Character creation data chip knowledge categories: rename "biology" to "Kepler-442b Biology" or split into two separate chips (Earth Biology and Kepler-442b Biology) (idea, 2026-12-23)
 - [x] Game clock (`time`) and traffic-driven area evolution (`areainfo`)
 - [ ] Character stats (point-buy, HP and stamina, `score`, `stat`, `pointbuy` done 2026-12-08; growth and Eye stat effects to come): six stats by point-buy plus profession bonus, HP and stamina, the Eye stats (Attunement, Exposure, Friction, Composure, Scrutiny) (`design/player-stats.md`, draft)
 - [ ] Skills (list, saving, starting skills, `skills`/`skill`, GMCP done 2026-12-08; gains to come): 58 skills open to all (no world locks), learned by practice, salvage, study (to 30) and teaching (to 30 below the teacher, 1 point per daily session); 700-point cap with raise/lower/lock; profession starting skills; `skills` and `skill` commands (`design/skills.md`, draft)
@@ -77,6 +79,9 @@ The danger that makes the world worth navigating.
 - [ ] Mob spawning: respawn timers, max count per room
 - [ ] Basic combat loop: initiative, attack/defend rolls, damage
 - [ ] `kill` / `flee` commands
+- [x] `scan` command: shows creatures in adjacent areas/rooms, name only (2026-12-23)
+- [ ] `opt` command (player options/toggles): `opt` lists options, `opt autoloot` (auto `get corpse.*`), `opt autoskin` (auto `skin` after kill), etc. (idea, 2026-12-23)
+- [ ] Pets & `tame` command: `animal_handling` (`WIS`/`CHA`) taming with life-stage bonus (juveniles easier), `INT 10+` breakouts as prickly companions that can wield gear, `memory`/trust, and coherence resistance (idea, 2026-12-23)
 - [ ] Death handling: corpse left where the player fell; they wake in a clone at their cloning station with temporary stat loss and lower Composure; deeply attuned players can bring the dead back on the spot (`design/death.md`, draft)
 - [ ] Mob loot tables
 - [ ] Mob behavior flags: aggressive, assist, wanders
