@@ -93,6 +93,8 @@ pub struct CharacterSave {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt:     Option<String>,
     #[serde(default)]
+    pub bank_balance: u64,
+    #[serde(default)]
     pub locker:     Vec<ObjectInstance>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -847,6 +849,7 @@ mod tests {
             preferred_page_length: Some(30),
             preferred_page_width:  None,
             prompt:     None,
+            bank_balance: 0,
             locker:     vec![make_obj("rope")],
             description: Some("A tall figure.".into()),
             description_facts: None,

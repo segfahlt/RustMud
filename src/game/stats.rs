@@ -74,15 +74,18 @@ pub(super) fn cmd_score(client_id: u32, state: &GameState) -> String {
         }
         out.push('\n');
     }
+    let chip_cr = super::economy::carried_credits(p);
     out.push_str(&format!(
         "\n{{c}}Hit points{{/}}  {:>3} / {:<3}        {{c}}Stamina{{/}}    {:>3} / {}\n\
          {{c}}Attunement{{/}}  {:>3}  {}\n\
          {{c}}Exposure{{/}}    {:>3}              {{c}}Composure{{/}}  {:>3} / 100\n\
-         {{c}}Friction{{/}}    {:>3}              {{c}}Insight{{/}}    {:>3} / {}\n",
+         {{c}}Friction{{/}}    {:>3}              {{c}}Insight{{/}}    {:>3} / {}\n\
+         {{c}}Credits{{/}}     {{Y}}{chip_cr} cr{{/}} (chip)   {{c}}Bank{{/}}       {{Y}}{} cr{{/}}\n",
         p.core.health, p.core.max_health, s.stamina, p.max_stamina(cfg),
         s.attunement.round(), cfg.stage(s.attunement),
         s.exposure.round(), s.composure.round(), s.friction.round(),
-        p.study.insight, state.skills_cfg.training.study.insight_cap));
+        p.study.insight, state.skills_cfg.training.study.insight_cap,
+        p.bank_balance));
     out.push_str("\n▲ may rise  ▼ gives way to others  ● stays: stat <name> raise|lower|lock\n");
     if s.point_buy_pending {
         out.push_str("{Y}These stats are provisional. Type 'pointbuy' to choose your own, once.{/}\n");

@@ -161,6 +161,10 @@ pub struct RoomFile {
     pub objects:  Vec<ObjectSpawnFile>,
     #[serde(default)]
     pub mobs:     Vec<MobSpawnFile>,
+    #[serde(default)]
+    pub shop:     Option<crate::world::Shop>,
+    #[serde(default)]
+    pub bank:     bool,
 }
 
 /// A file in `data/objects/`: object templates that belong to no one place,
@@ -501,6 +505,8 @@ fn load_building_into(path: &Path, world: &mut World) -> Result<(), LoadError> {
             exits,
             objects,
             mob_spawns,
+            shop: room_file.shop,
+            bank: room_file.bank,
         });
     }
 

@@ -399,6 +399,7 @@ pub(crate) mod tests {
             fallback: "Can't help you with that.".into(),
             equipment: vec![],
             teaches: None,
+            shop: None,
             persona: None,
         }
     }
@@ -409,6 +410,7 @@ pub(crate) mod tests {
             id: ROOM, name: "South Gate".into(), description: "A gate.".into(),
             breadcrumb_zone: String::new(), breadcrumb_building: String::new(),
             exits: Default::default(), objects: vec![], mob_spawns: vec![],
+            shop: None, bank: false,
         });
         let mut s = GameState::new(world);
         place(&mut s, priya());
@@ -634,6 +636,7 @@ pub(crate) mod tests {
             id: ROOM, name: "South Gate".into(), description: "A gate.".into(),
             breadcrumb_zone: String::new(), breadcrumb_building: String::new(),
             exits: Default::default(), objects: vec![], mob_spawns: vec![],
+            shop: None, bank: false,
         });
         for t in [crate::mob::player::gear_tests::gear("jacket", "torso", false),
                   crate::mob::player::gear_tests::gear("pistol", "weapon", false)] {

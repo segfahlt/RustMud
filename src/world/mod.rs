@@ -19,7 +19,7 @@ pub use hex::{
 };
 pub use mob_template::{CombatStats, DamageType, FoodChainTier, LifeStage, Lifecycle, LootEntry, MobRegistry, MobStats, MonsterTemplate, StatRange, StatRanges};
 pub use object::{FixturePermanence, ObjectInstance, ObjectRegistry, ObjectTemplate};
-pub use room::{Direction, Room};
+pub use room::{Direction, Room, Shop};
 pub use worldmap::WorldMap;
 pub use zone::{Zone, ZoneSpawn};
 
@@ -286,6 +286,13 @@ impl World {
         for room_id in self.rooms.keys() {
             let room = self.get_room(*room_id).unwrap();
             let place = format!("Room {}", room_id);
+            if let Some(shop) = &room.shop {
+                for tid in &shop.inventory {
+                    if !self.object_registry.contains_key(tid) {
+                        errors.push(format!("{place} shop: unknown object template '{tid}'"));
+                    }
+                }
+            }
             self.validate_contents(&place, &room.objects, &room.mob_spawns, &mut errors);
             for (dir, dest) in &room.exits {
                 match dest {
@@ -361,6 +368,15 @@ impl World {
             }
         }
 
+        for npc in self.npc_templates.values() {
+            if let Some(shop) = &npc.shop {
+                for tid in &shop.inventory {
+                    if !self.object_registry.contains_key(tid) {
+                        errors.push(format!("NPC '{}' shop: unknown object template '{tid}'", npc.id));
+                    }
+                }
+            }
+        }
         // A player has a single locker, so a second kind of personal container
         // would show the same contents.
         let mut personal: Vec<&str> = self.object_registry.values()
@@ -570,6 +586,8 @@ mod tests {
             exits:               exits.iter().map(|&(d, r)| (d, ExitDestination::Room { room_id: r })).collect(),
             objects:             vec![],
             mob_spawns:          vec![],
+            shop:                None,
+            bank:                false,
         }
     }
 

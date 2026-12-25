@@ -382,6 +382,7 @@
       "breadcrumb_building": "Corporate Administration",
       "name": "Commerce Office",
       "description": "Work permits, credit allocations, import licenses, trade route approvals. The Commerce officer handles them all with the focus of someone rationing authority. The queue is always longer than it looks. The lobby is south.",
+      "bank": true,
       "exits": {
         "south": { "type": "room", "room_id": 23 }
       }

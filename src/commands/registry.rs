@@ -890,6 +890,75 @@ impl Registry {
                 },
             },
             CommandDef {
+                name: "balance", priority: 25, aliases: &[], full_word_only: false,
+                category: Category::Items,
+                usage: "balance",
+                description: "Show carried credit chip and bank balance.",
+                details: "Shows credits on your credit chip, your bank account balance, and\n\
+                        the combined total.\n\
+                        See also: deposit, withdraw, score",
+                parse: |rest| no_args(rest, "balance", Command::Balance),
+            },
+            CommandDef {
+                name: "deposit", priority: 25, aliases: &[], full_word_only: false,
+                category: Category::Items,
+                usage: "deposit <amount | all>",
+                description: "Deposit carried credits at a banking terminal.",
+                details: "Moves credits from your credit chip into your bank balance.\n\
+                        Examples: deposit 50, deposit all\n\
+                        See also: withdraw, balance",
+                parse: |rest| target(rest, "Usage: deposit <amount | all>", Command::Deposit),
+            },
+            CommandDef {
+                name: "withdraw", priority: 25, aliases: &[], full_word_only: false,
+                category: Category::Items,
+                usage: "withdraw <amount | all>",
+                description: "Withdraw bank credits onto your credit chip.",
+                details: "Moves credits from your bank balance onto your credit chip.\n\
+                        Examples: withdraw 50, withdraw all\n\
+                        See also: deposit, balance",
+                parse: |rest| target(rest, "Usage: withdraw <amount | all>", Command::Withdraw),
+            },
+            CommandDef {
+                name: "list", priority: 25, aliases: &[], full_word_only: false,
+                category: Category::Items,
+                usage: "list",
+                description: "List items for sale in the current shop.",
+                details: "Shows everything stocked in the shop here and its price in credits.\n\
+                        See also: buy, sell, value",
+                parse: |rest| no_args(rest, "list", Command::List),
+            },
+            CommandDef {
+                name: "value", priority: 25, aliases: &[], full_word_only: false,
+                category: Category::Items,
+                usage: "value <item>",
+                description: "Check what a shop will pay for an item.",
+                details: "Shows what the shop here would pay for something you carry.\n\
+                        Example: value hide\n\
+                        See also: sell, buy, list",
+                parse: |rest| target(rest, "Value what?", Command::Value),
+            },
+            CommandDef {
+                name: "buy", priority: 25, aliases: &[], full_word_only: false,
+                category: Category::Items,
+                usage: "buy <item | number>",
+                description: "Buy an item from the current shop.",
+                details: "Buys an item from the shop here using credits on your credit chip.\n\
+                        Examples: buy ration, buy 1\n\
+                        See also: list, sell, value",
+                parse: |rest| target(rest, "Buy what?", Command::Buy),
+            },
+            CommandDef {
+                name: "sell", priority: 25, aliases: &[], full_word_only: false,
+                category: Category::Items,
+                usage: "sell <item>",
+                description: "Sell an item you carry to the current shop.",
+                details: "Sells an item from your inventory to the shop here for credits.\n\
+                        Example: sell meat\n\
+                        See also: value, list, buy",
+                parse: |rest| target(rest, "Sell what?", Command::Sell),
+            },
+            CommandDef {
                 name: "time", priority: 30, aliases: &[], full_word_only: false,
                 category: Category::Info,
                 usage: "time",

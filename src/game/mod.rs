@@ -26,6 +26,7 @@ mod combat;
 mod comms;
 mod containers;
 mod ecology;
+mod economy;
 mod equipment;
 mod items;
 mod look;
@@ -688,6 +689,7 @@ impl GameState {
             preferred_page_length: p.preferred_page_length,
             preferred_page_width:  p.preferred_page_width,
             prompt:     p.prompt.clone(),
+            bank_balance: p.bank_balance,
             locker:     p.locker.clone(),
             description: p.description.clone(),
             description_facts: p.description_facts.clone(),
@@ -718,6 +720,7 @@ impl GameState {
         p.preferred_page_length = cs.preferred_page_length;
         p.preferred_page_width  = cs.preferred_page_width;
         p.prompt = cs.prompt.clone();
+        p.bank_balance = cs.bank_balance;
         p.locker    = cs.locker.clone();
         p.description = cs.description.clone();
         p.description_facts = cs.description_facts.clone();
@@ -1000,6 +1003,13 @@ fn run(cmd: Command, client_id: u32, state: &mut GameState) -> (String, bool) {
         Command::Consider(t)     => (combat::cmd_consider(&t, client_id, state), true),
         Command::Scan            => (combat::cmd_scan(client_id, state), true),
         Command::Skin(t)         => (combat::cmd_skin(t.as_deref(), client_id, state), true),
+        Command::Balance         => (economy::cmd_balance(client_id, state), true),
+        Command::Deposit(a)      => (economy::cmd_deposit(&a, client_id, state), true),
+        Command::Withdraw(a)     => (economy::cmd_withdraw(&a, client_id, state), true),
+        Command::List            => (economy::cmd_list(client_id, state), true),
+        Command::Value(t)        => (economy::cmd_value(&t, client_id, state), true),
+        Command::Buy(t)          => (economy::cmd_buy(&t, client_id, state), true),
+        Command::Sell(t)         => (economy::cmd_sell(&t, client_id, state), true),
         Command::Calm            => (combat::cmd_calm(client_id, state), true),
         Command::Heal(t)         => (admin::cmd_heal(t.as_deref(), client_id, state), true),
         Command::Inspect(t)      => (admin::cmd_inspect(&t, client_id, state), true),

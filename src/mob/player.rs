@@ -258,6 +258,8 @@ pub struct Player {
     pub combat_target: Option<u32>,
     /// Current resting/sleeping state (affects HP, stamina and Composure recovery).
     pub posture:      Posture,
+    /// Persistent credits stored at banking terminals (`design/economy.md`).
+    pub bank_balance: u64,
 }
 
 impl Player {
@@ -288,6 +290,7 @@ impl Player {
             point_buy:    None,
             combat_target: None,
             posture:      Posture::Standing,
+            bank_balance: 0,
         }
     }
 

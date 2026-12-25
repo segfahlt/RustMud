@@ -82,6 +82,8 @@ pub(super) fn make_state() -> GameState {
         ]),
         objects:    vec![],
         mob_spawns: vec![],
+        shop:       None,
+        bank:       false,
     });
 
     let mut state = GameState::new(world);

@@ -592,3 +592,15 @@ Categories: `Code` `Architecture` `Refactor` `Fix` `Config` `Docs` `Design` `Pla
 ## 2026-12-23T17:00:38Z | Planning, Fix
 **Files:** `planning/roadmap.md`, `src/game/prompt.rs`
 **Description:** Added a Companion Website roadmap note for an interactive layered orbital survey map over `worldgen/orbital_survey.png`. Escaped the `Current:` line in `cmd_prompt` with `escape_player_text` so literal `{tag}` color codes remain visible when inspecting a saved prompt.
+
+## 2026-12-25T17:19:45Z | Code
+**Files:** `src/game/economy.rs`, `src/world/room.rs`, `src/world/loader.rs`, `src/world/mod.rs`, `src/mob/player.rs`, `src/persist.rs`, `src/commands/mod.rs`, `src/commands/registry.rs`, `src/game/mod.rs`, `src/game/stats.rs`, `src/npcs.rs`, `src/game/test_support.rs`, `data/buildings/firstfall.json`
+**Description:** Implemented Economy Phase 1 (`design/economy.md`): carried credits stored on stackable `credit_chip` inventory items (`carried_credits`, `add_credits`, `spend_credits`), persistent `bank_balance` on `CharacterSave`, optional `Room.shop` (`Shop` with `buy_markup`, `sell_markdown`, `inventory`, validated in `World::validate()`) and `Room.bank`, and commands `balance`, `deposit`, `withdraw`, `list`, `value`, `buy`, and `sell`. Added `Credits` / `Bank` to `score`, wired Firstfall Sales Floor (room 21) as Corporate Supply shop and Commerce Office (room 24) as a bank, and added unit tests.
+
+## 2026-12-25T17:34:54Z | Code
+**Files:** `src/world/room.rs`, `src/world/npc_template.rs`, `src/world/mod.rs`, `src/game/economy.rs`, `data/npcs/hollis.json`, `data/buildings/firstfall.json`
+**Description:** Wired `shop: Option<Shop>` onto `NpcTemplate` and added `automated: bool` (default `false`) to `Shop`. Automated room shops (e.g. shipboard kiosks) work unattended; non-automated room shops require an NPC present to make sales. Added `World::validate()` checks for NPC shop inventories. Created Quartermaster Hollis (`data/npcs/hollis.json`, home room 21, referenced by Fatima) and moved the Corporate Supply Depot shop inventory onto him. Added unit test `non_automated_room_shop_requires_npc_and_npc_shop_works`.
+
+## 2026-12-25T18:57:03Z | Fix
+**Files:** `data/npcs/hollis.json`, `src/game/economy.rs`
+**Description:** Fixed pre-commit code review findings: outfitted Quartermaster Hollis with Corporate Supply depot gear (`security_jacket`, `work_trousers`, `work_boots`, `identity_tags`, `leather_belt`) to satisfy `the_shipped_gear_fills_every_slot_and_dresses_the_cast`, and removed unused `tid` binding in `cmd_sell`.

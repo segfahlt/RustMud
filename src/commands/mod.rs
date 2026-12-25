@@ -107,6 +107,13 @@ pub enum Command {
     Consider(String),           // consider <target>
     Scan,                       // scan: creatures in adjacent areas/rooms
     Skin(Option<String>),       // skin [corpse] (alias: butcher)
+    Balance,                    // balance: carried credit chip + bank balance
+    Deposit(String),            // deposit <amount | all>
+    Withdraw(String),           // withdraw <amount | all>
+    List,                       // list: show items for sale in a shop
+    Value(String),              // value <item>: check what a shop will pay
+    Buy(String),                // buy <item>: buy from a shop
+    Sell(String),               // sell <item>: sell to a shop
     Calm,                       // calm: stop all fighting in the room  [build]
     Heal(Option<String>),       // heal [player]: full heal  [build]
     Inspect(String),            // inspect <#mob_id | mob | npc | player>  [build]

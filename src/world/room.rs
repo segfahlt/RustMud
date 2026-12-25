@@ -79,6 +79,37 @@ impl FromStr for Direction {
     }
 }
 
+/// Static NPC shop attached to a room or NPC (`design/economy.md`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Shop {
+    #[serde(default = "default_buy_markup")]
+    pub buy_markup: f32,
+    #[serde(default = "default_sell_markdown")]
+    pub sell_markdown: f32,
+    #[serde(default)]
+    pub inventory: Vec<String>,
+    /// True for unattended automated kiosks (e.g. shipboard terminals).
+    /// When false, a room shop requires an NPC present to make sales.
+    #[serde(default)]
+    pub automated: bool,
+}
+
+fn default_buy_markup() -> f32 { 1.5 }
+fn default_sell_markdown() -> f32 { 0.4 }
+
+impl Shop {
+    /// Price a player pays to buy an item from this shop.
+    pub fn buy_price(&self, base_value: u32) -> u64 {
+        ((base_value.max(1) as f32) * self.buy_markup).ceil().max(1.0) as u64
+    }
+
+    /// Price this shop pays when a player sells an item to it.
+    pub fn sell_price(&self, base_value: u32) -> u64 {
+        ((base_value as f32) * self.sell_markdown).floor() as u64
+    }
+}
+
 /// A globally registered indoor location: settlement rooms, buildings, dungeons.
 /// Rooms are human-authored, identified by a server-assigned sequential ID.
 /// Builder sets breadcrumb_zone and breadcrumb_building for location display.
@@ -93,6 +124,10 @@ pub struct Room {
     pub objects:              Vec<ObjectInstance>,
     /// Template IDs to spawn when the server starts. Used once during GameState init.
     pub mob_spawns:           Vec<String>,
+    /// Optional static NPC vendor shop in this room.
+    pub shop:                 Option<Shop>,
+    /// True if this room contains a banking terminal (`deposit`/`withdraw`).
+    pub bank:                 bool,
 }
 
 impl Room {
@@ -177,6 +212,8 @@ mod tests {
             exits:               HashMap::new(),
             objects:             vec![],
             mob_spawns:          vec![],
+            shop:                None,
+            bank:                false,
         }
     }
 

@@ -44,6 +44,9 @@ pub struct NpcTemplate {
     /// Skills this NPC can teach for Insight (`learn <skill> from <npc>`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub teaches:     Option<crate::skills::Teaches>,
+    /// Optional vendor shop run by this NPC (`list`, `buy`, `sell`, `value`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shop:        Option<crate::world::Shop>,
     /// Unused until the AI layer: the NPC's voice and limits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persona:     Option<Persona>,

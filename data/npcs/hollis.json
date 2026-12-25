@@ -1,0 +1,61 @@
+{
+  "id": "hollis",
+  "name": "Hollis",
+  "names": [
+    "hollis",
+    "clerk",
+    "quartermaster",
+    "shopkeeper"
+  ],
+  "short": "Quartermaster Hollis",
+  "room_look": "Quartermaster Hollis stands behind the counter, ledger tablet angled toward the register.",
+  "description": "A spare, sharp-eyed man in a pressed grey Corporate jacket with worn cuffs. He checks every credit chip twice and remembers who owes what, down to the single credit.",
+  "home_room": 21,
+  "profession": "commerce",
+  "faction": "corporate",
+  "greeting": "Corporate Supply. Prices are posted, chips on the reader. Try 'list' if you want the current manifest.",
+  "greeting_again": "Back again. Manifest hasn't grown since the last shuttle, so don't ask.",
+  "greeting_long_absence": "Been a while. Thought the scrub got you. Need supplies?",
+  "hint": "Use 'list', 'buy', 'sell' or 'value'. Ask me about stock, credit, or the shuttle.",
+  "story": "Hollis. Twenty years running depot counters from orbital stations to the outer rim. If something came off the Perihelion, I signed for it. People complain about the markup, and I don't blame them — I just keep the ledger balanced.",
+  "topics": [
+    {
+      "keys": ["stock", "supplies", "manifest", "inventory", "buy", "sell"],
+      "reply": "Everything I've got cleared for sale is on 'list'. I buy salvage and creature parts at forty percent of base value — no quest tags, no bonded junk."
+    },
+    {
+      "keys": ["credit", "credits", "chip", "chips", "bank"],
+      "reply": "Chips only here. If you're carrying more than you want to lose in the bush, deposit it at the Commerce Office across the street."
+    },
+    {
+      "keys": ["shuttle", "resupply", "shipment"],
+      "reply": "Last manifest is six weeks stale. Don't hold your breath waiting on the next drop."
+    }
+  ],
+  "fallback": "If it's not on the ledger, I don't deal in it. Try 'list' or ask about stock, credits, or the shuttle.",
+  "equipment": [
+    "security_jacket",
+    "work_trousers",
+    "work_boots",
+    "identity_tags",
+    "leather_belt"
+  ],
+  "shop": {
+    "buy_markup": 1.5,
+    "sell_markdown": 0.4,
+    "inventory": [
+      "ration_bar",
+      "water_canteen",
+      "stimpak",
+      "hand_lantern",
+      "canvas_satchel",
+      "canvas_backpack",
+      "machete",
+      "hunting_knife",
+      "camping_hatchet",
+      "work_gloves",
+      "corporate_vest",
+      "datapad"
+    ]
+  }
+}
